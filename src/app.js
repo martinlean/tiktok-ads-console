@@ -298,7 +298,18 @@ r.on('POST', '/api/telegram/test', async (req, res) => send(res, 200, { ok: awai
 r.on('GET', '/api/events', async (req, res) => send(res, 200, await all('SELECT * FROM events_log ORDER BY id DESC LIMIT 200')));
 
 /* ---------------- Entrada ---------------- */
+// Na Vercel o rewrite manda o caminho original em ?__p= (veja vercel.json); aqui ele é restaurado
+export function restoreUrl(req) {
+  const u = new URL(req.url, 'http://x');
+  const p = u.searchParams.get('__p');
+  if (p === null) return;
+  u.searchParams.delete('__p');
+  const qs = u.searchParams.toString();
+  req.url = `/${p.replace(/^\/+/, '')}${qs ? `?${qs}` : ''}`;
+}
+
 export async function handler(req, res) {
+  restoreUrl(req);
   const url = new URL(req.url, 'http://x');
   try {
     const m = r.match(req.method, url.pathname);
