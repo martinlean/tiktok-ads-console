@@ -1,0 +1,28 @@
+// Toda configuração vem de variáveis de ambiente. Segredos nunca ficam no código.
+const env = (k, d = '') => (process.env[k] ?? d).trim();
+
+export const config = {
+  databaseUrl: env('DATABASE_URL'),
+  publicUrl: env('PUBLIC_URL', 'http://localhost:3000').replace(/\/$/, ''),
+  adminPassword: env('ADMIN_PASSWORD'),
+  sessionSecret: env('SESSION_SECRET'),
+  tokenKey: env('TOKEN_KEY'), // 32 bytes em base64 (AES-256-GCM)
+  tiktok: {
+    appId: env('TIKTOK_APP_ID'),
+    appSecret: env('TIKTOK_APP_SECRET'),
+    apiBase: env('TIKTOK_API_BASE', 'https://business-api.tiktok.com/open_api/v1.3').replace(/\/$/, ''),
+    authUrl: env('TIKTOK_AUTH_URL', 'https://business-api.tiktok.com/portal/auth'),
+    qps: Number(env('TIKTOK_QPS', '8')), // fique abaixo do aprovado (começa em 10)
+  },
+  cdn: { url: env('CDN_URL', 'https://cdn-videos-eight.vercel.app').replace(/\/$/, ''), password: env('CDN_PASSWORD') },
+  telegram: { token: env('TELEGRAM_BOT_TOKEN'), chatId: env('TELEGRAM_CHAT_ID') },
+  company: {
+    name: env('COMPANY_NAME', '[Razão social]'),
+    cnpj: env('COMPANY_CNPJ', '[CNPJ]'),
+    email: env('CONTACT_EMAIL', '[e-mail de contato]'),
+    product: env('PRODUCT_NAME', 'Media Buying Console'),
+    address: env('COMPANY_ADDRESS', ''),
+  },
+};
+
+export const tiktokReady = () => !!(config.tiktok.appId && config.tiktok.appSecret);

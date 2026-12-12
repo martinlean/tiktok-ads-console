@@ -1,0 +1,23 @@
+{
+  "name": "tiktok-ads-console",
+  "version": "0.1.0",
+  "description": "Console de campanhas e catálogos do TikTok Ads",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "worker": "node worker.js",
+    "db:setup": "node scripts/setup-db.js",
+    "mock": "node mock/tiktok-mock.js",
+    "test": "node test/e2e.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}

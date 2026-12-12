@@ -1,0 +1,54 @@
+# Console TikTok Ads
+
+Painel próprio para subir campanhas em massa no TikTok (ex.: 50 campanhas em 5 contas), catálogo manual e Smart+, ler gasto, ligar vendas aos anúncios pela UTM e pausar/religar conjuntos por ROI.
+
+- **Painel e API**: Vercel (`api/index.js`), Node 22, sem framework.
+- **Worker**: Railway (`worker.js`), roda a fila de criação, leitura de gasto, regra, revisão e alertas.
+- **Banco**: Postgres (Supabase em produção).
+- **Site público** para a análise do app: `/home`, `/privacy`, `/terms`, callback `/tiktok/business/callback`.
+
+Telas: veja `docs/telas/`.
+
+## Rodar local com o simulador (sem precisar do TikTok)
+
+```bash
+npm install
+npm test            # teste de ponta a ponta: sobe simulador, servidor e worker num Postgres vazio
+KEEP=1 npm test     # idem, e deixa tudo no ar em http://localhost:3100 (senha teste-123)
+```
+
+O teste **apaga o banco** de `DATABASE_URL` (padrão `postgres://console:console@localhost:5432/console`). Nunca aponte para o banco de produção.
+
+O que o teste cobre:
+- OAuth com `state` (state forjado é recusado) e token salvo criptografado.
+- 50 campanhas em 5 contas, criadas pausadas, sem duplicar mesmo com resposta perdida e erros temporários (testado com 5% e 20%).
+- Catálogo: CSV com `;` e vírgula decimal, conjunto de produtos, campanhas de catálogo manual e Smart+.
+- Revisão (anúncio reprovado com motivo), "Ativar tudo" e "Ativar só aprovados".
+- Webhook de vendas: atribuição pela UTM, duplicado, estorno, venda sem UTM, segredo errado.
+- Leitura de gasto que nunca diminui; regra em modo aviso, teto de ações, fonte de vendas fora do ar, modo agir e religar após venda atrasada.
+
+## Produção
+
+1. **Banco**: crie um projeto no Supabase e copie a connection string (Session pooler) para `DATABASE_URL`. Rode `npm run db:setup` uma vez.
+2. **Vercel**: importe o repositório; cadastre as variáveis de `.env.example`. Ligue o domínio e use-o em `PUBLIC_URL`.
+3. **Railway**: novo serviço a partir do mesmo repositório, comando `npm run worker`, mesmas variáveis.
+4. **TikTok**: no app da Marketing API, a Redirect URL é `PUBLIC_URL/tiktok/business/callback`. Depois da aprovação, preencha `TIKTOK_APP_ID` e `TIKTOK_APP_SECRET` (só nas variáveis, nunca no código).
+5. No painel: **Conexões → Conectar TikTok**, marque todos os BCs, depois **Modelos**, **Criativos** e **Subir em massa**.
+
+Gere os segredos com:
+
+```bash
+openssl rand -base64 48   # SESSION_SECRET
+openssl rand -base64 32   # TOKEN_KEY
+```
+
+## Campos a conferir na API real
+
+Os corpos enviados ao TikTok ficam todos em `src/tiktok/payloads.js`. Os marcados `CONFERIR` (campos de catálogo e rotas `smart_plus/...`) não puderam ser validados sem o app aprovado. Se o TikTok recusar algum campo, dá para corrigir sem mexer no código: no modelo, em **Avançado**, o JSON `extra` é mesclado por nível (`campaign`, `adgroup`, `ad`, `creative`).
+
+## Segurança
+
+- Tudo nasce pausado; a regra começa desligada e em modo "só avisar".
+- Tokens com AES-256-GCM (`TOKEN_KEY`). Login com bloqueio após 5 tentativas.
+- Webhook de vendas exige o segredo `?s=` gerado por gateway.
+- `.env` está no `.gitignore`.

@@ -1,0 +1,69 @@
+// Site público (sem login): é o que o TikTok analisa no pedido do app.
+const UPDATED = process.env.POLICY_UPDATED || '2026-12-12';
+// Em inglês, porque a análise do app é feita pela equipe global do TikTok.
+import { config } from './config.js';
+import { esc } from './util.js';
+
+const c = () => config.company;
+const year = () => new Date().getFullYear();
+
+function layout(title, body) {
+  const co = c();
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · ${esc(co.product)}</title><meta name="description" content="${esc(co.product)}: internal advertising management platform of ${esc(co.name)}.">
+<link rel="icon" href="/app/favicon.svg"><link rel="stylesheet" href="/app/site.css"></head><body>
+<header class="top"><a class="brand" href="/home"><span class="logo">▲</span>${esc(co.product)}</a>
+<nav><a href="/home">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a class="btn" href="/app">Sign in</a></nav></header>
+<main>${body}</main>
+<footer><p>© ${year()} ${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? ` · CNPJ ${esc(co.cnpj)}` : ''}${co.address ? ` · ${esc(co.address)}` : ''}</p>
+<p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="mailto:${esc(co.email)}">${esc(co.email)}</a></p></footer>
+</body></html>`;
+}
+
+export function homePage() {
+  const co = c();
+  return layout('Home', `
+<section class="hero"><h1>${esc(co.product)}</h1>
+<p class="lead">The internal advertising management platform of <b>${esc(co.name)}</b>. We use it to plan, create and optimize our own advertising campaigns on TikTok through the official TikTok API for Business.</p>
+<a class="btn big" href="/app">Sign in</a></section>
+<section class="grid">
+<div class="card"><h3>Campaign management</h3><p>Create campaigns, ad groups and ads in bulk from saved templates for the ad accounts of our Business Centers. Everything is created paused and reviewed by our team before going live.</p></div>
+<div class="card"><h3>Creative management</h3><p>Upload our video creatives once and reuse them across our ad accounts, with ad text, call to action and landing page from the template.</p></div>
+<div class="card"><h3>Reporting</h3><p>Read spend, impressions, clicks and conversions per account, campaign, ad group and ad, and match them to our own sales data to calculate return on ad spend.</p></div>
+<div class="card"><h3>Catalog management</h3><p>Maintain our product catalogs and product sets and run catalog ads, manual or Smart+.</p></div>
+<div class="card"><h3>Automated rules</h3><p>Pause and resume our own ad groups based on spend and return thresholds set by our team, with a full history of every action.</p></div>
+<div class="card"><h3>Security</h3><p>Access requires our administrator login. Access tokens are stored encrypted (AES-256-GCM) and can be revoked at any time in TikTok Business Center.</p></div>
+</section>
+<section class="note"><h2>Who uses it</h2><p>This tool is used only by the team of ${esc(co.name)} to manage advertising accounts that belong to our company. It is not offered to third parties. Questions: <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p></section>`);
+}
+
+export function privacyPage() {
+  const co = c();
+  return layout('Privacy Policy', `<article class="doc"><h1>Privacy Policy</h1><p class="muted">Last updated: ${UPDATED}</p>
+<p>This policy explains how <b>${esc(co.name)}</b> ("we") handles data in ${esc(co.product)} (the "Platform"), an internal tool we use to manage our own advertising on TikTok through the TikTok API for Business. We comply with the Brazilian General Data Protection Law (LGPD, Law 13.709/2018).</p>
+<h2>1. Data we access</h2><ul>
+<li><b>TikTok advertising data</b> authorized by us in TikTok for Business: Business Center and ad account details, campaigns, ad groups, ads, creatives, pixels, catalogs and performance reports.</li>
+<li><b>Access tokens</b> issued by TikTok when an administrator authorizes the Platform.</li>
+<li><b>Sales data</b> from our own payment provider (order id, amount, status and the campaign tracking parameters of the link), used to measure the results of our ads.</li>
+<li><b>Administrator login</b> session cookies.</li></ul>
+<h2>2. How we use it</h2><p>Only to create and manage our campaigns, upload our creatives, manage our catalogs, read reports and apply the automated rules our team configures. We do not sell, rent or share this data with third parties, and we do not use it for any purpose other than managing our own advertising.</p>
+<h2>3. Personal data of customers</h2><p>When we send a purchase event to TikTok (Events API), customer email and phone are hashed with SHA-256 before leaving our servers. We keep only what is needed to attribute sales to ads.</p>
+<h2>4. Storage and security</h2><p>Data is stored in a managed PostgreSQL database with restricted access. TikTok access tokens are encrypted with AES-256-GCM, and secrets are kept in environment variables, never in source code. All traffic uses HTTPS.</p>
+<h2>5. Retention and deletion</h2><p>Advertising and sales records are kept while needed for financial and performance analysis. Access can be revoked at any time in TikTok Business Center; after revocation the token stops working and is deleted from the Platform. To request deletion of any data, write to <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p>
+<h2>6. Your rights</h2><p>Under the LGPD you may request access, correction or deletion of personal data. Contact: <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p>
+<h2>7. Controller</h2><p>${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? `, CNPJ ${esc(co.cnpj)}` : ''}${co.address ? `, ${esc(co.address)}` : ''}. Email: <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p>
+</article>`);
+}
+
+export function termsPage() {
+  const co = c();
+  return layout('Terms of Service', `<article class="doc"><h1>Terms of Service</h1><p class="muted">Last updated: ${UPDATED}</p>
+<p>${esc(co.product)} (the "Platform") is an internal tool of <b>${esc(co.name)}</b>. By signing in you agree to these terms.</p>
+<h2>1. Use</h2><p>The Platform is used exclusively by authorized members of ${esc(co.name)} to manage the company's own TikTok advertising accounts. Access is personal and protected by administrator credentials.</p>
+<h2>2. TikTok policies</h2><p>All campaigns created through the Platform must follow the TikTok Advertising Policies and the TikTok for Business Terms. Ads remain subject to TikTok's review.</p>
+<h2>3. Authorization</h2><p>The Platform acts only on Business Centers and ad accounts that an administrator explicitly authorized in TikTok for Business. Authorization can be revoked at any time in TikTok Business Center.</p>
+<h2>4. Automated actions</h2><p>Automated rules are configured and enabled by our team. Every action is logged with its reason and can be reverted.</p>
+<h2>5. Liability</h2><p>The Platform is provided "as is" for internal use. ${esc(co.name)} is responsible for the campaigns it creates and the budgets it sets.</p>
+<h2>6. Law</h2><p>These terms are governed by the laws of Brazil.</p>
+<h2>7. Contact</h2><p><a href="mailto:${esc(co.email)}">${esc(co.email)}</a></p></article>`);
+}

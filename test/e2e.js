@@ -1,0 +1,274 @@
+// Teste de ponta a ponta com o simulador: autorização, 50 campanhas em 5 contas, catálogo manual e Smart+,
+// ativação, revisão, vendas por webhook, leitura de gasto e regra automática.
+// Precisa de um Postgres vazio em DATABASE_URL. Rode: npm test
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const DB = process.env.DATABASE_URL || 'postgres://console:console@localhost:5432/console';
+const PORT = 3100, MOCK = 4010;
+const BASE = `http://localhost:${PORT}`;
+const env = {
+  ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
+  TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
+  TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1',
+};
+Object.assign(process.env, env);
+const procs = [];
+const startProc = (file, name) => {
+  const p = spawn(process.execPath, [file], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  p.stdout.on('data', (d) => process.env.VERBOSE && process.stdout.write(`[${name}] ${d}`));
+  p.stderr.on('data', (d) => process.stdout.write(`[${name} ERR] ${d}`));
+  procs.push(p); return p;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let cookies = {};
+async function http(method, path, body, { redirect = 'follow', raw = false } = {}) {
+  const res = await fetch(path.startsWith('http') ? path : BASE + path, {
+    method, redirect: 'manual',
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Cookie: Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ') },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  for (const c of res.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const i = kv.indexOf('='); cookies[kv.slice(0, i)] = kv.slice(i + 1); }
+  if (redirect === 'follow' && res.status === 302) return http('GET', res.headers.get('location'), null, { redirect, raw });
+  if (raw) return res;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${JSON.stringify(data)}`);
+  return data;
+}
+const mock = async () => (await fetch(`http://localhost:${MOCK}/__state`)).json();
+const step = (s) => console.log(`\n▶ ${s}`);
+const ok = (s) => console.log(`  ✓ ${s}`);
+
+async function waitBatch(id, timeout = 120000) {
+  const t0 = Date.now();
+  for (;;) {
+    const d = await http('GET', `/api/batches/${id}`);
+    const open = d.items.filter((i) => ['pending', 'working'].includes(i.state)).length;
+    if (!open) return d;
+    if (Date.now() - t0 > timeout) throw new Error(`lote ${id} não terminou: ${open} abertos`);
+    await sleep(1000);
+  }
+}
+
+try {
+  step('Banco e processos');
+  const { q, closeDb } = await import('../src/db.js');
+  await q('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  const fs = await import('node:fs/promises');
+  await q(await fs.readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
+  startProc('mock/tiktok-mock.js', 'mock'); startProc('server.js', 'web');
+  await sleep(1500);
+  ok('simulador e servidor no ar');
+
+  step('Site público');
+  for (const p of ['/home', '/privacy', '/terms', '/tiktok/business/callback']) {
+    const r = await http('GET', p, null, { raw: true });
+    assert.equal(r.status, 200, p);
+    const html = await r.text();
+    assert.ok(html.includes('Empresa Teste Ltda') || p.includes('callback'), `${p} sem a razão social`);
+  }
+  const root = await http('GET', '/', null, { redirect: 'manual', raw: true });
+  assert.equal(root.headers.get('location'), '/home');
+  ok('/home, /privacy, /terms e callback respondem 200; / → /home');
+
+  step('Login');
+  await assert.rejects(http('POST', '/api/login', { password: 'errada' }));
+  await assert.rejects(http('GET', '/api/status'));
+  await http('POST', '/api/login', { password: 'teste-123' });
+  ok('senha errada recusada; API protegida; login ok');
+
+  step('Autorização do TikTok (OAuth) pelo simulador');
+  const cb = await http('GET', '/tiktok/connect', null, { redirect: 'manual', raw: true });
+  assert.equal(cb.status, 302);
+  const back = await fetch(cb.headers.get('location'), { redirect: 'manual' });
+  const callbackUrl = back.headers.get('location');
+  const bad = await http('GET', callbackUrl.replace(/state=[^&]+/, 'state=forjado'), null, { redirect: 'manual', raw: true });
+  assert.equal(bad.status, 400, 'state forjado deveria ser recusado');
+  // de novo, com state válido (o cookie foi apagado pela tentativa forjada)
+  const cb2 = await http('GET', '/tiktok/connect', null, { redirect: 'manual', raw: true });
+  const back2 = await fetch(cb2.headers.get('location'), { redirect: 'manual' });
+  const done = await http('GET', back2.headers.get('location'), null, { redirect: 'manual', raw: true });
+  assert.match(done.headers.get('location'), /#conexoes\?nova=/);
+  const conns = await http('GET', '/api/connections');
+  assert.equal(conns.connections.length, 1);
+  assert.equal(conns.accounts.length, 6);
+  assert.equal(conns.bcs.length, 2);
+  const tokenRow = (await q('SELECT token_enc FROM connections')).rows[0].token_enc;
+  assert.ok(!tokenRow.includes('mock_token'), 'token salvo sem criptografia');
+  ok(`state forjado recusado; 1 conexão, ${conns.accounts.length} contas, ${conns.bcs.length} BCs; token criptografado`);
+
+  startProc('worker.js', 'worker');
+
+  step('Criativos');
+  const urls = ['https://ypsxykj7bzueafg0.public.blob.vercel-storage.com/videos/gancho-01.mp4', 'https://ypsxykj7bzueafg0.public.blob.vercel-storage.com/videos/gancho-02.mp4', 'https://ypsxykj7bzueafg0.public.blob.vercel-storage.com/videos/gancho-03.mp4'];
+  await http('POST', '/api/videos', { urls: urls.join('\n') });
+  const videos = await http('GET', '/api/videos');
+  assert.equal(videos.length, 3);
+  ok('3 vídeos na biblioteca');
+
+  step('Modelos');
+  const base = {
+    product: 'produtoX', budget: { level: 'adgroup', mode: 'BUDGET_MODE_DAY', amount: 50 }, optimization_event: 'SHOPPING', bid: { type: 'BID_TYPE_NO_BID' },
+    pixel: { mode: 'first' }, targeting: { location_ids: ['3469034'], gender: 'GENDER_UNLIMITED', age_groups: ['AGE_25_34', 'AGE_35_44'] }, placements: 'auto',
+    identity: { display_name: 'Loja Teste' }, ad: { call_to_action: 'SHOP_NOW', landing_page_url: 'https://loja.exemplo.com/oferta', utm: true, texts: ['Texto A', 'Texto B'] },
+  };
+  const tWeb = await http('POST', '/api/templates', { name: 'Conversão BR', kind: 'web', config: base });
+  ok(`modelo web #${tWeb.id}`);
+
+  step('Catálogo');
+  const bc = conns.bcs.find((b) => b.name === 'BC Principal').bc_id;
+  const { catalog_id } = await http('POST', '/api/catalogs', { bc_id: bc, name: 'Loja Teste BR', region: 'BR', currency: 'BRL' });
+  const csv = 'sku_id;title;description;price;sale_price;image_url;landing_page_url;brand\nK1;Kit 1;Kit um;"199,90";149,90;https://img.exemplo.com/k1.jpg;https://loja.exemplo.com/k1;Marca\nK2;Kit 2;Kit dois;299,90;;https://img.exemplo.com/k2.jpg;https://loja.exemplo.com/k2;Marca\nK3;Kit 3;Kit três;99,90;;https://img.exemplo.com/k3.jpg;https://loja.exemplo.com/k3;Marca';
+  const up = await http('POST', `/api/catalogs/${catalog_id}/products`, { csv });
+  assert.equal(up.sent, 3);
+  const prods = await http('GET', `/api/catalogs/${catalog_id}/products`);
+  assert.equal(prods.find((p) => p.sku_id === 'K1').data.price.price, 199.9);
+  const { product_set_id } = await http('POST', `/api/catalogs/${catalog_id}/sets`, { name: 'Kits 1 e 2', sku_ids: ['K1', 'K2'] });
+  await assert.rejects(http('POST', `/api/catalogs/${catalog_id}/products`, { csv: 'sku_id;title\nX;sem preço' }));
+  ok(`catálogo ${catalog_id}: 3 produtos (CSV com ; e vírgula decimal), conjunto ${product_set_id}; produto incompleto recusado`);
+  const catCfg = { ...base, catalog: { catalog_id, bc_id: bc, product_set_id } };
+  const tCat = await http('POST', '/api/templates', { name: 'Catálogo manual', kind: 'catalog_manual', config: catCfg });
+  const tSmart = await http('POST', '/api/templates', { name: 'Catálogo Smart+', kind: 'catalog_smart', config: { ...catCfg, ad: { ...catCfg.ad, texts: ['REJEITAR este texto'] } } });
+
+  step('Subir em massa: 50 campanhas em 5 contas');
+  const active = conns.accounts.filter((a) => a.status === 'STATUS_ENABLE').map((a) => a.advertiser_id);
+  assert.equal(active.length, 5);
+  const req = { template_id: tWeb.id, advertiser_ids: active, video_ids: videos.map((v) => v.id), campaigns_per_account: 10, adgroups_per_campaign: 1, ads_per_adgroup: 1, distribution: 'rotate', name: 'Teste 50' };
+  const prev = await http('POST', '/api/batches/preview', req);
+  assert.equal(prev.totals.campaigns, 50); assert.equal(prev.totals.ads, 50);
+  assert.equal(prev.totals.dailyBudget.BRL, 2500);
+  ok(`prévia: ${prev.totals.campaigns} campanhas, ${prev.totals.ads} anúncios, R$ ${prev.totals.dailyBudget.BRL}/dia, ~${prev.totals.apiCalls} chamadas`);
+  const t0 = Date.now();
+  const b1 = await http('POST', '/api/batches', req);
+  const d1 = await waitBatch(b1.batch.id);
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  const errs = d1.items.filter((i) => i.state === 'error');
+  assert.equal(errs.length, 0, `erros: ${errs.map((e) => e.error).join(' | ')}`);
+  let m = await mock();
+  const campOfBatch = m.campaigns.filter((c) => /_L1_/.test(c.campaign_name));
+  assert.equal(campOfBatch.length, 50, 'campanhas duplicadas ou faltando');
+  assert.equal(new Set(campOfBatch.map((c) => c.campaign_name)).size, 50);
+  assert.ok(campOfBatch.every((c) => c.operation_status === 'DISABLE'), 'campanha criada ativa');
+  assert.equal(m.adgroups.filter((g) => /_L1_/.test(g.adgroup_name)).length, 50);
+  assert.equal(m.ads.filter((a) => /_L1_/.test(a.ad_name)).length, 50);
+  assert.equal(m.videos, 15, 'cada vídeo deveria subir 1x por conta (3 × 5)');
+  const ad0 = m.ads.find((a) => /_L1_/.test(a.ad_name));
+  assert.match(ad0.landing_page_url, /utm_content=__CID_NAME__\|__CID__/);
+  const g0 = m.adgroups.find((g) => /_L1_/.test(g.adgroup_name));
+  assert.deepEqual(g0.age_groups, ['AGE_25_34', 'AGE_35_44']);
+  ok(`50/50 criadas em ${secs}s, todas pausadas, sem duplicar mesmo com resposta perdida e ${Math.round(Number(env.MOCK_FLAKY) * 100)}% de erro 40100; 15 envios de vídeo; UTMs no link`);
+  ok(`chamadas ao simulador: ${m.calls} (${Object.entries(m.perPath).filter(([k]) => /create|upload/.test(k)).map(([k, v]) => `${k} ${v}`).join(', ')})`);
+
+  step('Catálogo manual e Smart+');
+  const b2 = await http('POST', '/api/batches', { template_id: tCat.id, advertiser_ids: active.slice(0, 2), video_ids: [videos[0].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Catálogo' });
+  const b3 = await http('POST', '/api/batches', { template_id: tSmart.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[1].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Smart' });
+  const d2 = await waitBatch(b2.batch.id), d3 = await waitBatch(b3.batch.id);
+  assert.equal(d2.items.filter((i) => i.state === 'done').length, 4, JSON.stringify(d2.items.map((i) => i.error)));
+  assert.equal(d3.items.filter((i) => i.state === 'done').length, 2, JSON.stringify(d3.items.map((i) => i.error)));
+  m = await mock();
+  const catGroup = m.adgroups.find((g) => /_L2_/.test(g.adgroup_name));
+  assert.equal(catGroup.catalog_id, catalog_id); assert.equal(catGroup.product_set_id, product_set_id); assert.equal(catGroup.product_source, 'CATALOG');
+  assert.equal(m.perPath['smart_plus/campaign/create/'], 2);
+  assert.ok(m.campaigns.filter((c) => /_L2_/.test(c.campaign_name)).every((c) => c.objective_type === 'PRODUCT_SALES'));
+  ok('catálogo manual: 4 campanhas com catálogo e conjunto de produtos; Smart+: 2 campanhas pelas rotas smart_plus');
+
+  step('Revisão dos anúncios e ativação');
+  await sleep(3500);
+  const { syncReview } = await import('../src/services/bulk.js');
+  await syncReview(100);
+  const d3r = await http('GET', `/api/batches/${b3.batch.id}`);
+  const rej = d3r.items.flatMap((i) => i.review.ads).filter((a) => /REJECT/.test(a.status));
+  assert.equal(rej.length, 2); assert.match(rej[0].reason, /simulado/);
+  ok('anúncio reprovado aparece com o motivo');
+  const act = await http('POST', `/api/batches/${b1.batch.id}/activate`, {});
+  assert.equal(act.campaigns, 50); assert.equal(act.ads, 50); assert.equal(act.errors.length, 0);
+  m = await mock();
+  assert.ok(m.adgroups.filter((g) => /_L1_/.test(g.adgroup_name)).every((g) => g.status === 'ENABLE'));
+  const act3 = await http('POST', `/api/batches/${b3.batch.id}/activate`, { onlyApproved: true });
+  assert.equal(act3.ads, 0, 'reprovado não deveria ativar');
+  ok('"Ativar tudo" ativou 50 campanhas, 50 conjuntos, 50 anúncios; "só aprovados" não ativou os reprovados');
+
+  step('Vendas pelo webhook');
+  const gw = await http('POST', '/api/gateways', { name: 'perfectpay', currency: 'BRL' });
+  const items = d1.items;
+  const g1 = items[0].plan.adgroups[0], g2 = items[1].plan.adgroups[0];
+  const sale = (code, amount, g, status = 2) => ({ code, sale_amount: amount, sale_status_enum: status, currency_enum: 1, customer: { email: 'Cliente@Exemplo.com' },
+    metadata: g ? { utm_source: 'tiktok', utm_campaign: `${items[0].campaign_name}|${items.find((i) => i.plan.adgroups[0] === g).campaign_id}`, utm_medium: `${g.name}|${g.adgroup_id}`, utm_content: `${g.ads[0].name}|${g.ads[0].ad_id}` } : {} });
+  const r1 = await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV1', 297, g1));
+  assert.equal(r1.attributed, true);
+  const r1b = await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV1', 297, g1));
+  assert.equal(r1b.duplicate, true);
+  await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV2', 97, null));
+  await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV3', 197, g2));
+  await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV3', 197, g2, 7));
+  await assert.rejects(http('POST', `/webhooks/sales/perfectpay?s=errado`, sale('X', 1, g1)));
+  const sales = await http('GET', '/api/sales');
+  assert.equal(sales.length, 3);
+  assert.equal(sales.find((s) => s.id === 'perfectpay:PPV1').adgroup_id, g1.adgroup_id);
+  assert.equal(sales.find((s) => s.id === 'perfectpay:PPV3').status, 'refunded');
+  assert.equal((await http('GET', '/api/sales?filter=unattributed')).length, 1);
+  ok('venda ligada ao conjunto pela UTM; webhook repetido não duplica; estorno marcado; sem UTM fica "sem atribuição"; segredo errado recusado');
+
+  step('Gasto e regra automática');
+  const { syncSpend, syncAdgroups } = await import('../src/services/spend.js');
+  const { runRules } = await import('../src/services/rules.js');
+  await sleep(2500);
+  await syncAdgroups(); const sp = await syncSpend();
+  assert.ok(sp.rows >= 50, `linhas de gasto: ${sp.rows}`);
+  const ov = await http('GET', '/api/overview?level=adgroup');
+  assert.ok(ov.totals.spend > 0); assert.equal(ov.totals.sales, 2); assert.equal(ov.totals.revenue, 394); assert.equal(ov.totals.unattributed, 1);
+  ok(`gasto lido: ${ov.totals.spend.toFixed(2)} em ${ov.rows.length} conjuntos; painel com 2 vendas (R$ 394), 1 delas sem atribuição`);
+  // Nunca diminui gasto confirmado
+  await q(`UPDATE spend_daily SET spend = spend + 1000 WHERE adgroup_id = $1`, [g2.adgroup_id]);
+  await syncSpend();
+  const kept = (await q('SELECT spend FROM spend_daily WHERE adgroup_id=$1', [g2.adgroup_id])).rows[0].spend;
+  assert.ok(Number(kept) >= 1000, 'leitura nova diminuiu gasto confirmado');
+  await q(`UPDATE spend_daily SET spend = spend - 1000 WHERE adgroup_id = $1`, [g2.adgroup_id]);
+  ok('leitura nova não diminui gasto já confirmado');
+
+  // Modo "só avisar": calcula mas não pausa
+  await http('PUT', '/api/rules', { pause_enabled: true, resume_enabled: true, mode: 'notify', min_spend: 0.01, min_roi: 2, max_actions: 25 });
+  let rr = await runRules();
+  m = await mock();
+  assert.ok(m.adgroups.filter((g) => /_L1_/.test(g.adgroup_name)).every((g) => g.status === 'ENABLE'), 'modo aviso não deveria pausar');
+  assert.equal(rr.acted, 25, 'teto de 25 ações por rodada');
+  const keepG1 = rr.decisions.find((x) => x.adgroup_id === g1.adgroup_id);
+  assert.equal(keepG1, undefined, 'conjunto com ROI alto não deveria aparecer para pausar');
+  ok(`modo "só avisar": ${rr.acted} avisos (teto 25), nada pausado; conjunto com venda (ROI alto) mantido`);
+  // Fonte de vendas fora do ar: não age
+  await http('PUT', '/api/rules', { mode: 'act', sales_source_ok: false });
+  rr = await runRules();
+  assert.equal(rr.acted, 0);
+  ok('fonte de vendas marcada fora do ar: a regra não age');
+  // Modo agir
+  await http('PUT', '/api/rules', { mode: 'act', sales_source_ok: true, max_actions: 100 });
+  rr = await runRules();
+  m = await mock();
+  const paused = m.adgroups.filter((g) => /_L1_/.test(g.adgroup_name) && g.status === 'DISABLE').length;
+  assert.equal(paused, 49, `pausados: ${paused}`);
+  assert.equal(m.adgroups.find((g) => g.adgroup_id === g1.adgroup_id).status, 'ENABLE');
+  ok(`modo "agir": ${paused} conjuntos pausados (gasto e ROI < 2), o que vendeu continua ativo`);
+  // Venda atrasada chega para um pausado → religa
+  await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV4', 997, g2));
+  await syncSpend();
+  rr = await runRules();
+  m = await mock();
+  assert.equal(m.adgroups.find((g) => g.adgroup_id === g2.adgroup_id).status, 'ENABLE', 'deveria religar o pausado pela regra');
+  ok('venda atrasada chegou: a regra religou só o conjunto que ela mesma pausou');
+  const hist = await http('GET', '/api/rules');
+  assert.ok(hist.actions.some((a) => a.action === 'resume' && a.ok));
+
+  step('Telas (status)');
+  for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);
+  ok('rotas do painel respondem');
+
+  await closeDb();
+  console.log('\n✅ TUDO PASSOU');
+} catch (e) {
+  console.error('\n❌ FALHOU:', e);
+  process.exitCode = 1;
+} finally {
+  if (!process.env.KEEP) for (const p of procs) p.kill('SIGTERM');
+  else console.log(`(KEEP: servidor em ${BASE}, senha teste-123)`);
+}
