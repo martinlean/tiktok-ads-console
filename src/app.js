@@ -302,7 +302,7 @@ export async function handler(req, res) {
   const url = new URL(req.url, 'http://x');
   try {
     const m = r.match(req.method, url.pathname);
-    if (!m) throw new HttpError(404, 'não encontrado');
+    if (!m) throw new HttpError(404, `não encontrado: ${url.pathname}`);
     if (!m.opts.public && !isAdmin(req)) {
       if (url.pathname.startsWith('/api/')) throw new HttpError(401, 'entre no painel');
       return redirect(res, '/app');
