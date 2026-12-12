@@ -1,4 +1,6 @@
 // Site público (sem login): é o que o TikTok analisa no pedido do app.
+// Link de e-mail só quando há e-mail configurado
+const mail = (co) => (co.email ? `<a href="mailto:${esc(co.email)}">${esc(co.email)}</a>` : 'our team through Business Center');
 const UPDATED = process.env.POLICY_UPDATED || '2026-12-12';
 // Em inglês, porque a análise do app é feita pela equipe global do TikTok.
 import { config } from './config.js';
@@ -16,7 +18,7 @@ function layout(title, body) {
 <nav><a href="/home">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a class="btn" href="/app">Sign in</a></nav></header>
 <main>${body}</main>
 <footer><p>© ${year()} ${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? ` · CNPJ ${esc(co.cnpj)}` : ''}${co.address ? ` · ${esc(co.address)}` : ''}</p>
-<p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="mailto:${esc(co.email)}">${esc(co.email)}</a></p></footer>
+<p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a>${co.email ? ` · ${mail(co)}` : ''}</p></footer>
 </body></html>`;
 }
 
@@ -34,7 +36,7 @@ export function homePage() {
 <div class="card"><h3>Automated rules</h3><p>Pause and resume our own ad groups based on spend and return thresholds set by our team, with a full history of every action.</p></div>
 <div class="card"><h3>Security</h3><p>Access requires our administrator login. Access tokens are stored encrypted (AES-256-GCM) and can be revoked at any time in TikTok Business Center.</p></div>
 </section>
-<section class="note"><h2>Who uses it</h2><p>This tool is used only by the team of ${esc(co.name)} to manage advertising accounts that belong to our company. It is not offered to third parties. Questions: <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p></section>`);
+<section class="note"><h2>Who uses it</h2><p>This tool is used only by the team of ${esc(co.name)} to manage advertising accounts that belong to our company. It is not offered to third parties. Questions: ${mail(co)}.</p></section>`);
 }
 
 export function privacyPage() {
@@ -49,9 +51,9 @@ export function privacyPage() {
 <h2>2. How we use it</h2><p>Only to create and manage our campaigns, upload our creatives, manage our catalogs, read reports and apply the automated rules our team configures. We do not sell, rent or share this data with third parties, and we do not use it for any purpose other than managing our own advertising.</p>
 <h2>3. Personal data of customers</h2><p>When we send a purchase event to TikTok (Events API), customer email and phone are hashed with SHA-256 before leaving our servers. We keep only what is needed to attribute sales to ads.</p>
 <h2>4. Storage and security</h2><p>Data is stored in a managed PostgreSQL database with restricted access. TikTok access tokens are encrypted with AES-256-GCM, and secrets are kept in environment variables, never in source code. All traffic uses HTTPS.</p>
-<h2>5. Retention and deletion</h2><p>Advertising and sales records are kept while needed for financial and performance analysis. Access can be revoked at any time in TikTok Business Center; after revocation the token stops working and is deleted from the Platform. To request deletion of any data, write to <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p>
-<h2>6. Your rights</h2><p>Under the LGPD you may request access, correction or deletion of personal data. Contact: <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p>
-<h2>7. Controller</h2><p>${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? `, CNPJ ${esc(co.cnpj)}` : ''}${co.address ? `, ${esc(co.address)}` : ''}. Email: <a href="mailto:${esc(co.email)}">${esc(co.email)}</a>.</p>
+<h2>5. Retention and deletion</h2><p>Advertising and sales records are kept while needed for financial and performance analysis. Access can be revoked at any time in TikTok Business Center; after revocation the token stops working and is deleted from the Platform. To request deletion of any data, write to ${mail(co)}.</p>
+<h2>6. Your rights</h2><p>Under the LGPD you may request access, correction or deletion of personal data. Contact: ${mail(co)}.</p>
+<h2>7. Controller</h2><p>${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? `, CNPJ ${esc(co.cnpj)}` : ''}${co.address ? `, ${esc(co.address)}` : ''}. ${co.email ? `Email: ${mail(co)}.` : ''}</p>
 </article>`);
 }
 
@@ -65,5 +67,5 @@ export function termsPage() {
 <h2>4. Automated actions</h2><p>Automated rules are configured and enabled by our team. Every action is logged with its reason and can be reverted.</p>
 <h2>5. Liability</h2><p>The Platform is provided "as is" for internal use. ${esc(co.name)} is responsible for the campaigns it creates and the budgets it sets.</p>
 <h2>6. Law</h2><p>These terms are governed by the laws of Brazil.</p>
-<h2>7. Contact</h2><p><a href="mailto:${esc(co.email)}">${esc(co.email)}</a></p></article>`);
+<h2>7. Contact</h2><p>${co.email ? mail(co) : `${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? `, CNPJ ${esc(co.cnpj)}` : ''}`}</p></article>`);
 }

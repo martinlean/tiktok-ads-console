@@ -19,7 +19,7 @@ export const config = {
   company: {
     name: env('COMPANY_NAME', '[Razão social]'),
     cnpj: env('COMPANY_CNPJ', '[CNPJ]'),
-    email: env('CONTACT_EMAIL', '[e-mail de contato]'),
+    email: env('CONTACT_EMAIL'),
     product: env('PRODUCT_NAME', 'Media Buying Console'),
     address: env('COMPANY_ADDRESS', ''),
   },
