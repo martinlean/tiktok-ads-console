@@ -29,7 +29,7 @@ O que o teste cobre:
 
 ## Produção
 
-1. **Banco**: crie um projeto no Supabase e copie a connection string (Session pooler) para `DATABASE_URL`. Rode `npm run db:setup` uma vez.
+1. **Banco** (Postgres comum; o console não usa nada específico do Supabase). Em produção está no Supabase `supabase-emerald-ocean`, área (schema) `console`, usuário próprio `console_app` (dono só dessa área; a API pública do Supabase não enxerga essas tabelas). `DATABASE_URL` usa o pooler em modo transação: `postgres://console_app.<ref>:<senha>@aws-1-us-east-1.pooler.supabase.com:6543/postgres`. Para criar as tabelas de novo: `npm run db:setup`. Teste: `/health?db=1`.
 2. **Vercel**: importe o repositório; cadastre as variáveis de `.env.example`. Ligue o domínio e use-o em `PUBLIC_URL`.
 3. **Railway**: novo serviço a partir do mesmo repositório, comando `npm run worker`, mesmas variáveis.
 4. **TikTok**: no app da Marketing API, a Redirect URL é `PUBLIC_URL/tiktok/business/callback`. Depois da aprovação, preencha `TIKTOK_APP_ID` e `TIKTOK_APP_SECRET` (só nas variáveis, nunca no código).
