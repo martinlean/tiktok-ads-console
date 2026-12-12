@@ -53,7 +53,12 @@ r.on('GET', '/terms', (req, res) => send(res, 200, termsPage()), { public: true 
 r.on('GET', '/app', (req, res) => serveFile(res, ROOT, 'app/index.html'), { public: true });
 r.on('GET', '/app/:file', (req, res, p) => serveFile(res, ROOT, `app/${p.file}`), { public: true });
 r.on('GET', '/favicon.ico', (req, res) => serveFile(res, ROOT, 'app/favicon.svg'), { public: true });
-r.on('GET', '/health', (req, res) => send(res, 200, { ok: true }), { public: true });
+// /health?db=1 também testa o banco (sem expor detalhes do erro; ele vai para o log)
+r.on('GET', '/health', async (req, res) => {
+  if (!new URL(req.url, 'http://x').searchParams.get('db')) return send(res, 200, { ok: true });
+  try { await one('SELECT 1 AS ok FROM settings LIMIT 1'); send(res, 200, { ok: true, db: 'ok' }); }
+  catch (e) { console.error('health db', e.message); send(res, 503, { ok: false, db: 'erro' }); }
+}, { public: true });
 
 /* ---------------- Autorização do TikTok ---------------- */
 r.on('GET', '/tiktok/connect', (req, res) => {
