@@ -170,8 +170,90 @@ for (const level of ['campaign', 'adgroup', 'ad']) {
     return [0, 'OK', { [`${level}_ids`]: ids }];
   };
 }
-// Smart+: mesmas regras, rotas próprias
-for (const k of Object.keys(routes)) if (/^(campaign|adgroup|ad)\//.test(k)) routes[`smart_plus/${k}`] = (p, res) => routes[k]({ ...p, __smart: true }, res);
+// Desde 1º/jan/2027 as rotas antigas não criam mais campanhas manuais de Vendas (Legacy Manual Flow)
+const LEGACY_CUTOFF = 'Legacy Manual Flow campaigns can no longer be created. Use the Upgraded Smart+ APIs.';
+const legacyCampaign = routes['campaign/create/'];
+routes['campaign/create/'] = (p, res) => (/WEB_CONVERSIONS|PRODUCT_SALES|APP_PROMOTION|LEAD_GENERATION/.test(p.objective_type || '') ? [40002, LEGACY_CUTOFF] : legacyCampaign(p, res));
+routes['adgroup/create/'] = () => [40002, LEGACY_CUTOFF];
+routes['ad/create/'] = () => [40002, LEGACY_CUTOFF];
+
+// Smart+ atualizado (formato do SDK oficial, yml_files/smart_plus_*)
+const byRequest = new Map(); // request_id → id criado (o mesmo pedido repetido não cria de novo)
+const isReqId = (v) => /^\d{1,19}$/.test(String(v ?? ''));
+const sp = {
+  'smart_plus/campaign/create/': (p, res) => {
+    const miss = need(p, ['advertiser_id', 'request_id', 'campaign_name', 'objective_type']);
+    if (miss.length) return [40002, `${miss[0]} is required`];
+    if (!isReqId(p.request_id)) return [40002, 'request_id must be a 64-bit integer string'];
+    if (byRequest.has(`c:${p.request_id}`)) return [0, 'OK', { campaign_id: byRequest.get(`c:${p.request_id}`) }];
+    if (p.objective_type !== 'WEB_CONVERSIONS' && p.objective_type !== 'APP_PROMOTION' && p.objective_type !== 'LEAD_GENERATION') return [40002, 'objective_type not supported'];
+    const cbo = p.budget_optimize_on !== false;
+    if (cbo && (need(p, ['budget_mode', 'budget']).length)) return [40002, 'budget is required when budget_optimize_on is true'];
+    if (p.budget_mode && !['BUDGET_MODE_DYNAMIC_DAILY_BUDGET', 'BUDGET_MODE_TOTAL'].includes(p.budget_mode)) return [40002, 'budget_mode invalid'];
+    if (S.campaigns.some((c) => c.advertiser_id === p.advertiser_id && c.campaign_name === p.campaign_name)) return [40002, 'campaign name already exists'];
+    const c = { ...p, campaign_id: id(), operation_status: p.operation_status || 'ENABLE', smart: true, cbo };
+    S.campaigns.push(c);
+    byRequest.set(`c:${p.request_id}`, c.campaign_id);
+    if (dropOnce) { dropOnce = false; res.destroy(); return null; }
+    return [0, 'OK', { campaign_id: c.campaign_id }];
+  },
+  'smart_plus/adgroup/create/': (p) => {
+    const miss = need(p, ['advertiser_id', 'request_id', 'campaign_id', 'adgroup_name', 'optimization_goal', 'billing_event', 'promotion_type', 'schedule_type', 'schedule_start_time', 'targeting_spec', 'pixel_id']);
+    if (miss.length) return [40002, `${miss[0]} is required`];
+    if (!isReqId(p.request_id)) return [40002, 'request_id must be a 64-bit integer string'];
+    if (byRequest.has(`g:${p.request_id}`)) return [0, 'OK', { adgroup_id: byRequest.get(`g:${p.request_id}`) }];
+    if (!p.targeting_spec.location_ids?.length) return [40002, 'targeting_spec.location_ids is required'];
+    if (p.location_ids) return [40002, 'location_ids must be inside targeting_spec'];
+    const camp = S.campaigns.find((c) => c.campaign_id === p.campaign_id && c.smart);
+    if (!camp) return [40002, 'campaign not found'];
+    if (camp.cbo && p.budget) return [40002, 'budget must be set on the campaign when budget_optimize_on is true'];
+    if (!camp.cbo && !p.budget) return [40002, 'budget is required when campaign budget optimization is off'];
+    if (p.budget && Number(p.budget) < 20) return [40002, 'budget must be at least 20 BRL'];
+    if (p.placement_type === 'PLACEMENT_TYPE_NORMAL' && !p.placements?.length) return [40002, 'placements is required'];
+    if (camp.catalog_enabled && !p.catalog_id) return [40002, 'catalog_id is required'];
+    const g = { ...p, adgroup_id: id(), status: p.operation_status === 'DISABLE' ? 'DISABLE' : 'ENABLE', spend: 0, rate: 0.6 + Math.random(), smart: true };
+    S.adgroups.push(g);
+    byRequest.set(`g:${p.request_id}`, g.adgroup_id);
+    return [0, 'OK', { adgroup_id: g.adgroup_id }];
+  },
+  'smart_plus/ad/create/': (p) => {
+    if (!S.adgroups.some((g) => g.adgroup_id === p.adgroup_id && g.smart)) return [40002, 'adgroup not found'];
+    if (need(p, ['ad_name']).length) return [40002, 'ad_name is required'];
+    const list = p.creative_list || [];
+    if (!list.length || list.length > 50) return [40002, 'creative_list must have 1 to 50 items'];
+    for (const c of list) {
+      const ci = c.creative_info || {};
+      const miss = need(ci, ['ad_format', 'identity_id', 'identity_type']);
+      if (miss.length) return [40002, `creative_info.${miss[0]} is required`];
+      const v = ci.video_info?.video_id;
+      if (!v) return [40002, 'creative_info.video_info.video_id is required'];
+      if (!S.videos[v] || S.videos[v].advertiser_id !== p.advertiser_id) return [40002, 'video does not belong to this advertiser'];
+    }
+    if (!p.landing_page_url_list?.[0]?.landing_page_url) return [40002, 'landing_page_url_list is required'];
+    const texts = (p.ad_text_list || []).map((t) => t.ad_text).join(' ');
+    const a = { ...p, smart_plus_ad_id: id(), operation_status: 'DISABLE', at: Date.now(), reject: /REJEITAR/i.test(texts) };
+    a.ad_id = a.smart_plus_ad_id;
+    S.ads.push(a);
+    return [0, 'OK', { smart_plus_ad_id: a.smart_plus_ad_id }];
+  },
+  'smart_plus/campaign/get/': (p) => routes['campaign/get/'](p),
+  'smart_plus/adgroup/get/': (p) => routes['adgroup/get/'](p),
+  'smart_plus/ad/get/': (p) => {
+    const f = p.filtering || {};
+    const list = S.ads.filter((a) => a.smart_plus_ad_id && a.advertiser_id === p.advertiser_id && (!f.adgroup_ids || f.adgroup_ids.includes(a.adgroup_id)) && (!f.smart_plus_ad_ids || f.smart_plus_ad_ids.map(String).includes(a.smart_plus_ad_id)))
+      .map(({ ad_id, ...a }) => ({ ...a, secondary_status: Date.now() - a.at < 3000 ? 'AD_STATUS_IN_REVIEW' : a.reject ? 'AD_STATUS_REJECT' : (a.operation_status === 'ENABLE' ? 'AD_STATUS_DELIVERY_OK' : 'AD_STATUS_DISABLE') }));
+    return [0, 'OK', page(list, p)];
+  },
+  'smart_plus/ad/review_info/': (p) => [0, 'OK', { ad_review_map: Object.fromEntries((p.smart_plus_ad_ids || []).map((x) => [x, { reject_info: [{ reason: 'Texto do anúncio com promessa exagerada (simulado)' }] }])) }],
+};
+Object.assign(routes, sp);
+for (const level of ['campaign', 'adgroup', 'ad']) {
+  const key = level === 'ad' ? 'smart_plus_ad_ids' : `${level}_ids`;
+  routes[`smart_plus/${level}/status/update/`] = (p) => {
+    if (level === 'ad' && p.ad_ids) return [40002, 'use smart_plus_ad_ids'];
+    return routes[`${level}/status/update/`]({ ...p, [`${level}_ids`]: p[key] });
+  };
+}
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${port}`);

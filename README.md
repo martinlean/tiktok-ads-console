@@ -50,7 +50,21 @@ openssl rand -base64 32   # TOKEN_KEY
 
 ## Campos a conferir na API real
 
-Os corpos enviados ao TikTok ficam todos em `src/tiktok/payloads.js`. Os marcados `CONFERIR` (campos de catálogo e rotas `smart_plus/...`) não puderam ser validados sem o app aprovado. Se o TikTok recusar algum campo, dá para corrigir sem mexer no código: no modelo, em **Avançado**, o JSON `extra` é mesclado por nível (`campaign`, `adgroup`, `ad`, `creative`).
+Os corpos enviados ao TikTok ficam todos em `src/tiktok/payloads.js`.
+
+**Smart+ atualizado (obrigatório desde 1º/jan/2027).** O TikTok não cria mais campanhas manuais antigas de Vendas pelas rotas `campaign/`, `adgroup/` e `ad/create/`. O console cria tudo pelas rotas `smart_plus/...`, com dois jeitos de trabalhar:
+
+| | Controle manual (`web`, `catalog_manual`) | Automático (`web_smart`, `catalog_smart`) |
+|---|---|---|
+| Orçamento | no conjunto (ou campanha, se o modelo pedir) | na campanha (CBO) |
+| Público | exatamente o do modelo (`targeting_optimization_mode: MANUAL`) | ampliado pelo TikTok (`AUTOMATIC`) |
+| Posicionamento | o do modelo (`PLACEMENT_TYPE_NORMAL`) ou automático | idem |
+| Lance | menor custo ou custo-alvo | idem |
+| Anúncio | 1 vídeo e 1 texto por anúncio, `creative_auto_add_toggle: false` | 1 anúncio por conjunto com todos os vídeos (até 50) e textos |
+
+Campanha e conjunto levam `request_id` fixo, então repetir depois de uma queda de rede não cria em dobro. Ligar/pausar usa `smart_plus/.../status/update/` (anúncio por `smart_plus_ad_ids`) e, se o TikTok recusar, tenta a rota antiga, para objetos criados à mão.
+
+Os campos marcados `CONFERIR` (principalmente os de catálogo: `catalog_type`, `product_source`, `product_specific_type`) não puderam ser validados sem o app aprovado. Se o TikTok recusar algum campo, dá para corrigir sem mexer no código: no modelo, em **Avançado**, o JSON `extra` é mesclado por nível (`campaign`, `adgroup`, `ad`, `creative`).
 
 ## Segurança
 

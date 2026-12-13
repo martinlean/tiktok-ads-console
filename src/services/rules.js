@@ -1,7 +1,7 @@
 // Regra automática (1x por minuto): pausa conjunto com gasto alto e ROI baixo; religa só o que ela mesma pausou.
 // Nasce DESLIGADA e em modo "só avisar". Nunca trata erro de fonte como "zero vendas".
 import { q, all, one, getSetting, logEvent } from '../db.js';
-import { post } from '../tiktok/client.js';
+import { updateStatus } from './manage.js';
 import { tokenOf } from './connections.js';
 import { notify } from './telegram.js';
 
@@ -77,7 +77,7 @@ export async function runRules() {
     if (s.mode === 'act') {
       try {
         const token = await tokenOf(d.connection_id);
-        await post('adgroup/status/update/', { advertiser_id: d.advertiser_id, adgroup_ids: [d.adgroup_id], operation_status: d.action === 'pause' ? 'DISABLE' : 'ENABLE' }, { token });
+        await updateStatus({ advertiserId: d.advertiser_id, level: 'adgroup', ids: [d.adgroup_id], op: d.action === 'pause' ? 'DISABLE' : 'ENABLE', token });
         // Só marca depois do code 0
         await q('UPDATE adgroups SET status=$2, paused_by_rule=$3, updated_at=now() WHERE adgroup_id=$1', [d.adgroup_id, d.action === 'pause' ? 'DISABLE' : 'ENABLE', d.action === 'pause']);
         ok = true;

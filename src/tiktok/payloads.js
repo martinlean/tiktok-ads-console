@@ -2,28 +2,36 @@
 // Tudo o que vai para a API sai DAQUI, num lugar só, para ajustar rápido no primeiro teste real.
 // Cada nível aceita "extra" no modelo (JSON) que é mesclado por cima: dá para corrigir um campo pela tela,
 // sem mexer no código. Campos marcados CONFERIR ainda não foram validados contra a API real.
+//
+// Desde 1º/jan/2027 o TikTok não cria mais campanhas "manuais antigas" (Legacy Manual Flow) de Vendas pelas
+// rotas campaign/adgroup/ad/create. Tudo agora sai pelas rotas do Smart+ atualizado (smart_plus/...), que
+// aceitam dois jeitos de trabalhar:
+//   - controle manual: orçamento no conjunto, público escolhido (targeting_optimization_mode MANUAL),
+//     posicionamentos escolhidos, lance definido e 1 vídeo por anúncio, sem criativos gerados pelo TikTok;
+//   - automático: orçamento na campanha (CBO), público e posicionamentos automáticos e 1 anúncio por conjunto
+//     com todos os vídeos e textos, para o TikTok combinar e otimizar.
+// Campos conferidos na especificação oficial (SDK tiktok/tiktok-business-api-sdk, yml_files/smart_plus_*).
+import { createHash } from 'node:crypto';
 import { tiktokTime } from '../util.js';
 
 export const KINDS = {
-  web: { label: 'Conversão no site (manual)', smart: false, catalog: false },
-  catalog_manual: { label: 'Catálogo (manual)', smart: false, catalog: true },
-  catalog_smart: { label: 'Catálogo Smart+', smart: true, catalog: true },
-  web_smart: { label: 'Conversão no site Smart+', smart: true, catalog: false },
+  web: { label: 'Conversão no site: controle manual', smart: true, manual: true, catalog: false },
+  web_smart: { label: 'Conversão no site: Smart+ automático', smart: true, manual: false, catalog: false },
+  catalog_manual: { label: 'Catálogo: controle manual', smart: true, manual: true, catalog: true },
+  catalog_smart: { label: 'Catálogo: Smart+ automático', smart: true, manual: false, catalog: true },
 };
 
-// Rotas por tipo. Smart+ tem rotas próprias (CONFERIR na documentação de Smart+ antes do primeiro lote).
-export function paths(kind) {
-  if (KINDS[kind]?.smart) {
-    return {
-      campaign: 'smart_plus/campaign/create/', adgroup: 'smart_plus/adgroup/create/', ad: 'smart_plus/ad/create/',
-      campaignGet: 'smart_plus/campaign/get/', adgroupGet: 'smart_plus/adgroup/get/', adGet: 'smart_plus/ad/get/',
-    };
-  }
+// Todas as criações usam o Smart+ atualizado.
+export function paths() {
   return {
-    campaign: 'campaign/create/', adgroup: 'adgroup/create/', ad: 'ad/create/',
-    campaignGet: 'campaign/get/', adgroupGet: 'adgroup/get/', adGet: 'ad/get/',
+    campaign: 'smart_plus/campaign/create/', adgroup: 'smart_plus/adgroup/create/', ad: 'smart_plus/ad/create/',
+    campaignGet: 'smart_plus/campaign/get/', adgroupGet: 'smart_plus/adgroup/get/', adGet: 'smart_plus/ad/get/',
+    reviewInfo: 'smart_plus/ad/review_info/',
   };
 }
+// Nome do campo de IDs por nível nas rotas smart_plus/.../status/update/ e get
+export const ID_FIELD = { campaign: 'campaign_ids', adgroup: 'adgroup_ids', ad: 'smart_plus_ad_ids' };
+export const adIdOf = (a) => String(a?.smart_plus_ad_id ?? a?.ad_id ?? '');
 
 export const DEFAULT_UTM = 'utm_source=tiktok&utm_campaign=__CAMPAIGN_NAME__|__CAMPAIGN_ID__&utm_medium=__AID_NAME__|__AID__&utm_content=__CID_NAME__|__CID__';
 
@@ -33,75 +41,122 @@ export function landingUrl(cfg) {
   return base + (base.includes('?') ? '&' : '?') + DEFAULT_UTM;
 }
 
-const budgetFields = (b) => (b?.mode === 'BUDGET_MODE_INFINITE' ? { budget_mode: 'BUDGET_MODE_INFINITE' } : { budget_mode: b?.mode || 'BUDGET_MODE_DAY', budget: Number(b?.amount) });
+// request_id: número de 64 bits em texto. O mesmo pedido repetido (queda de rede) cria uma vez só.
+export function requestId(...parts) {
+  const h = createHash('sha256').update(parts.join('|')).digest();
+  return (h.readBigUInt64BE(0) & 0x7fffffffffffffffn).toString();
+}
 
-export function campaignBody(kind, cfg, advertiserId, name) {
-  const campaignBudget = cfg.budget?.level === 'campaign';
+// Smart+ só tem orçamento diário dinâmico (média da semana) ou total.
+function budgetFields(b) {
+  const total = b?.mode === 'BUDGET_MODE_TOTAL';
+  return { budget_mode: total ? 'BUDGET_MODE_TOTAL' : 'BUDGET_MODE_DYNAMIC_DAILY_BUDGET', budget: Number(b?.amount) };
+}
+const isManual = (kind) => KINDS[kind]?.manual !== false;
+// No automático o orçamento fica na campanha; no manual, onde o modelo mandar (padrão: conjunto).
+const campaignBudget = (kind, cfg) => (isManual(kind) ? cfg.budget?.level === 'campaign' : cfg.budget?.level !== 'adgroup');
+
+export function campaignBody(kind, cfg, advertiserId, name, rid = name) {
+  const cbo = campaignBudget(kind, cfg);
   const body = {
     advertiser_id: advertiserId,
+    request_id: requestId(advertiserId, 'campaign', rid),
     campaign_name: name,
-    objective_type: KINDS[kind]?.catalog ? 'PRODUCT_SALES' : (cfg.objective || 'WEB_CONVERSIONS'),
-    ...(campaignBudget ? budgetFields(cfg.budget) : { budget_mode: 'BUDGET_MODE_INFINITE' }),
+    objective_type: 'WEB_CONVERSIONS',
+    sales_destination: 'WEBSITE',
+    budget_optimize_on: cbo,
+    ...(cbo ? budgetFields(cfg.budget) : {}),
     operation_status: 'DISABLE',
   };
-  if (KINDS[kind]?.catalog) body.campaign_product_source = 'CATALOG'; // CONFERIR
+  if (KINDS[kind]?.catalog) Object.assign(body, { catalog_enabled: true, catalog_type: 'ECOMMERCE' }); // catalog_type: CONFERIR
   return { ...body, ...(cfg.extra?.campaign || {}) };
 }
 
 export function adgroupBody(kind, cfg, ctx) {
   const t = cfg.targeting || {};
-  const auto = !Array.isArray(cfg.placements) || !cfg.placements.length;
-  const body = {
-    advertiser_id: ctx.advertiserId,
-    campaign_id: ctx.campaignId,
-    adgroup_name: ctx.name,
-    promotion_type: 'WEBSITE',
-    placement_type: auto ? 'PLACEMENT_TYPE_AUTOMATIC' : 'PLACEMENT_TYPE_NORMAL',
-    ...(auto ? {} : { placements: cfg.placements }),
+  const manual = isManual(kind);
+  const manualPlacements = Array.isArray(cfg.placements) && cfg.placements.length > 0;
+  const targeting = {
     location_ids: t.location_ids?.length ? t.location_ids : ['3469034'], // Brasil
     ...(t.age_groups?.length ? { age_groups: t.age_groups } : {}),
     gender: t.gender || 'GENDER_UNLIMITED',
     ...(t.languages?.length ? { languages: t.languages } : {}),
-    ...(cfg.budget?.level === 'campaign' ? {} : budgetFields(cfg.budget)),
-    schedule_type: 'SCHEDULE_FROM_NOW',
-    schedule_start_time: tiktokTime(cfg.schedule?.start ? new Date(cfg.schedule.start) : new Date(Date.now() + 10 * 60000)),
+    ...(t.interest_category_ids?.length ? { interest_category_ids: t.interest_category_ids } : {}),
+    ...(t.audience_ids?.length ? { audience_ids: t.audience_ids } : {}),
+    ...(t.excluded_audience_ids?.length ? { excluded_audience_ids: t.excluded_audience_ids } : {}),
+  };
+  const body = {
+    advertiser_id: ctx.advertiserId,
+    request_id: requestId(ctx.advertiserId, 'adgroup', ctx.campaignId, ctx.name),
+    campaign_id: ctx.campaignId,
+    adgroup_name: ctx.name,
+    promotion_type: 'WEBSITE',
     optimization_goal: 'CONVERT',
     optimization_event: cfg.optimization_event || 'SHOPPING',
     pixel_id: ctx.pixelId,
     billing_event: 'OCPM',
     bid_type: cfg.bid?.type || 'BID_TYPE_NO_BID',
     ...(cfg.bid?.type === 'BID_TYPE_CUSTOM' && cfg.bid?.amount ? { conversion_bid_price: Number(cfg.bid.amount) } : {}),
+    // Público: manual usa exatamente o que está no modelo; automático deixa o TikTok buscar (local e idade viram ponto de partida)
+    targeting_optimization_mode: manual ? 'MANUAL' : 'AUTOMATIC',
+    targeting_spec: targeting,
+    placement_type: manualPlacements ? 'PLACEMENT_TYPE_NORMAL' : 'PLACEMENT_TYPE_AUTOMATIC',
+    ...(manualPlacements ? { placements: cfg.placements } : {}),
+    ...(campaignBudget(kind, cfg) ? {} : budgetFields(cfg.budget)),
+    schedule_type: cfg.schedule?.end ? 'SCHEDULE_START_END' : 'SCHEDULE_FROM_NOW',
+    schedule_start_time: tiktokTime(cfg.schedule?.start ? new Date(cfg.schedule.start) : new Date(Date.now() + 10 * 60000)),
+    ...(cfg.schedule?.end ? { schedule_end_time: tiktokTime(new Date(cfg.schedule.end)) } : {}),
     operation_status: 'DISABLE',
   };
   if (KINDS[kind]?.catalog) {
     Object.assign(body, {
-      shopping_ads_type: 'VIDEO', // CONFERIR
       product_source: 'CATALOG', // CONFERIR
       catalog_id: cfg.catalog?.catalog_id,
-      catalog_authorized_bc_id: cfg.catalog?.bc_id,
-      ...(cfg.catalog?.product_set_id ? { product_set_id: cfg.catalog.product_set_id } : {}),
+      ...(cfg.catalog?.bc_id ? { catalog_authorized_bc_id: cfg.catalog.bc_id } : {}),
     });
   }
   return { ...body, ...(cfg.extra?.adgroup || {}) };
 }
 
+/**
+ * Um anúncio Smart+ (até 50 criativos). ctx.videos: [{tiktokVideoId, coverImageId}].
+ * Manual: chamado 1 vez por vídeo (1 criativo e 1 texto por anúncio). Automático: 1 vez por conjunto com tudo.
+ */
 export function adBody(kind, cfg, ctx) {
+  const manual = isManual(kind);
   const texts = (cfg.ad?.texts || []).filter(Boolean);
-  const creatives = ctx.ads.map((a, i) => ({
-    ad_name: a.name,
-    identity_type: ctx.identityType || 'CUSTOMIZED_USER',
-    identity_id: ctx.identityId,
-    ...(ctx.identityBcId ? { identity_authorized_bc_id: ctx.identityBcId } : {}),
-    ad_format: 'SINGLE_VIDEO',
-    video_id: a.tiktokVideoId,
-    ...(a.coverImageId ? { image_ids: [a.coverImageId] } : {}),
-    ad_text: texts.length ? texts[(ctx.seq + i) % texts.length] : '',
-    call_to_action: cfg.ad?.call_to_action || 'SHOP_NOW',
-    landing_page_url: landingUrl(cfg),
-    ...(KINDS[kind]?.catalog ? { product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL' } : {}), // CONFERIR
-    ...(cfg.extra?.creative || {}),
+  const pick = manual ? (texts.length ? [texts[ctx.seq % texts.length]] : []) : texts;
+  const creative_list = ctx.videos.map((v) => ({
+    creative_info: {
+      ad_format: 'SINGLE_VIDEO',
+      video_info: { video_id: v.tiktokVideoId },
+      ...(v.coverImageId ? { image_info: [{ web_uri: v.coverImageId }] } : {}), // CONFERIR: capa por ID de imagem
+      identity_type: ctx.identityType || 'CUSTOMIZED_USER',
+      identity_id: ctx.identityId,
+      ...(ctx.identityBcId ? { identity_authorized_bc_id: ctx.identityBcId } : {}),
+      ...(cfg.extra?.creative || {}),
+    },
   }));
-  return { advertiser_id: ctx.advertiserId, adgroup_id: ctx.adgroupId, creatives, ...(cfg.extra?.ad || {}) };
+  const ad_configuration = {
+    // Manual: não deixa o TikTok gerar e somar criativos novos durante a veiculação
+    ...(manual ? { creative_auto_add_toggle: false } : {}),
+    ...(KINDS[kind]?.catalog ? {
+      product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL', // CONFERIR
+      ...(cfg.catalog?.product_set_id ? { product_set_id: cfg.catalog.product_set_id } : {}),
+    } : {}),
+  };
+  return {
+    advertiser_id: ctx.advertiserId,
+    adgroup_id: ctx.adgroupId,
+    ad_name: ctx.name,
+    operation_status: 'DISABLE',
+    creative_list,
+    ...(pick.length ? { ad_text_list: pick.map((ad_text) => ({ ad_text })) } : {}),
+    call_to_action_list: [{ call_to_action: cfg.ad?.call_to_action || 'SHOP_NOW' }],
+    landing_page_url_list: [{ landing_page_url: landingUrl(cfg) }],
+    ...(Object.keys(ad_configuration).length ? { ad_configuration } : {}),
+    ...(cfg.extra?.ad || {}),
+  };
 }
 
 // Nomes únicos e previsíveis (a criação não é repetível às cegas: procuramos pelo nome antes)

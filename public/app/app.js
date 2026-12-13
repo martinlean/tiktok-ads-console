@@ -199,7 +199,7 @@ async function editTemplate(t) {
   view().innerHTML = `<div class="head"><h1>${t ? 'Editar modelo' : 'Novo modelo'}</h1><div class="push"><a class="btn" href="#modelos">Voltar</a><button class="btn primary" id="save">Salvar modelo</button></div></div>
   <div class="card"><h2>Geral</h2><div class="form">
     <label>Nome do modelo<input id="name" value="${esc(t?.name || '')}" placeholder="Ex.: Produto X — conversão BR"></label>
-    <label>Tipo<select id="kind">${Object.entries(STATUS.kinds).map(([k, v]) => `<option value="${k}" ${sel(kind, k)}>${esc(v.label)}</option>`).join('')}</select></label>
+    <label>Tipo<select id="kind">${Object.entries(STATUS.kinds).map(([k, v]) => `<option value="${k}" ${sel(kind, k)}>${esc(v.label)}</option>`).join('')}</select><span class="muted small">Tudo sai pelo Smart+ do TikTok. Controle manual: orçamento, público, posicionamento e lance exatamente como abaixo, 1 vídeo por anúncio e sem criativos automáticos. Automático: o TikTok amplia público e combina vídeos e textos.</span></label>
     <label>Produto (entra no nome como {produto})<input id="product" value="${esc(c.product || '')}" placeholder="produtoX"></label>
   </div>
   <h3>Nomes</h3><div class="form">
@@ -305,7 +305,7 @@ ROUTES.massa = async () => {
         <label>Campanhas por conta<input type="number" id="cpa" min="1" max="500" value="${w.campaigns_per_account}"></label>
         <label>Conjuntos por campanha<input type="number" id="apc" min="1" max="50" value="${w.adgroups_per_campaign}"></label>
         <label>Distribuição dos vídeos<select id="dist"><option value="rotate" ${w.distribution === 'rotate' ? 'selected' : ''}>Rodízio: N vídeos por conjunto</option><option value="all" ${w.distribution === 'all' ? 'selected' : ''}>Todos os vídeos em cada conjunto</option></select></label>
-        <label>Anúncios por conjunto (no rodízio)<input type="number" id="adp" min="1" max="20" value="${w.ads_per_adgroup}"></label>
+        <label>Vídeos por conjunto (no rodízio)<span class="muted small">no controle manual, 1 anúncio por vídeo; no Smart+ automático, 1 anúncio com todos eles</span><input type="number" id="adp" min="1" max="20" value="${w.ads_per_adgroup}"></label>
         <label class="full">Nome do lote<input id="bname" value="${esc(w.name)}" placeholder="Ex.: Produto X — teste de ganchos 12/12"></label>
       </div>${nav(true, 'Ver revisão')}`;
     $('#vall').onclick = () => $$('[data-v]').forEach((c) => (c.checked = true));

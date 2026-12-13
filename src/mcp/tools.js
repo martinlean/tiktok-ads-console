@@ -91,7 +91,7 @@ export const TOOLS = [
 
   /* ---------- Modelos ---------- */
   { name: 'listar_modelos', title: 'Modelos de campanha', annotations: RO,
-    description: 'Lista os modelos (id, nome, tipo, config). Tipos: web (conversão no site), catalog_manual, catalog_smart (Smart+), web_smart.',
+    description: 'Lista os modelos (id, nome, tipo, config). Tipos (todos criados pelo Smart+ do TikTok): web (conversão no site, controle manual), web_smart (conversão no site, automático), catalog_manual (catálogo, controle manual), catalog_smart (catálogo, automático). Controle manual = orçamento por conjunto, público e posicionamentos do modelo, lance definido, 1 vídeo por anúncio, sem criativos automáticos.',
     input: S.obj(), call: () => ['GET', '/api/templates'] },
   { name: 'salvar_modelo', title: 'Criar ou editar modelo', annotations: WRITE,
     description: `Cria (sem id) ou substitui (com id) um modelo de campanha. Para editar, leia antes com listar_modelos e mande o config completo.\n${TEMPLATE_CONFIG_HELP}`,
@@ -132,7 +132,7 @@ export const TOOLS = [
     description: 'Conjuntos conhecidos pelo console com status (ENABLE/DISABLE), se foram pausados pela regra e o gasto de hoje.',
     input: S.obj({ advertiser_id: S.str('filtrar por conta'), campaign_id: S.str('filtrar por campanha') }), call: (a) => ['GET', `/api/adgroups${qs(a)}`] },
   { name: 'ligar_pausar', title: 'Ligar ou pausar', annotations: DESTR,
-    description: 'Liga (ENABLE) ou pausa (DISABLE) campanhas, conjuntos ou anúncios de UMA conta. Ligar começa a gastar: confirme com o usuário. smart=true para objetos Smart+.',
+    description: 'Liga (ENABLE) ou pausa (DISABLE) campanhas, conjuntos ou anúncios de UMA conta. Ligar começa a gastar: confirme com o usuário. Usa a rota do Smart+ e, se o TikTok recusar, a rota antiga. smart=false tenta a rota antiga primeiro (objetos criados à mão no fluxo antigo).',
     input: S.obj({ advertiser_id: S.str('ID da conta'), level: S.str('nível', { enum: ['campaign', 'adgroup', 'ad'] }), ids: S.arr(S.str('ID'), 'IDs do TikTok'), status: S.str('ação', { enum: ['ENABLE', 'DISABLE'] }), smart: S.bool('objetos Smart+') }, ['advertiser_id', 'level', 'ids', 'status']),
     call: (a) => ['POST', '/api/status-update', a] },
 

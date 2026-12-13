@@ -3,13 +3,15 @@
 // só marca criado depois do code 0.
 import { q, one, all, logEvent } from '../db.js';
 import { get, post, TikTokError } from '../tiktok/client.js';
-import { campaignBody, adgroupBody, adBody, paths, KINDS } from '../tiktok/payloads.js';
+import { campaignBody, adgroupBody, adBody, paths, KINDS, ID_FIELD, adIdOf } from '../tiktok/payloads.js';
 import { tokenForAccount, isActive } from './connections.js';
 import { ensureVideo } from './creatives.js';
 import { fillName, dayIn, chunk } from '../util.js';
 
 const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '').slice(0, 24);
 const pad = (n) => String(n).padStart(2, '0');
+// Vídeos de um anúncio do plano (lotes antigos guardavam um só em video_id)
+export const adVideos = (a) => (a.video_ids?.length ? a.video_ids : a.video_id != null ? [a.video_id] : []);
 
 /**
  * Monta o lote. input: { name, template_id, advertiser_ids[], video_ids[], campaigns_per_account,
@@ -27,6 +29,7 @@ export async function planBatch(input) {
   const groups = Math.max(1, Math.min(50, Number(input.adgroups_per_campaign) || 1));
   const adsPer = Math.max(1, Math.min(20, Number(input.ads_per_adgroup) || 1));
   const distribution = input.distribution === 'all' ? 'all' : 'rotate';
+  const manual = KINDS[tpl.kind]?.manual !== false;
   const order = accounts.sort((a, b) => input.advertiser_ids.indexOf(a.advertiser_id) - input.advertiser_ids.indexOf(b.advertiser_id));
   const warnings = [];
   const items = [];
@@ -45,28 +48,32 @@ export async function planBatch(input) {
       for (let g = 1; g <= groups; g++) {
         const gName = fillName(cfg.naming?.adgroup || '{campanha}_cj{g}', { ...vars, campanha: campaignName, g: pad(g) });
         const vids = distribution === 'all' ? videos : Array.from({ length: adsPer }, () => videos[rot++ % videos.length]);
-        adgroups.push({
-          name: gName,
-          ads: vids.map((v, a) => ({ name: fillName(cfg.naming?.ad || '{conjunto}_ad{a}', { ...vars, campanha: campaignName, conjunto: gName, a: pad(a + 1), video: slug(v.name) }), video_id: v.id })),
-        });
+        const adName = (a, v) => fillName(cfg.naming?.ad || '{conjunto}_ad{a}', { ...vars, campanha: campaignName, conjunto: gName, a: pad(a + 1), video: slug(v?.name || 'mix') });
+        // Manual: 1 vídeo por anúncio. Automático: 1 anúncio Smart+ com todos os vídeos do conjunto (até 50).
+        const ads = manual
+          ? vids.map((v, a) => ({ name: adName(a, v), video_ids: [v.id] }))
+          : [{ name: adName(0, vids.length === 1 ? vids[0] : null), video_ids: [...new Set(vids.map((v) => v.id))].slice(0, 50) }];
+        adgroups.push({ name: gName, ads });
       }
       items.push({ advertiser_id: acc.advertiser_id, account: acc.name, currency: acc.currency, seq: n, campaign_name: campaignName, plan: { adgroups } });
     }
   }
   const budget = Number(cfg.budget?.amount) || 0;
-  const perCampaign = cfg.budget?.level === 'campaign' ? budget : budget * groups;
+  const cbo = manual ? cfg.budget?.level === 'campaign' : cfg.budget?.level !== 'adgroup';
+  const perCampaign = cbo ? budget : budget * groups;
   const byCurrency = {};
   for (const it of items) byCurrency[it.currency || '?'] = (byCurrency[it.currency || '?'] || 0) + perCampaign;
   const names = items.map((i) => [i.advertiser_id, i.campaign_name]);
   const clash = names.length ? await all(`SELECT campaign_name FROM batch_items WHERE (advertiser_id, campaign_name) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
     [names.map((x) => x[0]), names.map((x) => x[1])]) : [];
+  if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);
   const uploads = order.length * videos.length;
   return {
     template: { id: tpl.id, name: tpl.name, kind: tpl.kind }, items, warnings, blocked: clash.length > 0,
     totals: { campaigns: items.length, adgroups: items.length * groups, ads: totalAds, accounts: order.length, videos: videos.length,
-      dailyBudget: byCurrency, apiCalls: uploads * 3 + items.length * (1 + groups * 2) },
+      dailyBudget: byCurrency, apiCalls: uploads * 3 + items.length * (1 + groups * 2) + totalAds },
   };
 }
 
@@ -142,7 +149,7 @@ export async function processItem(item) {
   const batch = await one('SELECT * FROM batches WHERE id = $1', [item.batch_id]);
   const cfg = batch.config;
   const kind = batch.kind;
-  const P = paths(kind);
+  const P = paths();
   const adv = item.advertiser_id;
   try {
     const acc = await one('SELECT * FROM accounts WHERE advertiser_id = $1', [adv]);
@@ -155,7 +162,7 @@ export async function processItem(item) {
     // Vídeos na conta
     await save(item, { step: 'enviando vídeos' });
     const vids = new Map();
-    for (const g of item.plan.adgroups) for (const a of g.ads) if (!vids.has(a.video_id)) vids.set(a.video_id, await ensureVideo(a.video_id, adv));
+    for (const g of item.plan.adgroups) for (const a of g.ads) for (const vId of adVideos(a)) if (!vids.has(vId)) vids.set(vId, await ensureVideo(vId, adv));
 
     // Campanha
     if (!item.campaign_id) {
@@ -163,7 +170,8 @@ export async function processItem(item) {
       const found = await findByName(P.campaignGet, { advertiser_id: adv, filtering: { campaign_name: item.campaign_name } }, 'campaign_name', item.campaign_name, token);
       if (found) item.campaign_id = String(found.campaign_id);
       else {
-        const r = await post(P.campaign, campaignBody(kind, cfg, adv, item.campaign_name), { token, noRetryOnNetwork: true, retries: 2 });
+        // request_id fixo por lote+campanha: se a resposta se perder, repetir não cria outra
+        const r = await post(P.campaign, campaignBody(kind, cfg, adv, item.campaign_name, `${item.batch_id}:${item.campaign_name}`), { token, retries: 2 });
         item.campaign_id = String(r.campaign_id);
       }
       await save(item, {});
@@ -176,7 +184,7 @@ export async function processItem(item) {
         const found = await findByName(P.adgroupGet, { advertiser_id: adv, filtering: { campaign_ids: [item.campaign_id], adgroup_name: g.name } }, 'adgroup_name', g.name, token);
         if (found) g.adgroup_id = String(found.adgroup_id);
         else {
-          const r = await post(P.adgroup, adgroupBody(kind, cfg, { advertiserId: adv, campaignId: item.campaign_id, name: g.name, pixelId: setup.pixelId }), { token, noRetryOnNetwork: true, retries: 2 });
+          const r = await post(P.adgroup, adgroupBody(kind, cfg, { advertiserId: adv, campaignId: item.campaign_id, name: g.name, pixelId: setup.pixelId }), { token, retries: 2 });
           g.adgroup_id = String(r.adgroup_id);
         }
         await save(item, {});
@@ -184,23 +192,25 @@ export async function processItem(item) {
       const missing = g.ads.filter((a) => !a.ad_id);
       if (missing.length) {
         await save(item, { step: `anúncios de ${g.name}` });
+        // Antes de criar, procura pelo nome (pode ter sido criado numa tentativa anterior)
         const existing = await get(P.adGet, { advertiser_id: adv, filtering: { adgroup_ids: [g.adgroup_id] }, page_size: 100 }, { token });
         for (const a of missing) {
           const f = (existing.list || []).find((x) => x.ad_name === a.name);
-          if (f) a.ad_id = String(f.ad_id);
+          if (f) a.ad_id = adIdOf(f);
         }
-        const toCreate = g.ads.filter((a) => !a.ad_id);
-        if (toCreate.length) {
+        for (const [i, a] of g.ads.entries()) {
+          if (a.ad_id) continue;
           const body = adBody(kind, cfg, {
-            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType, seq: item.seq,
-            ads: toCreate.map((a) => ({ name: a.name, tiktokVideoId: vids.get(a.video_id).tiktok_video_id, coverImageId: vids.get(a.video_id).cover_image_id })),
+            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType,
+            seq: item.seq + i, name: a.name,
+            videos: adVideos(a).map((vId) => ({ tiktokVideoId: vids.get(vId).tiktok_video_id, coverImageId: vids.get(vId).cover_image_id })),
           });
           const r = await post(P.ad, body, { token, noRetryOnNetwork: true, retries: 2 });
-          const adIds = r.ad_ids || (r.creatives || []).map((c) => c.ad_id) || [];
-          toCreate.forEach((a, i) => { if (adIds[i]) a.ad_id = String(adIds[i]); });
-          if (toCreate.some((a) => !a.ad_id)) throw new TikTokError(-1, 'o TikTok não devolveu todos os IDs de anúncio; vou conferir pelo nome');
+          const id = adIdOf(r) || adIdOf(r.ad || {});
+          if (!id) throw new TikTokError(-1, 'o TikTok não devolveu o ID do anúncio; vou conferir pelo nome');
+          a.ad_id = id;
+          await save(item, {});
         }
-        await save(item, {});
       }
     }
     await q(`UPDATE batch_items SET state='done', step='criado (pausado)', error=NULL, lease_until=NULL, updated_at=now() WHERE id=$1`, [item.id]);
@@ -231,7 +241,7 @@ export async function cancelBatch(batchId) {
 // Ativa o lote: campanhas, depois conjuntos, depois anúncios. onlyApproved: só anúncios aprovados na revisão.
 export async function activateBatch(batchId, { onlyApproved = false } = {}) {
   const batch = await one('SELECT * FROM batches WHERE id=$1', [batchId]);
-  const smart = KINDS[batch.kind]?.smart;
+  if (!batch) throw Object.assign(new Error('lote não encontrado'), { status: 404 });
   const items = await all(`SELECT * FROM batch_items WHERE batch_id=$1 AND state='done'`, [batchId]);
   const byAcc = new Map();
   for (const it of items) {
@@ -246,14 +256,13 @@ export async function activateBatch(batchId, { onlyApproved = false } = {}) {
     if (anyAd && it.campaign_id) acc.campaigns.push(it.campaign_id);
     byAcc.set(it.advertiser_id, acc);
   }
-  const prefix = smart ? 'smart_plus/' : '';
   const result = { campaigns: 0, adgroups: 0, ads: 0, errors: [] };
   for (const [adv, ids] of byAcc) {
     const token = await tokenForAccount(adv);
-    for (const [level, key, list] of [['campaign', 'campaign_ids', ids.campaigns], ['adgroup', 'adgroup_ids', ids.adgroups], ['ad', 'ad_ids', ids.ads]]) {
+    for (const [level, list] of [['campaign', ids.campaigns], ['adgroup', ids.adgroups], ['ad', ids.ads]]) {
       for (const part of chunk(list, 20)) {
         try {
-          await post(`${prefix}${level}/status/update/`, { advertiser_id: adv, [key]: part, operation_status: 'ENABLE' }, { token });
+          await post(`smart_plus/${level}/status/update/`, { advertiser_id: adv, [ID_FIELD[level]]: part, operation_status: 'ENABLE' }, { token });
           result[`${level}s`] += part.length;
         } catch (e) { result.errors.push(`${adv} ${level}: ${e.message}`); }
       }
@@ -273,12 +282,14 @@ export async function syncReview(limit = 30) {
     try {
       const token = await tokenForAccount(it.advertiser_id);
       const adIds = it.plan.adgroups.flatMap((g) => g.ads.map((a) => a.ad_id)).filter(Boolean);
-      const data = await get(paths(it.kind).adGet, { advertiser_id: it.advertiser_id, filtering: { ad_ids: adIds }, page_size: 100 }, { token });
-      const ads = (data.list || []).map((a) => ({ ad_id: String(a.ad_id), status: a.secondary_status || a.operation_status, reason: a.reject_reason || null }));
+      const P = paths();
+      const data = await get(P.adGet, { advertiser_id: it.advertiser_id, filtering: { smart_plus_ad_ids: adIds }, page_size: 100 }, { token });
+      const ads = (data.list || []).map((a) => ({ ad_id: adIdOf(a), status: a.secondary_status || a.operation_status, reason: a.reject_reason || null }));
       const rejected = ads.filter((a) => /REJECT/i.test(a.status || ''));
       if (rejected.length) {
-        const info = await get('ad/review_info/', { advertiser_id: it.advertiser_id, ad_ids: rejected.map((a) => a.ad_id) }, { token }).catch(() => null);
-        for (const r of info?.ad_review_map ? Object.entries(info.ad_review_map) : []) {
+        const info = await get(P.reviewInfo, { advertiser_id: it.advertiser_id, smart_plus_ad_ids: rejected.map((a) => a.ad_id) }, { token }).catch(() => null); // CONFERIR formato da resposta
+        const map = info?.ad_review_map || info?.smart_plus_ad_review_map || Object.fromEntries((info?.list || []).map((x) => [adIdOf(x), x]));
+        for (const r of Object.entries(map || {})) {
           const a = ads.find((x) => x.ad_id === r[0]);
           if (a) a.reason = (r[1].reject_info || []).map((x) => x.reason || x.suggestion).filter(Boolean).join('; ') || a.reason;
         }

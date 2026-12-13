@@ -220,9 +220,15 @@ try {
   assert.equal(m.ads.filter((a) => /_L1_/.test(a.ad_name)).length, 50);
   assert.equal(m.videos, 15, 'cada vídeo deveria subir 1x por conta (3 × 5)');
   const ad0 = m.ads.find((a) => /_L1_/.test(a.ad_name));
-  assert.match(ad0.landing_page_url, /utm_content=__CID_NAME__\|__CID__/);
+  assert.match(ad0.landing_page_url_list[0].landing_page_url, /utm_content=__CID_NAME__\|__CID__/);
+  // Controle manual dentro do Smart+: 1 vídeo e 1 texto por anúncio, sem criativos automáticos, público e orçamento no conjunto
+  assert.equal(ad0.creative_list.length, 1); assert.equal(ad0.ad_text_list.length, 1);
+  assert.equal(ad0.ad_configuration.creative_auto_add_toggle, false);
   const g0 = m.adgroups.find((g) => /_L1_/.test(g.adgroup_name));
-  assert.deepEqual(g0.age_groups, ['AGE_25_34', 'AGE_35_44']);
+  assert.deepEqual(g0.targeting_spec.age_groups, ['AGE_25_34', 'AGE_35_44']);
+  assert.equal(g0.targeting_optimization_mode, 'MANUAL'); assert.equal(g0.budget_mode, 'BUDGET_MODE_DYNAMIC_DAILY_BUDGET'); assert.equal(Number(g0.budget), 50);
+  assert.ok(campOfBatch.every((c) => c.smart && c.budget_optimize_on === false), 'campanha manual deveria sair pelo Smart+ sem CBO');
+  assert.equal((m.perPath['campaign/create/'] || 0) + (m.perPath['adgroup/create/'] || 0) + (m.perPath['ad/create/'] || 0), 0, 'nada pelas rotas antigas');
   ok(`50/50 criadas em ${secs}s, todas pausadas, sem duplicar mesmo com resposta perdida e ${Math.round(Number(env.MOCK_FLAKY) * 100)}% de erro 40100; 15 envios de vídeo; UTMs no link`);
   ok(`chamadas ao simulador: ${m.calls} (${Object.entries(m.perPath).filter(([k]) => /create|upload/.test(k)).map(([k, v]) => `${k} ${v}`).join(', ')})`);
 
@@ -234,10 +240,20 @@ try {
   assert.equal(d3.items.filter((i) => i.state === 'done').length, 2, JSON.stringify(d3.items.map((i) => i.error)));
   m = await mock();
   const catGroup = m.adgroups.find((g) => /_L2_/.test(g.adgroup_name));
-  assert.equal(catGroup.catalog_id, catalog_id); assert.equal(catGroup.product_set_id, product_set_id); assert.equal(catGroup.product_source, 'CATALOG');
-  assert.equal(m.perPath['smart_plus/campaign/create/'], 2);
-  assert.ok(m.campaigns.filter((c) => /_L2_/.test(c.campaign_name)).every((c) => c.objective_type === 'PRODUCT_SALES'));
-  ok('catálogo manual: 4 campanhas com catálogo e conjunto de produtos; Smart+: 2 campanhas pelas rotas smart_plus');
+  assert.equal(catGroup.catalog_id, catalog_id); assert.equal(catGroup.product_source, 'CATALOG');
+  const catAd = m.ads.find((a) => a.adgroup_id === catGroup.adgroup_id);
+  assert.equal(catAd.ad_configuration.product_set_id, product_set_id);
+  assert.ok(m.campaigns.filter((c) => /_L[23]_/.test(c.campaign_name)).every((c) => c.smart && c.catalog_enabled && c.objective_type === 'WEB_CONVERSIONS'));
+  assert.equal(m.campaigns.filter((c) => !c.smart).length, 0);
+  const smartGroup = m.adgroups.find((g) => /_L3_/.test(g.adgroup_name));
+  assert.equal(smartGroup.targeting_optimization_mode, 'AUTOMATIC');
+  ok('catálogo manual: 4 campanhas com catálogo e conjunto de produtos; automático: 2 campanhas; tudo pelas rotas smart_plus');
+
+  // Smart+ automático: 1 anúncio por conjunto com todos os vídeos
+  const tAuto = await http('POST', '/api/templates', { name: 'Site automático', kind: 'web_smart', config: base });
+  const pAuto = await http('POST', '/api/batches/preview', { template_id: tAuto.id, advertiser_ids: active.slice(0, 1), video_ids: videos.map((v) => v.id), campaigns_per_account: 2, distribution: 'all' });
+  assert.equal(pAuto.totals.ads, 2); assert.deepEqual(pAuto.items[0].plan.adgroups[0].ads[0].video_ids.length, 3);
+  ok('automático: 1 anúncio com os 3 vídeos por conjunto');
 
   step('Revisão dos anúncios e ativação');
   await sleep(3500);
