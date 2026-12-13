@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1',
 };
 Object.assign(process.env, env);
 const procs = [];
@@ -120,13 +120,79 @@ try {
   const bc = conns.bcs.find((b) => b.name === 'BC Principal').bc_id;
   const { catalog_id } = await http('POST', '/api/catalogs', { bc_id: bc, name: 'Loja Teste BR', region: 'BR', currency: 'BRL' });
   const csv = 'sku_id;title;description;price;sale_price;image_url;landing_page_url;brand\nK1;Kit 1;Kit um;"199,90";149,90;https://img.exemplo.com/k1.jpg;https://loja.exemplo.com/k1;Marca\nK2;Kit 2;Kit dois;299,90;;https://img.exemplo.com/k2.jpg;https://loja.exemplo.com/k2;Marca\nK3;Kit 3;Kit três;99,90;;https://img.exemplo.com/k3.jpg;https://loja.exemplo.com/k3;Marca';
-  const up = await http('POST', `/api/catalogs/${catalog_id}/products`, { csv });
-  assert.equal(up.sent, 3);
-  const prods = await http('GET', `/api/catalogs/${catalog_id}/products`);
-  assert.equal(prods.find((p) => p.sku_id === 'K1').data.price.price, 199.9);
+  const up = await http('POST', `/api/catalogs/${catalog_id}/products`, { csv, send: true });
+  assert.equal(up.valid, 3); assert.equal(up.push.sent, 3);
+  const prods = (await http('GET', `/api/catalogs/${catalog_id}/products`)).items;
+  assert.equal(prods.find((p) => p.sku_id === 'K1').data.price, 199.9);
+  assert.equal(prods.find((p) => p.sku_id === 'K1').data.sale_price, 149.9);
+  assert.ok(prods.every((p) => p.sent_at));
+  let m0 = await mock();
+  assert.equal(m0.products.find((x) => x.sku_id === 'K1').price.price, 199.9);
+  assert.equal(m0.products.find((x) => x.sku_id === 'K1').landing_page.landing_page_url, 'https://loja.exemplo.com/k1');
   const { product_set_id } = await http('POST', `/api/catalogs/${catalog_id}/sets`, { name: 'Kits 1 e 2', sku_ids: ['K1', 'K2'] });
-  await assert.rejects(http('POST', `/api/catalogs/${catalog_id}/products`, { csv: 'sku_id;title\nX;sem preço' }));
-  ok(`catálogo ${catalog_id}: 3 produtos (CSV com ; e vírgula decimal), conjunto ${product_set_id}; produto incompleto recusado`);
+  const badUp = await http('POST', `/api/catalogs/${catalog_id}/products`, { csv: 'sku_id;title\nX;sem preço', send: true });
+  assert.equal(badUp.valid, 0); assert.equal(badUp.invalid, 1); assert.ok(!badUp.push);
+  assert.ok(badUp.errors[0].errors.some((e) => e.includes('price')));
+  assert.equal((await http('POST', `/api/catalogs/${catalog_id}/products/delete`, { invalid: true })).deleted, 1);
+  ok(`catálogo ${catalog_id}: 3 produtos (CSV com ; e vírgula decimal) enviados pela API, conjunto ${product_set_id}; produto incompleto fica inválido e não vai`);
+
+  step('Catálogo sem API: local, validação, planilha e feed');
+  const loc = await http('POST', '/api/catalogs', { name: 'Loja Local', currency: 'BRL' });
+  assert.ok(loc.catalog_id.startsWith('loc_'));
+  const ptCsv = 'Código;Nome;Descrição;Preço;Preço promocional;Imagem;URL;Marca;Disponibilidade;Cor;Coluna estranha\n'
+    + 'A1;Camiseta "Pro";Algodão, macia;R$ 1.299,90;999,90;https://img.ex.com/a1.jpg;https://loja.ex.com/a1;Marca;em estoque;Azul;x\n'
+    + 'A2;Boné;;59,90;79,90;https://img.ex.com/a2.jpg;https://loja.ex.com/a2;;esgotado;;\n'
+    + 'A3;Sem link;desc;10;;nao-e-link;;Marca;;;\n'
+    + 'A1;Camiseta "Pro" v2;Algodão, macia;1299,90;;https://img.ex.com/a1.jpg;https://loja.ex.com/a1;Marca;sim;Azul;';
+  const rep = await http('POST', `/api/catalogs/${loc.catalog_id}/products`, { csv: ptCsv });
+  assert.equal(rep.saved, 3); assert.equal(rep.valid, 1); assert.equal(rep.invalid, 2);
+  assert.deepEqual(rep.duplicates, ['A1']); assert.deepEqual(rep.ignored_columns, ['Coluna estranha']);
+  assert.ok(rep.errors.find((e) => e.sku_id === 'A2').errors.some((x) => x.includes('menor que o preço cheio')));
+  assert.ok(rep.errors.find((e) => e.sku_id === 'A3').errors.some((x) => x.includes('image_link')));
+  const fix = await http('PUT', `/api/catalogs/${loc.catalog_id}/products/A2`, { sale_price: '49,90' });
+  assert.equal(fix.valid, true); assert.ok(fix.warnings.some((w) => w.includes('marca')));
+  const xml = `<?xml version="1.0"?><rss xmlns:g="http://base.google.com/ns/1.0"><channel><item><g:id>X9</g:id><title><![CDATA[Kit & Cia]]></title><description>Desc &amp; mais</description>
+    <g:price>89.90 BRL</g:price><g:availability>in stock</g:availability><link>https://loja.ex.com/x9</link><g:image_link>https://img.ex.com/x9.jpg</g:image_link>
+    <g:additional_image_link>https://img.ex.com/x9b.jpg</g:additional_image_link><g:additional_image_link>https://img.ex.com/x9c.jpg</g:additional_image_link>
+    <g:brand>Marca</g:brand><g:shipping><g:country>BR</g:country></g:shipping></item></channel></rss>`;
+  const rx = await http('POST', `/api/catalogs/${loc.catalog_id}/products`, { text: xml });
+  assert.equal(rx.valid, 1);
+  const list = (await http('GET', `/api/catalogs/${loc.catalog_id}/products?status=valid`)).items;
+  assert.deepEqual(list.map((p) => p.sku_id).sort(), ['A1', 'A2', 'X9']);
+  const a1 = list.find((p) => p.sku_id === 'A1').data;
+  assert.equal(a1.price, 1299.9); assert.equal(a1.title, 'Camiseta "Pro" v2'); assert.equal(a1.availability, 'in stock'); assert.equal(a1.color, 'Azul');
+  assert.equal(list.find((p) => p.sku_id === 'X9').data.additional_image_link, 'https://img.ex.com/x9b.jpg,https://img.ex.com/x9c.jpg');
+  const exp = await http('GET', `/api/catalogs/${loc.catalog_id}/export.csv`, null, { raw: true });
+  assert.match(exp.headers.get('content-type'), /text\/csv/);
+  const expText = await exp.text();
+  assert.ok(expText.startsWith('sku_id,title,description,availability,condition,price,sale_price,link,image_link'));
+  assert.ok(expText.includes('"Camiseta ""Pro"" v2"') && expText.includes('1299.90 BRL') && expText.includes('49.90 BRL') && !expText.includes('A3'));
+  const cat1 = await http('GET', `/api/catalogs/${loc.catalog_id}`);
+  assert.equal(cat1.valid, 3); assert.equal(cat1.invalid, 1);
+  const savedCookies = cookies; cookies = {};
+  const feed = await http('GET', cat1.feed_url, null, { raw: true });
+  assert.equal(feed.status, 200); assert.equal(await feed.text(), expText);
+  assert.equal((await http('GET', '/feeds/token-que-nao-existe-123.csv', null, { raw: true })).status, 404);
+  assert.equal((await http('GET', `/api/catalogs/${loc.catalog_id}/export.csv`, null, { raw: true })).status, 401);
+  cookies = savedCookies;
+  const rot = await http('POST', `/api/catalogs/${loc.catalog_id}/feed-token`);
+  assert.notEqual(rot.feed_url, cat1.feed_url);
+  assert.equal((await fetch(cat1.feed_url)).status, 404);
+  const tpl = await (await http('GET', '/api/catalogs/template.csv', null, { raw: true })).text();
+  assert.ok(tpl.includes('custom_label_4') && tpl.includes('199.90 BRL'));
+  ok('catálogo local: nomes em português, R$ 1.299,90, repetidos, colunas ignoradas, erros por linha, correção, XML do Google, planilha TikTok e feed público (sem login, link trocável)');
+  // Ligar o catálogo local ao TikTok pela API: troca o ID, mantém o feed
+  const pushed = await http('POST', `/api/catalogs/${loc.catalog_id}/push`, { bc_id: bc });
+  assert.equal(pushed.sent, 3); assert.equal(pushed.skipped_invalid, 1);
+  const linked = await http('GET', `/api/catalogs/${pushed.catalog_id}`);
+  assert.equal(linked.source, 'tiktok'); assert.equal(linked.bc_id, bc); assert.equal(linked.feed_url, rot.feed_url);
+  m0 = await mock();
+  assert.equal(m0.products.filter((x) => x.catalog_id === pushed.catalog_id).length, 3);
+  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 0, 'só os não enviados');
+  await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { price: 79.9 });
+  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1, 'editado volta a ser enviado');
+  await http('POST', `/api/catalogs/${pushed.catalog_id}/feed`, {});
+  ok(`catálogo local ligado ao BC (${pushed.catalog_id}): 3 válidos enviados, inválido fica de fora, feed mantido, reenvio só do que mudou`);
   const catCfg = { ...base, catalog: { catalog_id, bc_id: bc, product_set_id } };
   const tCat = await http('POST', '/api/templates', { name: 'Catálogo manual', kind: 'catalog_manual', config: catCfg });
   const tSmart = await http('POST', '/api/templates', { name: 'Catálogo Smart+', kind: 'catalog_smart', config: { ...catCfg, ad: { ...catCfg.ad, texts: ['REJEITAR este texto'] } } });
@@ -258,6 +324,78 @@ try {
   ok('venda atrasada chegou: a regra religou só o conjunto que ela mesma pausou');
   const hist = await http('GET', '/api/rules');
   assert.ok(hist.actions.some((a) => a.action === 'resume' && a.ok));
+
+  step('Planilha de campanhas e ligar/pausar');
+  const planCsv = await (await http('POST', '/api/batches/plan.csv', { ...req, name: 'planilha' }, { raw: true })).text();
+  const planLines = planCsv.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+  assert.equal(planLines.length, 51);
+  assert.ok(planLines[0].startsWith('conta;id_conta;moeda;campanha'));
+  assert.ok(planLines[1].includes('utm_source=tiktok') && planLines[1].includes('AGE_25_34 AGE_35_44'));
+  const fromBatch = await (await http('GET', `/api/batches/${b1.batch.id}/plan.csv`, null, { raw: true })).text();
+  assert.ok(/;\d{6,};/.test(fromBatch.split(/\r?\n/)[1]), 'lote criado traz os IDs');
+  await http('POST', '/api/accounts', { advertiser_id: '7000000000000000001', name: 'Conta Manual', currency: 'BRL' });
+  const manReq = { ...req, advertiser_ids: ['7000000000000000001'], campaigns_per_account: 3, name: 'manual', product: 'manualx' };
+  const manPrev = await http('POST', '/api/batches/preview', manReq);
+  assert.ok(manPrev.warnings.some((w) => w.includes('conta manual')));
+  const manCsv = await (await http('POST', '/api/batches/plan.csv', manReq, { raw: true })).text();
+  assert.equal(manCsv.trim().split(/\r?\n/).length, 4);
+  await assert.rejects(http('POST', '/api/batches', manReq), /sem conexão/);
+  await http('DELETE', '/api/accounts/7000000000000000001');
+  await assert.rejects(http('DELETE', `/api/accounts/${active[0]}`));
+  const anyGroup = (await http('GET', '/api/adgroups')).find((g) => g.status === 'ENABLE');
+  await http('POST', '/api/status-update', { advertiser_id: anyGroup.advertiser_id, level: 'adgroup', ids: [anyGroup.adgroup_id], status: 'DISABLE' });
+  m = await mock();
+  assert.equal(m.adgroups.find((g) => g.adgroup_id === anyGroup.adgroup_id).status, 'DISABLE');
+  await http('POST', '/api/status-update', { advertiser_id: anyGroup.advertiser_id, level: 'adgroup', ids: [anyGroup.adgroup_id], status: 'ENABLE' });
+  await assert.rejects(http('POST', '/api/status-update', { advertiser_id: anyGroup.advertiser_id, level: 'x', ids: ['1'], status: 'ENABLE' }));
+  ok('planilha com 50 anúncios (antes de criar e do lote com IDs); conta manual só gera planilha; pausar e religar um conjunto');
+
+  step('MCP (Claude)');
+  const MCP = `${BASE}/mcp/${env.MCP_TOKEN}`;
+  const rpc = async (method, params, id = 1, url = MCP, headers = {}) => {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  assert.equal((await rpc('initialize', {}, 1, `${BASE}/mcp/chave-errada-chave-errada-123`)).status, 401);
+  assert.equal((await rpc('ping', {}, 1, `${BASE}/mcp`, { Authorization: `Bearer ${env.MCP_TOKEN}` })).status, 200);
+  const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'teste', version: '1' } });
+  assert.equal(init.body.result.protocolVersion, '2025-06-18'); assert.ok(init.body.result.capabilities.tools);
+  const note = await fetch(MCP, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+  assert.equal(note.status, 202);
+  const tl = (await rpc('tools/list', {})).body.result.tools;
+  assert.ok(tl.length >= 35, `ferramentas: ${tl.length}`);
+  for (const t of tl) { assert.equal(t.inputSchema.type, 'object'); assert.ok(t.description.length > 20, t.name); }
+  const call = async (name, args) => (await rpc('tools/call', { name, arguments: args })).body.result;
+  const st = await call('status', {});
+  assert.equal(st.isError, false); assert.equal(st.structuredContent.tiktok, true);
+  const mc = await call('criar_catalogo', { name: 'Pelo Claude' });
+  const mcId = mc.structuredContent.catalog_id;
+  const mi = await call('importar_produtos', { catalog_id: mcId, products: [
+    { sku: 'C1', nome: 'Produto do Claude', preco: '89,90', imagem: 'https://img.ex.com/c1.jpg', url: 'https://loja.ex.com/c1', marca: 'M' },
+    { sku: 'C2', nome: 'Sem imagem', preco: 10, url: 'https://loja.ex.com/c2' },
+  ] });
+  assert.equal(mi.structuredContent.valid, 1); assert.equal(mi.structuredContent.invalid, 1);
+  const fixed = await call('editar_produto', { catalog_id: mcId, sku_id: 'C2', fields: { image_link: 'https://img.ex.com/c2.jpg' } });
+  assert.equal(fixed.structuredContent.valid, true);
+  const fl = await call('link_do_feed', { catalog_id: mcId });
+  assert.ok(fl.structuredContent.feed_url.includes('/feeds/')); assert.equal(fl.structuredContent.valid_products, 2);
+  const pc = await call('planilha_catalogo', { catalog_id: mcId });
+  assert.ok(pc.content[0].text.includes('89.90 BRL'));
+  const pv = await call('prever_lote', { ...req, campaigns_per_account: 1 });
+  assert.equal(pv.structuredContent.totals.campaigns, 5);
+  const ps = await call('planilha_campanhas', { batch_id: b1.batch.id });
+  assert.ok(ps.content[0].text.includes('conta;id_conta'));
+  const err = await call('ver_catalogo', { catalog_id: 'nao-existe' });
+  assert.equal(err.isError, true); assert.match(err.content[0].text, /404/);
+  const miss = await call('ver_lote', {});
+  assert.equal(miss.isError, true);
+  const unknown = await rpc('metodo/inexistente', {});
+  assert.equal(unknown.body.error.code, -32601);
+  const prm = (await rpc('prompts/get', { name: 'subir_catalogo', arguments: { fonte: 'planilha X' } })).body.result;
+  assert.ok(prm.messages[0].content.text.includes('planilha X'));
+  const batchRpc = await (await fetch(MCP, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([{ jsonrpc: '2.0', id: 7, method: 'ping' }, { jsonrpc: '2.0', id: 8, method: 'tools/list' }]) })).json();
+  assert.equal(batchRpc.length, 2);
+  ok(`MCP: chave conferida, initialize, ${tl.length} ferramentas, catálogo criado/importado/corrigido pelo Claude, feed, planilhas, prévia de lote, erros e prompts`);
 
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);

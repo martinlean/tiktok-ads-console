@@ -33,3 +33,10 @@ export async function logEvent(level, source, message) {
   try { await q('INSERT INTO events_log(level, source, message) VALUES ($1,$2,$3)', [level, source, String(message).slice(0, 2000)]); } catch {}
 }
 export async function closeDb() { if (pool) { await pool.end(); pool = null; } }
+// Transação: fn recebe o cliente (use c.query). Funciona no pooler do Supabase em modo transação.
+export async function tx(fn) {
+  const c = await db().connect();
+  try { await c.query('BEGIN'); const r = await fn(c); await c.query('COMMIT'); return r; }
+  catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { c.release(); }
+}

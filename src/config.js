@@ -7,6 +7,7 @@ export const config = {
   adminPassword: env('ADMIN_PASSWORD'),
   sessionSecret: env('SESSION_SECRET'),
   tokenKey: env('TOKEN_KEY'), // 32 bytes em base64 (AES-256-GCM)
+  mcpToken: env('MCP_TOKEN'), // chave do conector do Claude (URL /mcp/<token>); vazio = MCP desligado
   tiktok: {
     appId: env('TIKTOK_APP_ID'),
     appSecret: env('TIKTOK_APP_SECRET'),

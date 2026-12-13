@@ -33,7 +33,8 @@ export async function planBatch(input) {
   let n = 0, rot = 0;
   const batchNo = input.batchNo ?? 'X';
   for (const acc of order) {
-    if (!isActive(acc.status)) warnings.push(`${acc.name}: conta não está ativa (${acc.status || 'status desconhecido'})`);
+    if (!acc.connection_id) warnings.push(`${acc.name}: conta manual (sem conexão com o TikTok): serve só para a planilha`);
+    else if (!isActive(acc.status)) warnings.push(`${acc.name}: conta não está ativa (${acc.status || 'status desconhecido'})`);
     const day = dayIn(acc.timezone);
     const dateLabel = day.slice(8, 10) + day.slice(5, 7);
     for (let c = 1; c <= perAccount; c++) {
@@ -72,6 +73,8 @@ export async function planBatch(input) {
 export async function createBatch(input) {
   const tpl = await one('SELECT * FROM templates WHERE id = $1', [input.template_id]);
   if (!tpl) throw new Error('modelo não encontrado');
+  const manual = await all('SELECT name FROM accounts WHERE advertiser_id = ANY($1) AND connection_id IS NULL', [input.advertiser_ids || []]);
+  if (manual.length) throw Object.assign(new Error(`conta(s) sem conexão com o TikTok: ${manual.map((a) => a.name).join(', ')}. Conecte pelo TikTok ou use a planilha de campanhas.`), { status: 400 });
   const batch = await one(`INSERT INTO batches(name, template_id, kind, config) VALUES ($1,$2,$3,$4) RETURNING *`,
     [input.name || `Lote ${new Date().toLocaleString('pt-BR')}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, input })]);
   const plan = await planBatch({ ...input, batchNo: batch.id });

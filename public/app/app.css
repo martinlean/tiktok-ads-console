@@ -74,3 +74,4 @@ details summary { cursor:pointer; color:var(--soft); }
 @media (max-width:800px) { .shell { grid-template-columns:1fr; } aside { position:static; height:auto; flex-direction:row; flex-wrap:wrap; } aside .foot { display:none; } }
 .head .push { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:auto; }
 .head .push input[type=date] { width:auto; }
+a.btn { text-decoration:none; display:inline-block; }

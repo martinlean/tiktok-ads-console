@@ -10,7 +10,14 @@ import { authUrl, exchangeCode, syncConnection } from './services/connections.js
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos } from './services/creatives.js';
 import { planBatch, createBatch, activateBatch, retryErrors, cancelBatch } from './services/bulk.js';
-import { syncCatalogs, createCatalog, parseCsv, uploadProducts, createFeed, createProductSet } from './services/catalog.js';
+import {
+  syncCatalogs, createCatalog, listCatalogs, getCatalog, updateCatalog, deleteCatalog, rotateFeedToken, importProducts, importFromUrl, listProducts,
+  upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, createFeed, createProductSet, syncProductReview,
+} from './services/catalog.js';
+import { FIELDS, templateCsv, productsCsv } from './services/products.js';
+import { planCsvFromInput, planCsvFromBatch } from './services/sheets.js';
+import { setStatus } from './services/manage.js';
+import { mcpHandler } from './mcp/server.js';
 import { recordSale } from './services/sales.js';
 import { evaluate, RULE_DEFAULTS } from './services/rules.js';
 import { notify } from './services/telegram.js';
@@ -22,6 +29,7 @@ const r = new Router();
 
 /* ---------------- Sessão do administrador ---------------- */
 function isAdmin(req) {
+  if (req.internal === true) return true; // chamada de dentro do servidor (MCP), já autenticada no /mcp
   const v = unsign(parseCookies(req).sess);
   if (!v) return false;
   const [who, exp] = v.split(':');
@@ -154,6 +162,23 @@ r.on('PATCH', '/api/accounts/:id', async (req, res, p) => {
   send(res, 200, { ok: true });
 });
 
+// Conta manual: só para montar a planilha de campanhas antes da API (não sobe nada pelo console)
+r.on('POST', '/api/accounts', async (req, res) => {
+  const b = await readBody(req);
+  const id = String(b.advertiser_id || '').replace(/\D/g, '');
+  if (!id) throw new HttpError(400, 'informe o ID da conta de anúncio (números)');
+  const ex = await one('SELECT connection_id FROM accounts WHERE advertiser_id=$1', [id]);
+  if (ex?.connection_id) throw new HttpError(400, 'essa conta já está conectada pelo TikTok');
+  send(res, 200, await one(`INSERT INTO accounts(advertiser_id, name, currency, timezone, status) VALUES ($1,$2,$3,$4,'MANUAL')
+    ON CONFLICT (advertiser_id) DO UPDATE SET name=$2, currency=$3, timezone=$4 RETURNING *`,
+  [id, String(b.name || id).trim(), String(b.currency || 'BRL').toUpperCase(), b.timezone || 'America/Sao_Paulo']));
+});
+r.on('DELETE', '/api/accounts/:id', async (req, res, p) => {
+  const r2 = await q('DELETE FROM accounts WHERE advertiser_id=$1 AND connection_id IS NULL', [p.id]);
+  if (!r2.rowCount) throw new HttpError(400, 'só contas manuais podem ser removidas (as conectadas vêm do TikTok)');
+  send(res, 200, { ok: true });
+});
+
 /* ---------------- Criativos ---------------- */
 r.on('GET', '/api/videos', async (req, res) => send(res, 200, await listVideos()));
 r.on('POST', '/api/videos/import-cdn', async (req, res) => send(res, 200, await importFromCdn()));
@@ -200,25 +225,68 @@ r.on('POST', '/api/batches/:id/retry', async (req, res, p) => { await retryError
 r.on('POST', '/api/batches/:id/cancel', async (req, res, p) => { await cancelBatch(Number(p.id)); send(res, 200, { ok: true }); });
 
 /* ---------------- Catálogos ---------------- */
+const csvFile = (res, name, csv) => send(res, 200, csv, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name.replace(/[^\w.-]+/g, '_')}"` });
+const qs = (req) => new URL(req.url, 'http://x').searchParams;
 r.on('GET', '/api/catalogs', async (req, res) => {
-  const u = new URL(req.url, 'http://x');
-  const bc = u.searchParams.get('bc_id');
-  if (bc && u.searchParams.get('sync')) await syncCatalogs(bc);
-  send(res, 200, {
-    catalogs: await all(`SELECT c.*, (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id)::int AS products FROM catalogs c ${bc ? 'WHERE bc_id=$1' : ''} ORDER BY name`, bc ? [bc] : []),
-    sets: await all('SELECT * FROM product_sets ORDER BY name'),
-  });
+  const bc = qs(req).get('bc_id');
+  if (bc && qs(req).get('sync')) await syncCatalogs(bc);
+  send(res, 200, { catalogs: await listCatalogs(bc), sets: await all('SELECT * FROM product_sets ORDER BY name') });
 });
+r.on('GET', '/api/catalogs/fields', async (req, res) => send(res, 200, FIELDS));
+r.on('GET', '/api/catalogs/template.csv', async (req, res) => csvFile(res, 'modelo-catalogo-tiktok.csv', templateCsv(qs(req).get('currency') || 'BRL')));
 r.on('POST', '/api/catalogs', async (req, res) => send(res, 200, { catalog_id: await createCatalog(await readBody(req)) }));
-r.on('GET', '/api/catalogs/:id/products', async (req, res, p) => send(res, 200, await all('SELECT sku_id, data, review_status, sent_at FROM catalog_products WHERE catalog_id=$1 ORDER BY sku_id LIMIT 2000', [p.id])));
+r.on('GET', '/api/catalogs/:id', async (req, res, p) => send(res, 200, { ...(await getCatalog(p.id)), sets: await all('SELECT * FROM product_sets WHERE catalog_id=$1 ORDER BY name', [p.id]) }));
+r.on('PATCH', '/api/catalogs/:id', async (req, res, p) => send(res, 200, await updateCatalog(p.id, await readBody(req))));
+r.on('DELETE', '/api/catalogs/:id', async (req, res, p) => send(res, 200, await deleteCatalog(p.id)));
+r.on('POST', '/api/catalogs/:id/feed-token', async (req, res, p) => send(res, 200, await rotateFeedToken(p.id)));
+r.on('GET', '/api/catalogs/:id/products', async (req, res, p) => {
+  const u = qs(req);
+  send(res, 200, await listProducts(p.id, { status: u.get('status'), search: u.get('q'), limit: u.get('limit'), offset: u.get('offset') }));
+});
+// Importa: { csv | text (CSV, TSV, XML) | products[] | url, mode: upsert|replace, send: true envia ao TikTok se o catálogo estiver ligado }
 r.on('POST', '/api/catalogs/:id/products', async (req, res, p) => {
   const b = await readBody(req, 20 * 1024 * 1024);
-  const products = b.products || parseCsv(b.csv || '');
-  if (!products.length) throw new HttpError(400, 'nenhum produto no arquivo');
-  send(res, 200, await uploadProducts(p.id, products));
+  const report = b.url ? await importFromUrl(p.id, b) : await importProducts(p.id, b);
+  const cat = await getCatalog(p.id);
+  if (b.send && cat.bc_id && report.valid) report.push = await pushCatalog(p.id);
+  send(res, 200, report);
 });
+r.on('PUT', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await upsertProduct(p.id, p.sku, await readBody(req))));
+r.on('DELETE', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await deleteProducts(p.id, { sku_ids: [p.sku] })));
+r.on('POST', '/api/catalogs/:id/products/delete', async (req, res, p) => send(res, 200, await deleteProducts(p.id, await readBody(req))));
+r.on('GET', '/api/catalogs/:id/export.csv', async (req, res, p) => {
+  const { catalog, csv } = await exportCsv(p.id, { includeInvalid: !!qs(req).get('all') });
+  csvFile(res, `catalogo-${catalog.name}.csv`, csv);
+});
+r.on('POST', '/api/catalogs/:id/push', async (req, res, p) => send(res, 200, await pushCatalog(p.id, await readBody(req))));
+r.on('POST', '/api/catalogs/:id/review', async (req, res, p) => { await syncProductReview(p.id); send(res, 200, { ok: true }); });
 r.on('POST', '/api/catalogs/:id/feed', async (req, res, p) => send(res, 200, await createFeed(p.id, await readBody(req))));
 r.on('POST', '/api/catalogs/:id/sets', async (req, res, p) => send(res, 200, { product_set_id: await createProductSet(p.id, await readBody(req)) }));
+// Link público do feed (o TikTok baixa daqui). Só produtos válidos.
+r.on('GET', '/feeds/:file', async (req, res, p) => {
+  const token = p.file.replace(/\.(csv|txt)$/i, '');
+  const cat = token.length >= 16 ? await catalogByFeedToken(token) : null;
+  if (!cat) throw new HttpError(404, 'feed não encontrado');
+  const rows = await all('SELECT data FROM catalog_products WHERE catalog_id=$1 AND valid ORDER BY sku_id', [cat.catalog_id]);
+  send(res, 200, productsCsv(rows.map((x) => x.data), cat.currency || 'BRL'), { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' });
+}, { public: true });
+
+/* ---------------- Gestão (ligar/pausar) e planilha de campanhas ---------------- */
+r.on('POST', '/api/status-update', async (req, res) => send(res, 200, await setStatus(await readBody(req))));
+r.on('GET', '/api/adgroups', async (req, res) => {
+  const u = qs(req), args = [dayIn('America/Sao_Paulo')], where = [];
+  if (u.get('advertiser_id')) { args.push(u.get('advertiser_id')); where.push(`g.advertiser_id=$${args.length}`); }
+  if (u.get('campaign_id')) { args.push(u.get('campaign_id')); where.push(`g.campaign_id=$${args.length}`); }
+  send(res, 200, await all(`SELECT g.*, a.name AS account, COALESCE(sd.spend,0) AS spend_today FROM adgroups g LEFT JOIN accounts a ON a.advertiser_id=g.advertiser_id
+    LEFT JOIN spend_daily sd ON sd.adgroup_id=g.adgroup_id AND sd.day=$1 ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.name, g.name LIMIT 1000`, args));
+});
+r.on('POST', '/api/batches/plan.csv', async (req, res) => { const r2 = await planCsvFromInput(await readBody(req)); csvFile(res, 'plano-campanhas.csv', r2.csv); });
+r.on('GET', '/api/batches/:id/plan.csv', async (req, res, p) => { const r2 = await planCsvFromBatch(Number(p.id)); csvFile(res, `lote-${p.id}-${r2.name}.csv`, r2.csv); });
+
+/* ---------------- MCP (Claude) ---------------- */
+// URL para o conector do Claude: /mcp/<MCP_TOKEN>. Também aceita /mcp com Authorization: Bearer <MCP_TOKEN>.
+r.on('*', '/mcp/:token', (req, res, p) => mcpHandler(req, res, p.token, handler), { public: true });
+r.on('*', '/mcp', (req, res) => mcpHandler(req, res, (req.headers.authorization || '').replace(/^Bearer\s+/i, ''), handler), { public: true });
 
 /* ---------------- Vendas ---------------- */
 r.on('GET', '/api/sales', async (req, res) => {
@@ -327,7 +395,7 @@ export async function handler(req, res) {
   } catch (e) {
     const status = e.status || 500;
     if (status >= 500) console.error(req.method, url.pathname, e);
-    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/')) send(res, status, { error: e.message });
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/') || url.pathname.startsWith('/mcp')) send(res, status, { error: e.message });
     else send(res, status, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app/site.css"><main class="doc"><h1>${status}</h1><p>${String(e.message).replace(/</g, '&lt;')}</p></main>`);
   }
 }

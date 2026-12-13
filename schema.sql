@@ -109,29 +109,50 @@ CREATE TABLE IF NOT EXISTS batch_items (
 CREATE INDEX IF NOT EXISTS batch_items_state ON batch_items(state, next_try_at);
 CREATE UNIQUE INDEX IF NOT EXISTS batch_items_name ON batch_items(advertiser_id, campaign_name);
 
--- Catálogos
+-- Catálogos. source: 'local' (só no console, vira planilha e link de feed) ou 'tiktok' (existe num BC).
+-- feed_token: link público /feeds/<token>.csv que o TikTok relê. catalog_products.data guarda o produto no formato
+-- de planilha do TikTok (sku_id, title, price, link, image_link...); issues = erros e avisos da validação.
 CREATE TABLE IF NOT EXISTS catalogs (
   catalog_id text PRIMARY KEY,
-  bc_id text NOT NULL,
+  bc_id text,
   name text NOT NULL,
   region text,
   currency text,
+  source text NOT NULL DEFAULT 'tiktok',
+  feed_token text UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE catalogs ALTER COLUMN bc_id DROP NOT NULL;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'tiktok';
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS feed_token text UNIQUE;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS catalog_products (
-  catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE,
+  catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE,
   sku_id text NOT NULL,
   data jsonb NOT NULL,
+  issues jsonb,
+  valid boolean NOT NULL DEFAULT true,
   sent_at timestamptz,
   review_status text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (catalog_id, sku_id)
 );
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS issues jsonb;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS valid boolean NOT NULL DEFAULT true;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS product_sets (
   product_set_id text PRIMARY KEY,
-  catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE,
+  catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE,
   name text NOT NULL,
   conditions jsonb
 );
+
+-- Bancos antigos: chaves com ON UPDATE CASCADE (ligar um catálogo local a um catálogo do TikTok troca o ID)
+ALTER TABLE catalog_products DROP CONSTRAINT IF EXISTS catalog_products_catalog_id_fkey;
+ALTER TABLE catalog_products ADD CONSTRAINT catalog_products_catalog_id_fkey FOREIGN KEY (catalog_id) REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE product_sets DROP CONSTRAINT IF EXISTS product_sets_catalog_id_fkey;
+ALTER TABLE product_sets ADD CONSTRAINT product_sets_catalog_id_fkey FOREIGN KEY (catalog_id) REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- Gasto por conjunto e dia (dia no fuso da conta). Nunca diminui um gasto já confirmado.
 CREATE TABLE IF NOT EXISTS spend_daily (

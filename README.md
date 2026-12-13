@@ -9,6 +9,12 @@ Painel próprio para subir campanhas em massa no TikTok (ex.: 50 campanhas em 5 
 
 Telas: veja `docs/telas/`.
 
+## Guias
+
+- [Catálogos](docs/catalogos.md): subir sem a API (link de feed ou planilha) e, depois, pela API.
+- [Usar pelo Claude (MCP)](docs/mcp.md): conectar o console no Claude e o que dá para pedir.
+- [Mapa do sistema](docs/arquitetura.md): desenhos, rotas e onde mexer em cada coisa.
+
 ## Rodar local com o simulador (sem precisar do TikTok)
 
 ```bash
