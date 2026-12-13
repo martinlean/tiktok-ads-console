@@ -16,19 +16,19 @@ Media Buying Console
 Digital Mastery Hub LTDA
 ```
 
-**Website** (quando tiver o domínio, troque por ele)
+**Website**
 ```
-https://tiktok-ads-console.vercel.app/home
+https://dmhub.digital/home
 ```
 
 **Privacy policy URL**
 ```
-https://tiktok-ads-console.vercel.app/privacy
+https://dmhub.digital/privacy
 ```
 
 **Advertiser redirect URL**
 ```
-https://tiktok-ads-console.vercel.app/tiktok/business/callback
+https://dmhub.digital/tiktok/business/callback
 ```
 
 **App description**

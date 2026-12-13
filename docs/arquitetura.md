@@ -8,7 +8,7 @@ flowchart LR
     P[Painel /app]
     C[Claude<br/>conector MCP]
   end
-  subgraph Vercel[Vercel: tiktok-ads-console.vercel.app]
+  subgraph Vercel[Vercel: dmhub.digital]
     R[Rotas /api/*<br/>src/app.js]
     M[/mcp/token<br/>src/mcp/]
     F[/feeds/token.csv<br/>público]

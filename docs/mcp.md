@@ -7,7 +7,7 @@ O console tem um servidor MCP. Com ele, o Claude consegue subir catálogos, mont
 1. Abra o claude.ai e vá em **Configurações → Conectores → Adicionar conector personalizado**.
 2. Preencha:
    - **Nome:** Console TikTok
-   - **URL:** `https://tiktok-ads-console.vercel.app/mcp/<MCP_TOKEN>`
+   - **URL:** `https://dmhub.digital/mcp/<MCP_TOKEN>`
 3. Deixe o OAuth em branco. A chave já vai na URL.
 4. Em cada conversa, ligue o conector no botão de ferramentas.
 
@@ -15,12 +15,12 @@ O valor de `MCP_TOKEN` fica nas variáveis do projeto na Vercel. Trate a URL com
 
 Para trocar a chave, mude `MCP_TOKEN` na Vercel, faça um redeploy e atualize a URL do conector. Se a variável ficar vazia, o MCP fica desligado.
 
-Outros clientes MCP também funcionam (Claude Code, Claude Desktop). Use a mesma URL, ou `https://tiktok-ads-console.vercel.app/mcp` com o cabeçalho `Authorization: Bearer <MCP_TOKEN>`.
+Outros clientes MCP também funcionam (Claude Code, Claude Desktop). Use a mesma URL, ou `https://dmhub.digital/mcp` com o cabeçalho `Authorization: Bearer <MCP_TOKEN>`.
 
 Exemplo no Claude Code:
 
 ```bash
-claude mcp add --transport http console-tiktok https://tiktok-ads-console.vercel.app/mcp/<MCP_TOKEN>
+claude mcp add --transport http console-tiktok https://dmhub.digital/mcp/<MCP_TOKEN>
 ```
 
 ## O que pedir
