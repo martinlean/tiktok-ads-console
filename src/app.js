@@ -5,7 +5,7 @@ import { config, tiktokReady } from './config.js';
 import { q, one, all, getSetting, setSetting, logEvent } from './db.js';
 import { sign, unsign, randomId, encrypt, safeEqual } from './crypto.js';
 import { Router, HttpError, send, redirect, readBody, parseCookies, setCookie, serveFile } from './http.js';
-import { homePage, privacyPage, termsPage } from './pages.js';
+import { homePage, privacyPage, termsPage, extensionPrivacyPage } from './pages.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos } from './services/creatives.js';
@@ -58,6 +58,7 @@ r.on('GET', '/', (req, res) => redirect(res, isAdmin(req) ? '/app' : '/home'), {
 r.on('GET', '/home', (req, res) => send(res, 200, homePage()), { public: true });
 r.on('GET', '/privacy', (req, res) => send(res, 200, privacyPage()), { public: true });
 r.on('GET', '/terms', (req, res) => send(res, 200, termsPage()), { public: true });
+r.on('GET', '/extensao/privacidade', (req, res) => send(res, 200, extensionPrivacyPage()), { public: true });
 r.on('GET', '/app', (req, res) => serveFile(res, ROOT, 'app/index.html'), { public: true });
 r.on('GET', '/app/:file', (req, res, p) => serveFile(res, ROOT, `app/${p.file}`), { public: true });
 r.on('GET', '/favicon.ico', (req, res) => serveFile(res, ROOT, 'app/favicon.svg'), { public: true });

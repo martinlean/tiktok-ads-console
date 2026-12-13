@@ -69,3 +69,19 @@ export function termsPage() {
 <h2>6. Law</h2><p>These terms are governed by the laws of Brazil.</p>
 <h2>7. Contact</h2><p>${co.email ? mail(co) : `${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? `, CNPJ ${esc(co.cnpj)}` : ''}`}</p></article>`);
 }
+
+// Política de privacidade da extensão "Baixador de Vídeos" (link exigido pela Chrome Web Store)
+export function extensionPrivacyPage() {
+  const co = c();
+  const owner = `${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? `, CNPJ ${esc(co.cnpj)}` : ''}`;
+  return layout('Baixador de Vídeos — Política de Privacidade', `<article class="doc" lang="pt-BR"><h1>Baixador de Vídeos — Política de Privacidade</h1><p class="muted">Atualizada em ${UPDATED}</p>
+<p>Esta política vale para a extensão do Chrome <b>Baixador de Vídeos</b>, publicada por ${owner}.</p>
+<h2>1. O que a extensão faz</h2><p>Detecta os vídeos das páginas que você abre e salva no seu computador. Se você configurar, também envia os vídeos para um endereço de CDN escolhido por você.</p>
+<h2>2. Dados que coletamos</h2><p><b>Nenhum.</b> A extensão não tem servidor próprio, não usa analytics e não envia dados de navegação, histórico ou dados pessoais para nós ou para terceiros.</p>
+<h2>3. Dados que ficam no seu navegador</h2><p>A fila, o histórico de downloads, os ajustes e a senha do CDN (se você configurar) ficam guardados só no armazenamento local do Chrome, no seu computador. Você apaga tudo removendo a extensão ou limpando o histórico nos ajustes dela.</p>
+<h2>4. Acesso às páginas</h2><p>A extensão lê os endereços de vídeo que as páginas carregam (MP4, HLS, DASH) apenas para listá-los e baixá-los quando você pede. Ela não altera, bloqueia nem registra outras requisições, e não lê formulários, senhas ou conteúdo pessoal das páginas.</p>
+<h2>5. Envio ao CDN</h2><p>Só acontece quando você clica em "CDN" ou ativa o envio. O vídeo vai direto do seu navegador para o endereço que você configurou. Nada passa por servidores nossos.</p>
+<h2>6. Conteúdo protegido</h2><p>A extensão recusa vídeos com DRM ou criptografia. Use apenas com conteúdo que você tem direito de baixar.</p>
+<h2>7. Uso limitado</h2><p>O uso de informações recebidas pela extensão segue a Política de Dados do Usuário da Chrome Web Store, incluindo os requisitos de Uso Limitado.</p>
+<h2>8. Contato</h2><p>${owner}. ${co.email ? `E-mail: ${mail(co)}.` : 'Contato pela página da extensão na Chrome Web Store.'}</p></article>`);
+}
