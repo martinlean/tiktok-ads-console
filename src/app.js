@@ -62,6 +62,7 @@ r.on('GET', '/terms', (req, res) => send(res, 200, termsPage()), { public: true 
 r.on('GET', '/extensao/privacidade', (req, res) => send(res, 200, extensionPrivacyPage()), { public: true });
 r.on('GET', '/app', (req, res) => serveFile(res, ROOT, 'app/index.html'), { public: true });
 r.on('GET', '/app/:file', (req, res, p) => serveFile(res, ROOT, `app/${p.file}`), { public: true });
+r.on('GET', '/catalogo/:file', (req, res, p) => serveFile(res, ROOT, `catalogo/${p.file}`), { public: true });
 r.on('GET', '/favicon.ico', (req, res) => serveFile(res, ROOT, 'app/favicon.svg'), { public: true });
 // /health?db=1 também testa o banco (sem expor detalhes do erro; ele vai para o log)
 r.on('GET', '/health', async (req, res) => {
