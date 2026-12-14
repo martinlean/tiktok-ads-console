@@ -30,7 +30,7 @@ function layout(title, body, { company = false } = {}) {
 export function companyPage() {
   const co = c();
   const cnpj = co.cnpj && !co.cnpj.startsWith('[') ? co.cnpj : '';
-  return layout(co.name, `
+  return layout('Home', `
 <section class="hero"><h1>${esc(co.name)}</h1>
 <p class="lead">A Brazilian company that creates and sells digital products and runs its own e-commerce stores, reaching customers through online advertising.</p>
 <p class="muted">Empresa brasileira de produtos digitais e comércio eletrônico.</p>
