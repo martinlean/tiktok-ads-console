@@ -69,8 +69,10 @@ try {
     assert.ok(html.includes('Empresa Teste Ltda') || p.includes('callback'), `${p} sem a razão social`);
   }
   const root = await http('GET', '/', null, { redirect: 'manual', raw: true });
-  assert.equal(root.headers.get('location'), '/home');
-  ok('/home, /privacy, /terms e callback respondem 200; / → /home');
+  assert.equal(root.status, 200);
+  const rootHtml = await root.text();
+  assert.ok(rootHtml.includes('Empresa Teste Ltda') && rootHtml.includes('id="contact"'), '/ sem o site da empresa');
+  ok('/home, /privacy, /terms e callback respondem 200; / é o site da empresa (200, sem redirecionar)');
 
   step('Login');
   await assert.rejects(http('POST', '/api/login', { password: 'errada' }));

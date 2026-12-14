@@ -5,7 +5,7 @@ import { config, tiktokReady } from './config.js';
 import { q, one, all, getSetting, setSetting, logEvent } from './db.js';
 import { sign, unsign, randomId, encrypt, safeEqual } from './crypto.js';
 import { Router, HttpError, send, redirect, readBody, parseCookies, setCookie, serveFile } from './http.js';
-import { homePage, privacyPage, termsPage, extensionPrivacyPage } from './pages.js';
+import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } from './pages.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos } from './services/creatives.js';
@@ -54,7 +54,8 @@ r.on('POST', '/api/logout', (req, res) => { setCookie(res, 'sess', '', { maxAge:
 r.on('GET', '/api/me', (req, res) => send(res, 200, { admin: isAdmin(req) }), { public: true });
 
 /* ---------------- Site público ---------------- */
-r.on('GET', '/', (req, res) => redirect(res, isAdmin(req) ? '/app' : '/home'), { public: true });
+r.on('GET', '/', (req, res) => send(res, 200, companyPage()), { public: true });
+r.on('GET', '/console', (req, res) => redirect(res, '/home'), { public: true });
 r.on('GET', '/home', (req, res) => send(res, 200, homePage()), { public: true });
 r.on('GET', '/privacy', (req, res) => send(res, 200, privacyPage()), { public: true });
 r.on('GET', '/terms', (req, res) => send(res, 200, termsPage()), { public: true });

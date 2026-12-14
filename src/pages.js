@@ -9,17 +9,41 @@ import { esc } from './util.js';
 const c = () => config.company;
 const year = () => new Date().getFullYear();
 
-function layout(title, body) {
+function layout(title, body, { company = false } = {}) {
   const co = c();
+  const brand = company ? co.name : co.product;
+  const nav = company
+    ? `<a href="#about">About</a><a href="#what-we-do">What we do</a><a href="#contact">Contact</a><a href="/privacy">Privacy</a><a class="btn" href="/home">Media Buying Console</a>`
+    : `<a href="/">Company</a><a href="/home">Console</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a class="btn" href="/app">Sign in</a>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · ${esc(co.product)}</title><meta name="description" content="${esc(co.product)}: internal advertising management platform of ${esc(co.name)}.">
+<title>${esc(title)} · ${esc(brand)}</title><meta name="description" content="${company ? `${esc(co.name)}: Brazilian company of digital products and e-commerce.` : `${esc(co.product)}: internal advertising management platform of ${esc(co.name)}.`}">
 <link rel="icon" href="/app/favicon.svg"><link rel="stylesheet" href="/app/site.css"></head><body>
-<header class="top"><a class="brand" href="/home"><span class="logo">▲</span>${esc(co.product)}</a>
-<nav><a href="/home">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a class="btn" href="/app">Sign in</a></nav></header>
+<header class="top"><a class="brand" href="${company ? '/' : '/home'}"><span class="logo">▲</span>${esc(brand)}</a>
+<nav>${nav}</nav></header>
 <main>${body}</main>
 <footer><p>© ${year()} ${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? ` · CNPJ ${esc(co.cnpj)}` : ''}${co.address ? ` · ${esc(co.address)}` : ''}</p>
 <p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a>${co.email ? ` · ${mail(co)}` : ''}</p></footer>
 </body></html>`;
+}
+
+// Site institucional na raiz: o TikTok exige "site da empresa publicamente acessível".
+export function companyPage() {
+  const co = c();
+  const cnpj = co.cnpj && !co.cnpj.startsWith('[') ? co.cnpj : '';
+  return layout(co.name, `
+<section class="hero"><h1>${esc(co.name)}</h1>
+<p class="lead">A Brazilian company that creates and sells digital products and runs its own e-commerce stores, reaching customers through online advertising.</p>
+<p class="muted">Empresa brasileira de produtos digitais e comércio eletrônico.</p>
+<a class="btn big" href="#contact">Contact us</a></section>
+<section id="about" class="note"><h2>About us</h2>
+<p>${esc(co.name)}${cnpj ? ` (CNPJ ${esc(cnpj)})` : ''} is a company registered in Brazil. We develop our own digital products and sell physical products through our online stores. Our marketing team plans and buys advertising for our own brands on platforms such as TikTok.</p></section>
+<section id="what-we-do" class="grid">
+<div class="card"><h3>Digital products</h3><p>Online courses, guides and tools that we create and deliver to our customers over the internet.</p></div>
+<div class="card"><h3>E-commerce</h3><p>Online stores where we sell physical products directly to consumers in Brazil, with secure payment and delivery.</p></div>
+<div class="card"><h3>Performance marketing</h3><p>An in-house team that creates video ads and manages our own advertising accounts. For this we built the <a href="/home">Media Buying Console</a>, an internal tool that uses the TikTok API for Business.</p></div>
+</section>
+<section id="contact" class="note"><h2>Contact</h2>
+<p><b>${esc(co.name)}</b>${cnpj ? `<br>CNPJ ${esc(cnpj)}` : ''}${co.address ? `<br>${esc(co.address)}` : ''}<br>Brazil${co.email ? `<br>E-mail: ${mail(co)}` : ''}</p></section>`, { company: true });
 }
 
 export function homePage() {
