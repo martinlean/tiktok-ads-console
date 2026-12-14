@@ -16,7 +16,7 @@ function layout(title, body, { company = false } = {}) {
     ? `<a href="#about">About</a><a href="#what-we-do">What we do</a><a href="#contact">Contact</a><a href="/privacy">Privacy</a><a class="btn" href="/home">Media Buying Console</a>`
     : `<a href="/">Company</a><a href="/home">Console</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a class="btn" href="/app">Sign in</a>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · ${esc(brand)}</title><meta name="description" content="${company ? `${esc(co.name)}: Brazilian company of digital products and e-commerce.` : `${esc(co.product)}: internal advertising management platform of ${esc(co.name)}.`}">
+<title>${esc(title)} · ${esc(brand)}</title><meta name="description" content="${company ? `${esc(co.name)}: Brazilian company of digital marketing, sales promotion and software.` : `${esc(co.product)}: internal advertising management platform of ${esc(co.name)}.`}">
 <link rel="icon" href="/app/favicon.svg"><link rel="stylesheet" href="/app/site.css"></head><body>
 <header class="top"><a class="brand" href="${company ? '/' : '/home'}"><span class="logo">▲</span>${esc(brand)}</a>
 <nav>${nav}</nav></header>
@@ -32,15 +32,15 @@ export function companyPage() {
   const cnpj = co.cnpj && !co.cnpj.startsWith('[') ? co.cnpj : '';
   return layout('Home', `
 <section class="hero"><h1>${esc(co.name)}</h1>
-<p class="lead">A Brazilian company that creates and sells digital products and runs its own e-commerce stores, reaching customers through online advertising.</p>
-<p class="muted">Empresa brasileira de produtos digitais e comércio eletrônico.</p>
+<p class="lead">A Brazilian company of digital marketing and software: we promote and sell products online, build our own marketing tools and offer professional training.</p>
+<p class="muted">Empresa brasileira de marketing digital, promoção de vendas e desenvolvimento de software.</p>
 <a class="btn big" href="#contact">Contact us</a></section>
 <section id="about" class="note"><h2>About us</h2>
-<p>${esc(co.name)}${cnpj ? ` (CNPJ ${esc(cnpj)})` : ''} is a company registered in Brazil. We develop our own digital products and sell physical products through our online stores. Our marketing team plans and buys advertising for our own brands on platforms such as TikTok.</p></section>
+<p>${esc(co.name)}${cnpj ? ` (CNPJ ${esc(cnpj)})` : ''}, trade name Traffic Analisys, is a limited company registered in Brazil since 2022, based in Teresópolis, Rio de Janeiro. Our main activity is sales promotion: our team plans and buys online advertising, mainly video ads on TikTok, for our own offers.</p></section>
 <section id="what-we-do" class="grid">
-<div class="card"><h3>Digital products</h3><p>Online courses, guides and tools that we create and deliver to our customers over the internet.</p></div>
-<div class="card"><h3>E-commerce</h3><p>Online stores where we sell physical products directly to consumers in Brazil, with secure payment and delivery.</p></div>
-<div class="card"><h3>Performance marketing</h3><p>An in-house team that creates video ads and manages our own advertising accounts. For this we built the <a href="/home">Media Buying Console</a>, an internal tool that uses the TikTok API for Business.</p></div>
+<div class="card"><h3>Sales promotion and advertising</h3><p>We create video ads and manage our own advertising accounts to promote products online, measuring results against real sales.</p></div>
+<div class="card"><h3>Software development</h3><p>We build our own marketing software. One of them is the <a href="/home">Media Buying Console</a>, an internal tool that uses the official TikTok API for Business to manage our campaigns, creatives, catalogs and reports.</p></div>
+<div class="card"><h3>Training</h3><p>Courses and guides on digital marketing and professional development, delivered online.</p></div>
 </section>
 <section id="contact" class="note"><h2>Contact</h2>
 <p><b>${esc(co.name)}</b>${cnpj ? `<br>CNPJ ${esc(cnpj)}` : ''}${co.address ? `<br>${esc(co.address)}` : ''}<br>Brazil${co.email ? `<br>E-mail: ${mail(co)}` : ''}</p></section>`, { company: true });
