@@ -230,3 +230,5 @@ CREATE TABLE IF NOT EXISTS events_log (
   source text NOT NULL,
   message text NOT NULL
 );
+
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS google_category text;

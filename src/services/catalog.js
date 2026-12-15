@@ -10,6 +10,7 @@ import { chunk } from '../util.js';
 import { randomId } from '../crypto.js';
 import { config } from '../config.js';
 import { normalizeProduct, parseProductsFile, productsCsv, toTikTokProduct } from './products.js';
+import { withCatalogDefaults, resolveCategory } from './google-categories.js';
 
 export { parseCsv } from './products.js';
 
@@ -20,7 +21,8 @@ export function ensureReviewColumns() {
     ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
     ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS last_feed_log_ids jsonb;
     ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_summary jsonb;
-    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;`).catch((e) => { reviewCols = null; throw e; });
+    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
+    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS google_category text;`).catch((e) => { reviewCols = null; throw e; });
   return reviewCols;
 }
 
@@ -33,6 +35,7 @@ async function bcToken(bcId) {
 export const feedUrl = (c) => (c?.feed_token ? `${config.publicUrl}/feeds/${c.feed_token}.csv` : null);
 
 export async function getCatalog(id) {
+  await ensureReviewColumns();
   const c = await one(`SELECT c.*, (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id)::int AS products,
       (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id AND p.valid)::int AS valid,
       (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id AND NOT p.valid)::int AS invalid,
@@ -43,7 +46,10 @@ export async function getCatalog(id) {
 }
 
 export async function listCatalogs(bcId) {
-  const rows = await all(`SELECT c.*, count(p.*)::int AS products, count(*) FILTER (WHERE p.valid)::int AS valid, count(*) FILTER (WHERE p.valid = false)::int AS invalid
+  await ensureReviewColumns();
+  const rows = await all(`SELECT c.*, count(p.*)::int AS products, count(*) FILTER (WHERE p.valid)::int AS valid, count(*) FILTER (WHERE p.valid = false)::int AS invalid,
+      count(*) FILTER (WHERE p.sent_at IS NOT NULL)::int AS sent,
+      (SELECT array_agg(img) FROM (SELECT p2.data->>'image_link' AS img FROM catalog_products p2 WHERE p2.catalog_id = c.catalog_id AND p2.data->>'image_link' <> '' ORDER BY p2.valid DESC, p2.sku_id LIMIT 3) t) AS thumbs
     FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id ${bcId ? 'WHERE c.bc_id=$1' : ''}
     GROUP BY c.catalog_id ORDER BY c.source DESC, c.name`, bcId ? [bcId] : []);
   return rows.map((c) => ({ ...c, feed_url: feedUrl(c) }));
@@ -84,8 +90,14 @@ export async function createCatalog({ bc_id, name, region = 'BR', currency = 'BR
 
 export async function updateCatalog(id, b) {
   const c = await getCatalog(id);
-  await q('UPDATE catalogs SET name=$2, region=$3, currency=$4, updated_at=now() WHERE catalog_id=$1',
-    [id, String(b.name || c.name).trim(), String(b.region || c.region || 'BR').toUpperCase(), String(b.currency || c.currency || 'BRL').toUpperCase()]);
+  const google = b.google_category === undefined ? c.google_category : (resolveCategory(b.google_category) || null);
+  await q('UPDATE catalogs SET name=$2, region=$3, currency=$4, google_category=$5, updated_at=now() WHERE catalog_id=$1',
+    [id, String(b.name || c.name).trim(), String(b.region || c.region || 'BR').toUpperCase(), String(b.currency || c.currency || 'BRL').toUpperCase(), google]);
+  if (google !== (c.google_category || null)) {
+    // produtos que herdam a categoria mudaram: entram de novo em "Enviar o que mudou"
+    const r = await q(`UPDATE catalog_products SET sent_at=NULL WHERE catalog_id=$1 AND sent_at IS NOT NULL AND COALESCE(data->>'google_product_category','')=''`, [id]);
+    await logEvent('info', 'catalogo', `catálogo ${c.name}: categoria do Google ${google ? `"${google}"` : 'removida'} (${r.rowCount} produto(s) para reenviar)`);
+  }
   return getCatalog(id);
 }
 
@@ -209,7 +221,7 @@ export async function deleteProducts(catalogId, { sku_ids, all: everything, inva
 export async function exportCsv(catalogId, { includeInvalid = false } = {}) {
   const cat = await getCatalog(catalogId);
   const rows = await all(`SELECT data FROM catalog_products WHERE catalog_id=$1 ${includeInvalid ? '' : 'AND valid'} ORDER BY sku_id`, [catalogId]);
-  return { catalog: cat, csv: productsCsv(rows.map((r) => r.data), cat.currency || 'BRL'), count: rows.length };
+  return { catalog: cat, csv: productsCsv(rows.map((r) => withCatalogDefaults(r.data, cat)), cat.currency || 'BRL'), count: rows.length };
 }
 
 export async function catalogByFeedToken(token) {
@@ -248,7 +260,7 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
   const logs = [];
   let sent = 0;
   for (const part of chunk(rows, 500)) {
-    const r = await post('catalog/product/upload/', { bc_id: cat.bc_id, catalog_id: catalogId, products: part.map((x) => toTikTokProduct(x.data, cat.currency || 'BRL')) }, { token });
+    const r = await post('catalog/product/upload/', { bc_id: cat.bc_id, catalog_id: catalogId, products: part.map((x) => toTikTokProduct(withCatalogDefaults(x.data, cat), cat.currency || 'BRL')) }, { token });
     logs.push(r.feed_log_id || null);
     await q('UPDATE catalog_products SET sent_at=now() WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, part.map((x) => x.sku_id)]);
     sent += part.length;

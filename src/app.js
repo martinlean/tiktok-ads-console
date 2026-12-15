@@ -22,6 +22,7 @@ import { recordSale } from './services/sales.js';
 import { evaluate, RULE_DEFAULTS } from './services/rules.js';
 import { notify } from './services/telegram.js';
 import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
+import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const secure = () => config.publicUrl.startsWith('https');
@@ -236,6 +237,7 @@ r.on('GET', '/api/catalogs', async (req, res) => {
   send(res, 200, { catalogs: await listCatalogs(bc), sets: await all('SELECT * FROM product_sets ORDER BY name') });
 });
 r.on('GET', '/api/catalogs/fields', async (req, res) => send(res, 200, FIELDS));
+r.on('GET', '/api/catalogs/google-categories', async (req, res) => send(res, 200, GOOGLE_CATEGORIES));
 r.on('GET', '/api/catalogs/template.csv', async (req, res) => csvFile(res, 'modelo-catalogo-tiktok.csv', templateCsv(qs(req).get('currency') || 'BRL')));
 r.on('POST', '/api/catalogs', async (req, res) => send(res, 200, { catalog_id: await createCatalog(await readBody(req)) }));
 r.on('GET', '/api/catalogs/:id', async (req, res, p) => send(res, 200, { ...(await getCatalog(p.id)), sets: await all('SELECT * FROM product_sets WHERE catalog_id=$1 ORDER BY name', [p.id]) }));
@@ -271,7 +273,7 @@ r.on('GET', '/feeds/:file', async (req, res, p) => {
   const cat = token.length >= 16 ? await catalogByFeedToken(token) : null;
   if (!cat) throw new HttpError(404, 'feed não encontrado');
   const rows = await all('SELECT data FROM catalog_products WHERE catalog_id=$1 AND valid ORDER BY sku_id', [cat.catalog_id]);
-  send(res, 200, productsCsv(rows.map((x) => x.data), cat.currency || 'BRL'), { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' });
+  send(res, 200, productsCsv(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL'), { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' });
 }, { public: true });
 
 /* ---------------- Gestão (ligar/pausar) e planilha de campanhas ---------------- */
