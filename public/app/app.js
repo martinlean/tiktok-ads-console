@@ -24,12 +24,17 @@ const emptyState = (icon, title, text = '', action = '') => `<div class="empty">
 let STATUS = null;
 const view = () => $('#view');
 
+// Cada troca de tela muda ROUTE_GEN: leitura (GET) que volta depois da troca é descartada,
+// para uma tela lenta não desenhar por cima da que foi aberta depois. Gravações sempre terminam.
+let ROUTE_GEN = 0;
 async function api(method, path, body) {
+  const gen = ROUTE_GEN;
   const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !/^\/api\/(login|signup|account)/.test(path)) { showLogin(); throw new Error(data.error || 'entre no painel'); }
   if (res.status === 402 && location.hash !== '#assinatura') { location.hash = 'assinatura'; throw new Error(data.error || 'assinatura vencida'); }
   if (!res.ok) throw new Error(data.error || `erro ${res.status}`);
+  if (method === 'GET' && gen !== ROUTE_GEN) return new Promise(() => {});
   return data;
 }
 function toast(text, ms = 3200) {
@@ -151,6 +156,7 @@ async function showReset(token) {
 
 const ROUTES = {};
 async function route() {
+  ROUTE_GEN++;
   const [name, arg] = (location.hash.slice(1) || 'painel').split(/[/?]/);
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'lote' && a.dataset.nav === 'massa')));
   document.body.classList.remove('nav-open');
