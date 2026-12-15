@@ -9,7 +9,7 @@ import { hashPassword, checkPassword, validEmail, normEmail, sessionValue, readS
 import { TRIAL_DAYS, getPlans, savePlans, accessOf, planOf, usage, billingConfig, recordBilling, applyPendingFor, checkLimit, hasFeature } from './services/plans.js';
 import { sign, unsign, randomId, encrypt, safeEqual } from './crypto.js';
 import { Router, HttpError, send, redirect, readBody, parseCookies, setCookie, serveFile } from './http.js';
-import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } from './pages.js';
+import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage, pricingPage } from './pages.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos } from './services/creatives.js';
@@ -216,6 +216,7 @@ r.on('GET', '/console', (req, res) => redirect(res, '/home'), { public: true });
 r.on('GET', '/home', (req, res) => send(res, 200, homePage()), { public: true });
 r.on('GET', '/privacy', (req, res) => send(res, 200, privacyPage()), { public: true });
 r.on('GET', '/terms', (req, res) => send(res, 200, termsPage()), { public: true });
+r.on('GET', '/precos', async (req, res) => { await ensureMigrated(); send(res, 200, pricingPage(await getPlans())); }, { public: true });
 r.on('GET', '/extensao/privacidade', (req, res) => send(res, 200, extensionPrivacyPage()), { public: true });
 r.on('GET', '/app', (req, res) => serveFile(res, ROOT, 'app/index.html'), { public: true });
 r.on('GET', '/app/:file', (req, res, p) => serveFile(res, ROOT, `app/${p.file}`), { public: true });

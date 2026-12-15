@@ -22,7 +22,8 @@ const view = () => $('#view');
 async function api(method, path, body) {
   const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/api/login') { showLogin(); throw new Error(data.error || 'entre no painel'); }
+  if (res.status === 401 && !/^\/api\/(login|signup|account)/.test(path)) { showLogin(); throw new Error(data.error || 'entre no painel'); }
+  if (res.status === 402 && location.hash !== '#assinatura') { location.hash = 'assinatura'; throw new Error(data.error || 'assinatura vencida'); }
   if (!res.ok) throw new Error(data.error || `erro ${res.status}`);
   return data;
 }
@@ -47,15 +48,18 @@ const NAV = [
   ['Visão geral', [['painel', 'painel', 'Painel'], ['vendas', 'vendas', 'Vendas']]],
   ['Anúncios', [['massa', 'massa', 'Subir em massa'], ['modelos', 'modelos', 'Modelos'], ['criativos', 'criativos', 'Criativos'], ['regras', 'regras', 'Regras']]],
   ['Catálogo', [['catalogos', 'catalogos', 'Catálogos']]],
-  ['Conta', [['conexoes', 'conexoes', 'Conexões'], ['ajustes', 'ajustes', 'Ajustes']]],
+  ['Conta', [['conexoes', 'conexoes', 'Conexões'], ['assinatura', 'wallet', 'Assinatura'], ['ajustes', 'ajustes', 'Ajustes']]],
 ];
+let ME = null;
+const navGroups = () => (ME?.user?.is_admin ? [...NAV, ['Administração', [['admin', 'shield', 'Clientes e planos']]]] : NAV);
 const BRAND = `<div class="brand"><span class="logo"></span><div>Traffic Analisys<small>Console TikTok Ads</small></div></div>`;
 
 function shell() {
   document.body.innerHTML = `<div class="topbar">${BRAND}<button class="btn icon ghost" id="menuBtn" aria-label="Abrir menu">${ic('menu', 'lg')}</button></div>
   <div class="shell"><aside>${BRAND}<button class="searchbtn" id="palBtn">${ic('search')}<span>Buscar</span><kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
-  ${NAV.map(([g, items]) => `<div class="navgroup">${g}</div>${items.map(([k, i, l]) => `<a class="nav" href="#${k}" data-nav="${k}">${ic(i)}${l}</a>`).join('')}`).join('')}
-  <div class="foot"><div class="envcard" id="envInfo"></div><a href="#" class="logout" id="logout">${ic('logout')}Sair</a></div></aside>
+  ${navGroups().map(([g, items]) => `<div class="navgroup">${g}</div>${items.map(([k, i, l]) => `<a class="nav" href="#${k}" data-nav="${k}">${ic(i)}${l}</a>`).join('')}`).join('')}
+  <div class="foot"><a class="plancard" href="#assinatura" id="planInfo"></a><div class="envcard" id="envInfo"></div>
+  <div class="who"><span class="avatar sm">${esc(initials(ME?.user?.name || ME?.user?.email || '?'))}</span><div><b>${esc(ME?.user?.name || '')}</b><small>${esc(ME?.user?.email || '')}</small></div><a href="#" class="logout" id="logout" title="Sair" aria-label="Sair">${ic('logout')}</a></div></div></aside>
   <main id="view"></main></div><div class="scrim" id="scrim"></div><div id="progress"></div>`;
   $('#logout').onclick = async (e) => { e.preventDefault(); await api('POST', '/api/logout'); location.reload(); };
   $('#menuBtn').onclick = () => document.body.classList.toggle('nav-open');
@@ -66,14 +70,32 @@ function shell() {
     .observe(document.body, { childList: true, subtree: true });
 }
 
-function showLogin() {
+const initials = (s) => String(s).replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+
+// Entrar / criar conta (7 dias grátis)
+function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'login') {
+  const signup = mode === 'signup';
   document.body.innerHTML = `<div class="login-wrap"><div class="login"><span class="logo" style="width:40px;height:40px;border-radius:11px"></span>
-  <h1>Entrar no console</h1><p>Traffic Analisys · campanhas, catálogos e vendas do TikTok Ads.</p>
-  <form id="lf" class="form" style="grid-template-columns:1fr;gap:14px"><label>Senha do administrador<input type="password" id="pw" autofocus autocomplete="current-password"></label>
-  <button class="btn primary">${ic('lock')}Entrar</button><p class="small err-t" id="lerr" style="margin:0"></p></form></div></div>`;
+  <h1>${signup ? 'Criar sua conta' : 'Entrar no console'}</h1><p>${signup ? '7 dias grátis com tudo do plano Pro. Sem cartão.' : 'Traffic Analisys · campanhas, catálogos e vendas do TikTok Ads.'}</p>
+  <div class="tabs auth-tabs"><button type="button" data-m="login" class="${signup ? '' : 'on'}">Entrar</button><button type="button" data-m="signup" class="${signup ? 'on' : ''}">Criar conta</button></div>
+  <form id="lf" class="form" style="grid-template-columns:1fr;gap:14px">
+    ${signup ? `<label>Seu nome<input id="nm" autocomplete="name" required></label><label>Empresa (opcional)<input id="co" autocomplete="organization"></label>` : ''}
+    <label>E-mail<input type="email" id="em" autocomplete="email" required ${signup ? '' : 'autofocus'}></label>
+    <label>Senha${signup ? ' (8 ou mais caracteres)' : ''}<input type="password" id="pw" minlength="${signup ? 8 : 1}" required autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
+    <button class="btn primary">${ic(signup ? 'sparkles' : 'lock')}${signup ? 'Começar teste grátis' : 'Entrar'}</button><p class="small err-t" id="lerr" style="margin:0"></p>
+    ${signup ? '<p class="small muted" style="margin:0">Ao criar a conta você aceita os <a href="/terms" target="_blank">termos</a> e a <a href="/privacy" target="_blank">política de privacidade</a>.</p>' : '<p class="small muted" style="margin:0">Esqueceu a senha? Fale com o suporte pelo e-mail do site.</p>'}
+  </form><p class="small muted" style="margin:18px 0 0;text-align:center"><a href="/precos">Ver planos e preços</a></p></div></div>`;
+  $$('[data-m]').forEach((b) => (b.onclick = () => { history.replaceState(null, '', b.dataset.m === 'signup' ? '#criar' : '#'); showLogin(b.dataset.m); }));
+  if (signup) $('#nm').focus();
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
-    try { await api('POST', '/api/login', { password: $('#pw').value }); start(); } catch (err) { $('#lerr').textContent = err.message; }
+    const btn = e.submitter; btn.disabled = true;
+    try {
+      if (signup) await api('POST', '/api/signup', { name: $('#nm').value, company: $('#co').value, email: $('#em').value, password: $('#pw').value });
+      else await api('POST', '/api/login', { email: $('#em').value, password: $('#pw').value });
+      if (/criar/.test(location.hash)) history.replaceState(null, '', '#painel');
+      start();
+    } catch (err) { $('#lerr').textContent = err.message; btn.disabled = false; }
   };
 }
 
@@ -112,14 +134,31 @@ function countUp(el) {
 }
 
 async function start() {
-  const me = await api('GET', '/api/me');
-  if (!me.admin) return showLogin();
+  ME = await api('GET', '/api/me');
+  if (!ME.user) return showLogin();
   shell();
+  paintPlan();
+  if (!ME.access.ok && !ME.user.is_admin) { location.hash = 'assinatura'; window.onhashchange = route; STATUS = {}; return route(); }
   STATUS = await api('GET', '/api/status');
   const env = STATUS.simulator ? ['warn', 'Simulador da API', 'nada vai ao TikTok'] : STATUS.tiktok ? ['ok', 'TikTok conectado', `${STATUS.accounts} conta(s) · ${STATUS.connections} conexão(ões)`] : ['', 'App do TikTok pendente', 'catálogos funcionam sem a API'];
   $('#envInfo').innerHTML = `<span class="dot ${env[0]}"></span><div><b>${env[1]}</b>${env[2]}</div>`;
   window.onhashchange = route;
   route();
+}
+
+// Plano no rodapé do menu e aviso quando o admin está no espaço de um cliente
+function paintPlan() {
+  const a = ME.access, el = $('#planInfo');
+  const label = a.state === 'internal' ? 'Plano interno' : a.state === 'trial' ? `Teste · ${a.days_left} dia${a.days_left === 1 ? '' : 's'}` : a.state === 'paid' ? `Plano ${ME.plan.name} · ${a.days_left} dias` : a.state === 'blocked' ? 'Acesso bloqueado' : 'Assinatura vencida';
+  const tone = a.ok ? (a.state === 'trial' || a.days_left <= 5 ? 'warn' : 'ok') : 'err';
+  el.innerHTML = `<span class="dot ${tone}"></span><div><b>${esc(ME.workspace.name)}</b>${label}</div>${a.state === 'internal' ? '' : `<span class="tag ${a.ok && a.state === 'paid' ? '' : 'accent'}">${a.ok && a.state === 'paid' ? 'Plano' : 'Assinar'}</span>`}`;
+  $('#wsbar')?.remove();
+  if (ME.user.is_admin && ME.workspace.id !== ME.user.own_workspace) {
+    const bar = document.createElement('div'); bar.id = 'wsbar'; bar.className = 'wsbar';
+    bar.innerHTML = `${ic('eye')}<span>Você está vendo o espaço de <b>${esc(ME.workspace.name)}</b></span><button class="btn sm">Voltar ao meu</button>`;
+    bar.querySelector('button').onclick = async () => { await api('POST', `/api/admin/workspaces/${ME.user.own_workspace}/enter`); location.hash = 'admin'; location.reload(); };
+    document.body.append(bar);
+  }
 }
 
 // Janela (modal) e painel lateral (drawer) com <dialog>: Esc fecha, fundo escurece, foco fica dentro.
@@ -333,8 +372,8 @@ ROUTES.criativos = async () => {
   const [videos, conns] = await Promise.all([api('GET', '/api/videos'), api('GET', '/api/connections')]);
   const accName = Object.fromEntries(conns.accounts.map((a) => [a.advertiser_id, a.name]));
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('criativos')}Anúncios</div><h1>Criativos</h1><span class="sub">${videos.length} vídeos · o TikTok baixa cada vídeo pelo link público</span>
-    <div class="push"><button class="btn" id="imp">${ic('download')}Importar do CDN</button></div></div>
-  <div class="card"><h2>Adicionar por link</h2><p class="muted small">Cole um ou mais links públicos (https), um por linha. Use os links do CDN de vídeos.</p>
+    ${STATUS.cdn ? `<div class="push"><button class="btn" id="imp">${ic('download')}Importar do CDN</button></div>` : ''}</div>
+  <div class="card"><h2>Adicionar por link</h2><p class="muted small">Cole um ou mais links públicos (https) de vídeo MP4, um por linha.</p>
     <textarea id="urls" placeholder="https://...public.blob.vercel-storage.com/videos/criativo-01.mp4"></textarea>
     <div class="row" style="margin-top:8px"><button class="btn primary" id="add">${ic('plus')}Adicionar</button></div></div>
   <div class="card">${videos.length ? `<table><thead><tr><th style="width:120px">Prévia</th><th>Vídeo</th><th>Enviado às contas</th><th></th></tr></thead><tbody>
@@ -342,7 +381,7 @@ ROUTES.criativos = async () => {
     <td><b>${esc(v.name)}</b><div class="small muted">${v.size ? num(v.size / 1048576, 1) + ' MB · ' : ''}<a href="${esc(v.url)}" target="_blank">abrir</a></div></td>
     <td>${v.uploads.length ? v.uploads.map((u) => `<span class="tag ${u.status === 'done' ? 'ok' : u.status === 'error' ? 'err' : ''}" title="${esc(u.error || '')}">${esc(accName[u.advertiser_id] || u.advertiser_id)}</span>`).join(' ') : '<span class="muted small">ainda em nenhuma (sobe sozinho no primeiro lote)</span>'}</td>
     <td class="n"><button class="btn sm danger" data-del="${v.id}">${ic('trash')}Excluir</button></td></tr>`).join('')}</tbody></table>` : emptyState('video', 'Nenhum vídeo na biblioteca', 'Importe do CDN de vídeos ou cole os links públicos acima. Cada vídeo sobe sozinho para as contas no primeiro lote.')}</div>`;
-  $('#imp').onclick = (e) => run(e.target, async () => { const r = await api('POST', '/api/videos/import-cdn'); toast(`${r.added} vídeo(s) novos do CDN`); route(); });
+  if ($('#imp')) $('#imp').onclick = (e) => run(e.target, async () => { const r = await api('POST', '/api/videos/import-cdn'); toast(`${r.added} vídeo(s) novos do CDN`); route(); });
   $('#add').onclick = (e) => run(e.target, async () => { await api('POST', '/api/videos', { urls: $('#urls').value }); route(); });
   $$('[data-del]').forEach((b) => (b.onclick = () => confirm('Excluir da biblioteca? (não apaga do TikTok nem do CDN)') && run(b, async () => { await api('DELETE', `/api/videos/${b.dataset.del}`); route(); })));
 };
@@ -915,15 +954,24 @@ ROUTES.regras = async () => {
 ROUTES.ajustes = async () => {
   const [s, logs] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/events')]);
   const chk = (ok, label, hint) => `<div class="switch"><div><b>${label}</b><div class="small muted">${hint}</div></div>${ok ? '<span class="tag ok">ok</span>' : '<span class="tag warn">pendente</span>'}</div>`;
+  const mcp = await api('GET', '/api/mcp').catch(() => ({ enabled: false }));
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('ajustes')}Conta</div><h1>Ajustes</h1></div>
-  <div class="card"><h2>Situação</h2>
+  <div class="grid2 even"><div class="card"><h2>Minha conta</h2><div class="form" style="grid-template-columns:1fr 1fr">
+    <label>Seu nome<input id="acName" value="${esc(ME.user.name)}"></label><label>Empresa<input id="acCo" value="${esc(ME.workspace.name)}"></label>
+    <label>E-mail<input value="${esc(ME.user.email)}" disabled></label><label>&nbsp;<button class="btn primary" id="acSave">Salvar</button></label></div>
+    <h3 class="sub-h">Trocar senha</h3><div class="form" style="grid-template-columns:1fr 1fr">
+    <label>Senha atual<input type="password" id="pw0" autocomplete="current-password"></label><label>Nova senha (8+)<input type="password" id="pw1" autocomplete="new-password"></label>
+    <label>&nbsp;<button class="btn" id="pwSave">${ic('lock')}Trocar senha</button></label></div></div>
+  <div class="card"><h2>Conector do Claude (MCP)</h2><p class="muted small">Cole este link em Claude → Configurações → Conectores → Adicionar conector personalizado. O Claude passa a operar este console (catálogos, lotes, planilhas). Quem tem o link tem acesso: não compartilhe.</p>
+    ${!mcp.enabled ? `<div class="banner">Disponível nos planos Pro e Escala. <a href="#assinatura">Ver planos</a></div>` : mcp.url ? `<div class="copybox"><span class="mono">${esc(mcp.url)}</span><button class="btn sm" data-copy="${esc(mcp.url)}">${ic('copy')}Copiar</button></div><div class="row" style="margin-top:10px"><button class="btn sm ghost" id="mcpNew">${ic('refresh')}Gerar link novo</button></div>` : `<button class="btn primary" id="mcpNew">${ic('link')}Gerar link do conector</button>`}</div></div>
+  ${ME.user.is_admin ? `<div class="card"><h2>Situação do servidor</h2>
     ${chk(STATUS.tiktok, 'App do TikTok', 'TIKTOK_APP_ID e TIKTOK_APP_SECRET nas variáveis do servidor')}
     ${chk(STATUS.cdn, 'CDN de vídeos', 'CDN_PASSWORD para importar a lista de vídeos')}
     ${chk(STATUS.telegram, 'Bot do Telegram', 'TELEGRAM_BOT_TOKEN nas variáveis do servidor')}
     <div class="switch"><div><b>API em uso</b><div class="small muted mono">${esc(STATUS.apiBase)}</div></div>${STATUS.simulator ? '<span class="tag warn">simulador</span>' : '<span class="tag ok">TikTok</span>'}</div>
     <div class="switch"><div><b>Limite de chamadas</b><div class="small muted">TIKTOK_QPS: fique abaixo do aprovado (começa em 10)</div></div><span>${STATUS.qps}/s</span></div>
-    <div class="switch"><div><b>Rota de retorno do app</b><div class="small muted mono">${esc(STATUS.callback)}</div></div><button class="btn sm" data-copy="${esc(STATUS.callback)}">Copiar</button></div></div>
-  <div class="card"><h2>Telegram</h2><div class="form"><label>ID do grupo (chat_id)<input id="tgchat" value="${esc(s.telegram.chat_id || '')}" placeholder="-100…"></label>
+    <div class="switch"><div><b>Rota de retorno do app</b><div class="small muted mono">${esc(STATUS.callback)}</div></div><button class="btn sm" data-copy="${esc(STATUS.callback)}">Copiar</button></div></div>` : ''}
+  <div class="card"><h2>Telegram</h2><p class="muted small">Adicione o bot do console ao seu grupo e cole o ID do grupo para receber alertas de contas suspensas, regra e vendas sem UTM.</p><div class="form"><label>ID do grupo (chat_id)<input id="tgchat" value="${esc(s.telegram.chat_id || '')}" placeholder="-100…"></label>
     <label class="inline"><input type="checkbox" id="tgon" ${s.telegram.enabled !== false ? 'checked' : ''}>Mandar alertas</label>
     <label>&nbsp;<span class="row"><button class="btn primary" id="tgsave">Salvar</button><button class="btn" id="tgtest">Mandar teste</button></span></label></div></div>
   <div class="card"><h2>Enviar vendas ao TikTok (Events API)</h2><p class="muted small">Usa o token do pixel (Events Manager → Pixel → Settings → Generate Access Token). Não depende do app. E-mail e telefone vão em SHA-256.</p>
@@ -934,9 +982,128 @@ ROUTES.ajustes = async () => {
     <label>&nbsp;<button class="btn primary" id="evsave">Salvar</button></label></div></div>
   <div class="card"><h2>Registro</h2>${logs.length ? `<table><tbody>${logs.map((l) => `<tr><td class="small" style="white-space:nowrap">${when(l.at)}</td><td><span class="tag ${l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : ''}">${esc(l.source)}</span></td><td class="small">${esc(l.message)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Vazio.</div>'}</div>`;
   $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
+  $('#acSave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/account', { name: $('#acName').value, company: $('#acCo').value }); ME = await api('GET', '/api/me'); toast('Salvo'); });
+  $('#pwSave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/account', { password: $('#pw0').value, new_password: $('#pw1').value }); $('#pw0').value = $('#pw1').value = ''; toast('Senha trocada'); });
+  if ($('#mcpNew')) $('#mcpNew').onclick = (e) => (!mcp.url || confirm('O link atual para de funcionar. Gerar outro?')) && run(e.target, async () => { await api('POST', '/api/mcp/rotate'); route(); });
   $('#tgsave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/settings', { telegram: { chat_id: $('#tgchat').value.trim(), enabled: $('#tgon').checked } }); toast('Salvo'); });
   $('#tgtest').onclick = (e) => run(e.target, async () => { const r = await api('POST', '/api/telegram/test'); toast(r.ok ? 'Mensagem enviada' : 'Não enviou: confira o token do bot e o chat_id'); });
   $('#evsave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/settings', { events: { enabled: $('#evon').checked, pixel_code: $('#evpx').value.trim(), token: $('#evtk').value.trim(), test_event_code: $('#evtest').value.trim() } }); toast('Salvo'); route(); });
+};
+
+/* ---------------- Assinatura (cliente) ---------------- */
+const FEATURES = (p) => [
+  `${p.accounts >= 1e6 ? 'Contas ilimitadas' : `Até ${num(p.accounts)} contas de anúncio`}`,
+  `${p.catalogs >= 1e6 ? 'Catálogos ilimitados' : `${num(p.catalogs)} catálogos`} · ${num(p.products)} produtos`,
+  'Subida em massa e planilhas',
+  'Vendas por webhook e painel de ROI',
+  [p.rules, 'Regra automática de pausar/religar'],
+  [p.mcp, 'Conector do Claude (MCP)'],
+];
+ROUTES.assinatura = async () => {
+  const b = await api('GET', '/api/billing');
+  const a = b.access, cur = b.current;
+  let period = ROUTES.assinatura.period || 'month';
+  const status = a.state === 'internal' ? ['ok', 'Plano interno', 'sem cobrança']
+    : a.state === 'trial' ? ['warn', `Teste grátis: faltam ${a.days_left} dia${a.days_left === 1 ? '' : 's'}`, `termina em ${new Date(a.until).toLocaleDateString('pt-BR')}`]
+    : a.state === 'paid' ? ['ok', `Plano ${cur.name} ativo`, `pago até ${new Date(a.until).toLocaleDateString('pt-BR')} (${a.days_left} dias)`]
+    : a.state === 'blocked' ? ['err', 'Acesso bloqueado', 'fale com o suporte']
+    : ['err', a.reason === 'teste grátis terminou' ? 'Seu teste grátis terminou' : 'Assinatura vencida', 'escolha um plano para voltar a usar o console: seus dados continuam guardados'];
+  const meter = (k, l) => { const lim = cur[k], used = b.usage[k] || 0; const pct = lim >= 1e6 ? 2 : Math.min(100, (used / Math.max(1, lim)) * 100);
+    return `<div class="use"><div class="use-h"><span>${l}</span><b>${num(used)}${lim >= 1e6 ? '' : ` <small>de ${num(lim)}</small>`}</b></div><div class="meter ${pct >= 90 ? 'hot' : ''}"><i style="width:${pct}%"></i></div></div>`; };
+  const card = (p) => {
+    const price = period === 'year' ? p.price_year : p.price;
+    const url = period === 'year' ? p.checkout_url_year : p.checkout_url;
+    const isCur = a.state === 'paid' && b.workspace.plan === p.id;
+    return `<div class="plan ${p.highlight ? 'hl' : ''} ${isCur ? 'cur' : ''}">${p.highlight ? '<span class="ribbon">Mais escolhido</span>' : ''}
+      <h3>${esc(p.name)}</h3><p class="muted small">${esc(p.pitch || '')}</p>
+      <div class="price"><small>R$</small>${num(period === 'year' ? price / 12 : price, period === 'year' ? 2 : 0)}<span>/mês</span></div>
+      <div class="small muted">${period === 'year' ? `R$ ${num(price, 2)} por ano (2 meses grátis)` : 'cobrança mensal'}</div>
+      <ul>${FEATURES(p).map((f) => (Array.isArray(f) ? `<li class="${f[0] ? '' : 'off'}">${ic(f[0] ? 'check' : 'x')}${f[1]}</li>` : `<li>${ic('check')}${f}</li>`)).join('')}</ul>
+      ${isCur ? `<a class="btn" ${url ? `href="${esc(url)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${ic('refresh')}Renovar</a>`
+        : url ? `<a class="btn ${p.highlight ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">${ic('wallet')}Assinar ${esc(p.name)}</a>`
+        : `<button class="btn" disabled>Em breve</button>`}</div>`;
+  };
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('wallet')}Conta</div><h1>Assinatura</h1><span class="sub">${esc(b.workspace.name)}</span></div>
+  <div class="statusline ${status[0]}"><span class="dot ${status[0]}"></span><div><b>${status[1]}</b><span>${status[2]}</span></div></div>
+  ${a.state === 'internal' ? '' : `<div class="card"><div class="chart-head"><h2>Uso do plano ${esc(cur.name)}</h2></div><div class="uses">${meter('accounts', 'Contas de anúncio ativas')}${meter('catalogs', 'Catálogos')}${meter('products', 'Produtos')}</div></div>
+  <div class="plans-head"><h2>Planos</h2><div class="seg"><button class="btn sm ${period === 'month' ? 'primary' : ''}" data-p="month">Mensal</button><button class="btn sm ${period === 'year' ? 'primary' : ''}" data-p="year">Anual · 2 meses grátis</button></div></div>
+  <div class="plans">${b.plans.map(card).join('')}</div>
+  <div class="banner info"><span>O pagamento é feito pela <b>HubPay</b> (Pix ou cartão). Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.</span></div>
+  <div class="card"><h2>Pagamentos</h2>${b.history.length ? `<table><thead><tr><th>Data</th><th>Plano</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>${b.history.map((h) => `<tr><td>${when(h.received_at)}</td><td>${esc(h.plan || '—')}${h.days ? ` · ${h.days} dias` : ''}</td><td><span class="tag ${h.status === 'approved' ? 'ok' : h.status === 'refunded' ? 'err' : ''}">${esc({ approved: 'aprovado', refunded: 'reembolsado', pending: 'pendente', canceled: 'cancelado' }[h.status] || h.status)}</span></td><td class="n">${h.amount ? money(h.amount) : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum pagamento ainda.</div>'}</div>`}`;
+  $$('[data-p]').forEach((x) => (x.onclick = () => { ROUTES.assinatura.period = x.dataset.p; route(); }));
+};
+
+/* ---------------- Administração do SaaS ---------------- */
+ROUTES.admin = async (arg) => {
+  if (!ME.user.is_admin) { location.hash = 'painel'; return; }
+  const tab = ['clientes', 'planos', 'cobranca'].includes(arg) ? arg : 'clientes';
+  const [o, bill] = await Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/billing')]);
+  const t = o.totals;
+  const stateTag = (w) => ({ internal: '<span class="tag">interno</span>', trial: `<span class="tag warn">teste · ${w.access.days_left}d</span>`, paid: `<span class="tag ok">pago · ${w.access.days_left}d</span>`, expired: '<span class="tag err">vencido</span>', blocked: '<span class="tag err">bloqueado</span>' }[w.access.state] || '');
+  const planOpts = (cur) => ['trial', ...o.plans.map((p) => p.id), 'interno'].map((id) => `<option value="${id}" ${cur === id ? 'selected' : ''}>${id === 'trial' ? 'Teste grátis' : id === 'interno' ? 'Interno' : esc(o.plans.find((p) => p.id === id).name)}</option>`).join('');
+  const clientes = `<div class="card"><div class="toolbar"><div class="search">${ic('search')}<input id="cq" placeholder="Buscar cliente ou e-mail"></div><span class="muted small" id="cn"></span></div>
+    <table class="clients"><thead><tr><th>Cliente</th><th>Plano</th><th>Situação</th><th class="n">Uso</th><th>Criado</th><th></th></tr></thead><tbody>
+    ${o.workspaces.map((w) => { const u = (w.users || [])[0] || {}; return `<tr data-w="${w.id}" data-s="${esc(`${w.name} ${(w.users || []).map((x) => x.email).join(' ')}`.toLowerCase())}">
+      <td><div class="who-c"><span class="avatar sm">${esc(initials(w.name))}</span><div><b>${esc(w.name)}</b><small>${esc(u.email || '—')}${u.last_login_at ? ` · entrou ${ago(u.last_login_at)}` : ''}</small></div></div></td>
+      <td><select data-plan="${w.id}" class="sm">${planOpts(w.plan)}</select></td>
+      <td>${stateTag(w)}</td>
+      <td class="n small">${num(w.accounts)} contas · ${num(w.catalogs)} cat. · ${num(w.products)} prod.</td>
+      <td class="small">${new Date(w.created_at).toLocaleDateString('pt-BR')}</td>
+      <td class="n"><div class="row end">
+        <button class="btn sm" data-ext="${w.id}" title="Somar 30 dias">+30 dias</button>
+        <button class="btn sm ghost" data-enter="${w.id}" title="Abrir o console deste cliente">${ic('eye')}Entrar</button>
+        <details class="menu"><summary class="btn sm ghost icon" aria-label="Mais">⋯</summary><div>
+          <button data-ext7="${w.id}">Somar 7 dias</button>
+          <button data-end="${w.id}">Encerrar acesso agora</button>
+          <button data-block="${w.id}" data-on="${w.status === 'blocked' ? 0 : 1}">${w.status === 'blocked' ? 'Desbloquear' : 'Bloquear'}</button>
+          ${u.id ? `<button data-pw="${u.id}" data-email="${esc(u.email)}">Gerar nova senha</button>` : ''}
+        </div></details></div></td></tr>`; }).join('')}</tbody></table></div>`;
+  const field = (p, k, l, type = 'text', hint = '') => `<label class="${k === 'pitch' ? 'full' : ''}">${l}${type === 'checkbox' ? '' : `<input data-pk="${k}" data-pid="${p.id}" type="${type}" value="${esc(p[k] ?? '')}" ${hint ? `placeholder="${esc(hint)}"` : ''}>`}</label>`;
+  const planos = `<div class="banner info"><span>Para cobrar pela HubPay: crie na HubPay um produto (pagamento único) para cada plano e período, cole aqui o <b>link do checkout</b> e o <b>ID do produto ou da oferta</b>, e cadastre o webhook da aba Cobrança. Cada pagamento aprovado soma 30 dias (mensal) ou 365 dias (anual) ao cliente com o mesmo e-mail.</span></div>
+    <div class="plans admin">${o.plans.map((p) => `<div class="plan card-form"><h3>${esc(p.name)} <small class="muted mono">${p.id}</small></h3>
+      <div class="form two">${field(p, 'name', 'Nome')}${field(p, 'pitch', 'Frase')}
+      ${field(p, 'price', 'Preço mensal (R$)', 'number')}${field(p, 'price_year', 'Preço anual (R$)', 'number')}
+      ${field(p, 'accounts', 'Contas ativas', 'number')}${field(p, 'catalogs', 'Catálogos', 'number')}${field(p, 'products', 'Produtos', 'number')}
+      <label class="inline"><input type="checkbox" data-pk="rules" data-pid="${p.id}" ${p.rules ? 'checked' : ''}>Regra automática</label>
+      <label class="inline"><input type="checkbox" data-pk="mcp" data-pid="${p.id}" ${p.mcp ? 'checked' : ''}>Conector do Claude</label>
+      <label class="inline"><input type="checkbox" data-pk="highlight" data-pid="${p.id}" ${p.highlight ? 'checked' : ''}>Destacar</label></div>
+      <div class="form" style="grid-template-columns:1fr">${field(p, 'checkout_url', 'Checkout mensal (link da HubPay)', 'url', 'https://www.hubpay.tech/c/...')}${field(p, 'hubpay_ids', 'IDs do produto/oferta mensal', 'text', 'separe por vírgula')}
+      ${field(p, 'checkout_url_year', 'Checkout anual (link da HubPay)', 'url', 'https://www.hubpay.tech/c/...')}${field(p, 'hubpay_ids_year', 'IDs do produto/oferta anual', 'text', 'separe por vírgula')}</div></div>`).join('')}</div>
+    <div class="row end"><button class="btn primary" id="savePlans">${ic('check')}Salvar planos</button></div>`;
+  const cobranca = `<div class="card"><h2>Webhook da HubPay</h2><p class="muted small">Na HubPay, em Integrações/Webhooks, cadastre este link para os eventos de venda aprovada e reembolso. Não altere os webhooks de outros funis.</p>
+    <div class="copybox"><span class="mono">${esc(bill.webhook_url)}</span><button class="btn sm" data-copy="${esc(bill.webhook_url)}">${ic('copy')}Copiar</button></div></div>
+    <div class="card"><h2>Eventos recebidos</h2>${bill.events.length ? `<table><thead><tr><th>Quando</th><th>E-mail</th><th>Situação</th><th>Plano</th><th>Cliente</th><th>Resultado</th><th></th></tr></thead><tbody>${bill.events.map((e) => `<tr><td class="small">${when(e.received_at)}</td><td class="small">${esc(e.email || '—')}</td><td><span class="tag ${e.status === 'approved' ? 'ok' : e.status === 'refunded' ? 'err' : ''}">${esc(e.status)}</span></td><td>${esc(e.plan || '—')}${e.days ? ` · ${e.days}d` : ''}</td><td class="small">${esc(e.workspace || '—')}</td><td class="small ${e.applied ? 'ok-t' : 'muted'}">${esc(e.note || '')}</td><td><button class="btn sm ghost" data-raw="${e.id}">Ver</button></td></tr>`).join('')}</tbody></table>` : emptyState('wallet', 'Nenhum evento ainda', 'Quando a HubPay mandar a primeira venda, ela aparece aqui com o que o console fez.')}</div>`;
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('shield')}Administração</div><h1>Clientes e planos</h1><span class="sub">só você vê esta área</span></div>
+  <div class="kpis"><div class="kpi hero"><div class="l">${ic('coins')}Receita mensal (MRR)</div><div class="v">${money(t.mrr)}</div><div class="h">assinaturas pagas e ativas</div></div>
+    <div class="kpi"><div class="l">${ic('users')}Clientes</div><div class="v">${num(t.clients)}</div></div>
+    <div class="kpi"><div class="l">${ic('check')}Pagantes</div><div class="v ok">${num(t.paying)}</div></div>
+    <div class="kpi"><div class="l">${ic('clock')}Em teste</div><div class="v">${num(t.trial)}</div></div>
+    <div class="kpi"><div class="l">${ic('alert')}Vencidos</div><div class="v ${t.expired ? 'err' : ''}">${num(t.expired)}</div></div></div>
+  <div class="tabs">${[['clientes', 'users', 'Clientes', o.workspaces.length], ['planos', 'wallet', 'Planos e preços'], ['cobranca', 'coins', 'Cobrança HubPay', bill.events.length]].map(([k, i, l, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${ic(i)}${l}${n !== undefined ? `<span class="count">${n}</span>` : ''}</button>`).join('')}</div>
+  <div id="atab">${{ clientes, planos, cobranca }[tab]}</div>`;
+  $$('[data-tab]').forEach((b) => (b.onclick = () => { location.hash = `admin/${b.dataset.tab}`; }));
+  $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
+  const patch = (id, body, msg) => api('PATCH', `/api/admin/workspaces/${id}`, body).then(() => { toast(msg); route(); });
+  $$('[data-plan]').forEach((s) => (s.onchange = () => run(null, () => patch(s.dataset.plan, { plan: s.value }, 'Plano alterado'))));
+  $$('[data-ext]').forEach((b) => (b.onclick = () => run(b, () => patch(b.dataset.ext, { extend_days: 30 }, '+30 dias'))));
+  $$('[data-ext7]').forEach((b) => (b.onclick = () => run(null, () => patch(b.dataset.ext7, { extend_days: 7 }, '+7 dias'))));
+  $$('[data-end]').forEach((b) => (b.onclick = () => confirm('Encerrar o acesso deste cliente agora?') && run(null, () => patch(b.dataset.end, { end_now: true }, 'Acesso encerrado'))));
+  $$('[data-block]').forEach((b) => (b.onclick = () => run(null, () => patch(b.dataset.block, { status: b.dataset.on === '1' ? 'blocked' : 'active' }, b.dataset.on === '1' ? 'Bloqueado' : 'Desbloqueado'))));
+  $$('[data-enter]').forEach((b) => (b.onclick = () => run(b, async () => { await api('POST', `/api/admin/workspaces/${b.dataset.enter}/enter`); location.hash = 'painel'; location.reload(); })));
+  $$('[data-pw]').forEach((b) => (b.onclick = () => confirm(`Gerar uma senha nova para ${b.dataset.email}? A atual para de funcionar.`) && run(null, async () => {
+    const r = await api('POST', `/api/admin/users/${b.dataset.pw}/password`);
+    modal('Senha nova', `<p>Envie ao cliente <b>${esc(b.dataset.email)}</b>:</p><div class="copybox"><span class="mono">${esc(r.password)}</span><button class="btn sm" id="cpw">${ic('copy')}Copiar</button></div><p class="small muted">Ele pode trocar em Ajustes → Minha conta.</p>`, '', (d) => { $('#cpw', d).onclick = () => copy(r.password); });
+  })));
+  $$('[data-raw]').forEach((b) => (b.onclick = () => run(null, async () => { const e = await api('GET', `/api/admin/billing/${b.dataset.raw}`); drawer('Evento da HubPay', `<pre class="raw">${esc(JSON.stringify(e.raw, null, 2))}</pre>`); })));
+  if ($('#cq')) {
+    const rows = $$('tr[data-w]');
+    const f = () => { const v = $('#cq').value.trim().toLowerCase(); let n = 0; rows.forEach((r) => { const show = !v || r.dataset.s.includes(v); r.hidden = !show; n += show; }); $('#cn').textContent = `${n} cliente(s)`; };
+    $('#cq').oninput = f; f();
+  }
+  if ($('#savePlans')) $('#savePlans').onclick = (e) => run(e.target, async () => {
+    const plans = o.plans.map((p) => { const out = { id: p.id }; $$(`[data-pid="${p.id}"]`).forEach((i) => { out[i.dataset.pk] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value; }); return out; });
+    await api('PUT', '/api/admin/plans', { plans }); toast('Planos salvos');
+  });
 };
 
 start().catch((e) => { document.body.innerHTML = `<div class="card" style="margin:40px">Erro: ${esc(e.message)}</div>`; });

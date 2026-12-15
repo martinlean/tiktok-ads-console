@@ -24,3 +24,10 @@ main { max-width:1040px; margin:0 auto; padding:48px 24px; }
 .muted { color:var(--muted); }
 footer { border-top:1px solid var(--line); padding:24px 32px; color:var(--muted); font-size:13px; text-align:center; }
 footer p { margin:4px 0; }
+.btn.ghost { background:transparent; border:1px solid var(--line); }
+.pricing .card { display:flex; flex-direction:column; gap:8px; }
+.pricing .card.hl { border-color:var(--btn); }
+.pricing .price { font-size:34px; font-weight:600; color:var(--text, #fff); margin:8px 0 0; }
+.pricing .price small { font-size:14px; font-weight:400; color:var(--soft); }
+.pricing ul { margin:8px 0 14px; padding-left:18px; color:var(--soft); font-size:14px; line-height:1.8; }
+.pricing .card .btn { margin-top:auto; text-align:center; }

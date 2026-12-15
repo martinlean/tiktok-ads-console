@@ -66,7 +66,7 @@ try {
   ok('simulador e servidor no ar');
 
   step('Site público');
-  for (const p of ['/home', '/privacy', '/terms', '/tiktok/business/callback']) {
+  for (const p of ['/home', '/precos', '/privacy', '/terms', '/tiktok/business/callback']) {
     const r = await http('GET', p, null, { raw: true });
     assert.equal(r.status, 200, p);
     const html = await r.text();
