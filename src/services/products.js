@@ -242,7 +242,8 @@ export function toTikTokProduct(p, currency = 'BRL') {
       condition: up(p.condition || 'new'),
       age_group: up(p.age_group), gender: up(p.gender),
       color: p.color, size: p.size, material: p.material, pattern: p.pattern,
-      product_category: p.product_type,
+      // sem tipo próprio, vai a categoria do Google (o TikTok aceita qualquer um dos dois e avisa se faltarem ambos)
+      product_category: p.product_type || p.google_product_category,
     }),
     price_info: clean({ price: p.price, currency, sale_price: p.sale_price ?? undefined }),
     landing_page: { landing_page_url: p.link },
