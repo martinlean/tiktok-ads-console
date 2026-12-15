@@ -51,7 +51,7 @@ export async function syncCatalogs(bcId) {
 
 async function createTikTokCatalog({ bc_id, name, region, currency }) {
   const token = await bcToken(bc_id);
-  const r = await post('catalog/create/', { bc_id, catalog_name: name, catalog_type: 'ECOM', catalog_conf: { region_code: region, currency } }, { token, noRetryOnNetwork: true });
+  const r = await post('catalog/create/', { bc_id, name: name, catalog_type: 'ECOM', catalog_conf: { region_code: region, currency } }, { token, noRetryOnNetwork: true });
   return String(r.catalog_id);
 }
 
