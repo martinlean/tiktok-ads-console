@@ -14,7 +14,7 @@ import { TOOLS, PROMPTS } from './tools.js';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_TEXT = 120000;
 const INSTRUCTIONS = `Console de TikTok Ads da Digital Mastery Hub. Sobe campanhas em massa em várias contas (tudo nasce pausado), gerencia catálogos de produtos (planilha no modelo do TikTok e link de feed que o TikTok relê sozinho), lê gasto e vendas atribuídas por UTM e aplica a regra de pausar/religar.
-Regras: comece com status. Antes de criar_lote rode prever_lote e mostre o resumo. Nunca chame ativar_lote, ligar_pausar com ENABLE ou ajustar_regras sem confirmação explícita do usuário: isso gasta dinheiro. Se status.tiktok for false, o app do TikTok ainda não foi aprovado: catálogos funcionam (planilha e feed) e campanhas podem sair como planilha_campanhas para criar à mão.`;
+Regras: comece com status. Antes de criar_lote rode prever_lote e mostre o resumo. Nunca chame ativar_lote, ligar_pausar com ENABLE, ajustar_orcamento para aumentar ou ajustar_regras sem confirmação explícita do usuário: isso gasta dinheiro. Se status.tiktok for false, o app do TikTok ainda não foi aprovado: catálogos funcionam (planilha e feed) e campanhas podem sair como planilha_campanhas para criar à mão.`;
 
 // Chama uma rota do console por dentro (mesmas validações do painel)
 export function callApi(appHandler, method, path, body) {

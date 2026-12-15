@@ -135,6 +135,10 @@ export const TOOLS = [
     description: 'Liga (ENABLE) ou pausa (DISABLE) campanhas, conjuntos ou anúncios de UMA conta. Ligar começa a gastar: confirme com o usuário. Usa a rota do Smart+ e, se o TikTok recusar, a rota antiga. smart=false tenta a rota antiga primeiro (objetos criados à mão no fluxo antigo).',
     input: S.obj({ advertiser_id: S.str('ID da conta'), level: S.str('nível', { enum: ['campaign', 'adgroup', 'ad'] }), ids: S.arr(S.str('ID'), 'IDs do TikTok'), status: S.str('ação', { enum: ['ENABLE', 'DISABLE'] }), smart: S.bool('objetos Smart+') }, ['advertiser_id', 'level', 'ids', 'status']),
     call: (a) => ['POST', '/api/status-update', a] },
+  { name: 'ajustar_orcamento', title: 'Ajustar orçamento diário', annotations: DESTR,
+    description: 'Muda o orçamento diário de UMA campanha (quando o orçamento é da campanha) ou de UM conjunto (quando é por conjunto), na moeda da conta. Aceita vírgula. Aumentar orçamento gasta mais: mostre o valor atual e o novo e confirme com o usuário antes. Se o TikTok recusar (ex.: orçamento está no outro nível ou abaixo do mínimo), o erro diz o motivo.',
+    input: S.obj({ advertiser_id: S.str('ID da conta'), level: S.str('nível', { enum: ['campaign', 'adgroup'] }), id: S.str('ID da campanha ou do conjunto no TikTok'), budget: S.str('novo orçamento diário, ex.: "120" ou "75,50"') }, ['advertiser_id', 'level', 'id', 'budget']),
+    call: (a) => ['POST', '/api/budget-update', a] },
 
   /* ---------- Catálogos ---------- */
   { name: 'campos_do_catalogo', title: 'Colunas do catálogo', annotations: RO,

@@ -468,6 +468,10 @@ try {
   assert.ok(ps.content[0].text.includes('conta;id_conta'));
   const err = await call('ver_catalogo', { catalog_id: 'nao-existe' });
   assert.equal(err.isError, true); assert.match(err.content[0].text, /404/);
+  const ob = await call('ajustar_orcamento', { advertiser_id: '1', level: 'adgroup', id: '999999', budget: '50' });
+  assert.equal(ob.isError, true); assert.match(ob.content[0].text, /404/);
+  const ob2 = await call('ajustar_orcamento', { advertiser_id: '1', level: 'adgroup', id: '999999', budget: '-3' });
+  assert.equal(ob2.isError, true); assert.match(ob2.content[0].text, /400/);
   const miss = await call('ver_lote', {});
   assert.equal(miss.isError, true);
   const unknown = await rpc('metodo/inexistente', {});
