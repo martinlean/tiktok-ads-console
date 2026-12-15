@@ -66,17 +66,27 @@ try {
   ok('simulador e servidor no ar');
 
   step('Site público');
-  for (const p of ['/home', '/precos', '/privacy', '/terms', '/tiktok/business/callback']) {
+  for (const p of ['/home', '/empresa', '/privacy', '/terms', '/tiktok/business/callback']) {
     const r = await http('GET', p, null, { raw: true });
     assert.equal(r.status, 200, p);
     const html = await r.text();
     assert.ok(html.includes('Empresa Teste Ltda') || p.includes('callback'), `${p} sem a razão social`);
   }
+  const emp = await (await http('GET', '/empresa', null, { raw: true })).text();
+  assert.ok(emp.includes('id="contact"'), '/empresa sem o contato da empresa');
+  const precos = await http('GET', '/precos', null, { redirect: 'manual', raw: true });
+  assert.equal(precos.status, 302); assert.equal(precos.headers.get('location'), '/#planos');
   const root = await http('GET', '/', null, { redirect: 'manual', raw: true });
   assert.equal(root.status, 200);
   const rootHtml = await root.text();
-  assert.ok(rootHtml.includes('Empresa Teste Ltda') && rootHtml.includes('id="contact"'), '/ sem o site da empresa');
-  ok('/home, /privacy, /terms e callback respondem 200; / é o site da empresa (200, sem redirecionar)');
+  for (const t of ['lang="pt-BR"', 'id="planos"', 'R$</span><b class="num">197</b>', 'Empresa Teste Ltda', 'href="/empresa"', '/app/lp.css', '/app/lp.js', 'bk-cnt'])
+    assert.ok(rootHtml.includes(t), `/ (LP) sem ${t}`);
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(rootHtml), 'LP com script embutido (a CSP bloquearia)');
+  assert.ok(!/\son[a-z]+=/i.test(rootHtml), 'LP com handler embutido (a CSP bloquearia)');
+  for (const f of ['/app/lp.css', '/app/lp.js', '/app/globe.svg', '/app/bricolage.woff2', '/app/dmsans.woff2']) {
+    const r = await http('GET', f, null, { raw: true }); assert.equal(r.status, 200, f);
+  }
+  ok('LP nova em / (pt-BR, planos do banco, sem script embutido); empresa em /empresa; /precos leva aos planos; arquivos da LP respondem');
 
   step('Login');
   await assert.rejects(http('POST', '/api/login', { email: 'admin@teste.com', password: 'errada' }));

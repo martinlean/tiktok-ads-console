@@ -1,0 +1,7 @@
+Fontes usadas na página pública (subconjunto latino, woff2):
+
+- bricolage.woff2: Bricolage Grotesque, Copyright 2022 The Bricolage Grotesque Project Authors
+- dmsans.woff2: DM Sans, Copyright 2014 The DM Sans Project Authors
+
+As duas são distribuídas sob a SIL Open Font License, versão 1.1:
+https://openfontlicense.org

@@ -14,11 +14,11 @@ function layout(title, body, { company = false } = {}) {
   const brand = company ? co.name : co.product;
   const nav = company
     ? `<a href="#about">About</a><a href="#what-we-do">What we do</a><a href="#contact">Contact</a><a href="/privacy">Privacy</a><a class="btn" href="/home">Media Buying Console</a>`
-    : `<a href="/">Company</a><a href="/home">Console</a><a href="/precos">Pricing</a><a href="/privacy">Privacy</a><a href="/app">Sign in</a><a class="btn" href="/app#criar">Start free trial</a>`;
+    : `<a href="/empresa">Company</a><a href="/home">Console</a><a href="/precos">Pricing</a><a href="/privacy">Privacy</a><a href="/app">Sign in</a><a class="btn" href="/app#criar">Start free trial</a>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${esc(brand)}</title><meta name="description" content="${company ? `${esc(co.name)}: Brazilian company of digital marketing, sales promotion and software.` : `${esc(co.product)}: TikTok advertising management platform by ${esc(co.name)}.`}">
 <link rel="icon" href="/app/favicon.svg"><link rel="stylesheet" href="/app/site.css"></head><body>
-<header class="top"><a class="brand" href="${company ? '/' : '/home'}"><span class="logo">▲</span>${esc(brand)}</a>
+<header class="top"><a class="brand" href="${company ? '/empresa' : '/home'}"><span class="logo">▲</span>${esc(brand)}</a>
 <nav>${nav}</nav></header>
 <main>${body}</main>
 <footer><p>© ${year()} ${esc(co.name)}${co.cnpj && !co.cnpj.startsWith('[') ? ` · CNPJ ${esc(co.cnpj)}` : ''}${co.address ? ` · ${esc(co.address)}` : ''}</p>
