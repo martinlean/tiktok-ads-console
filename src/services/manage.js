@@ -3,6 +3,7 @@ import { q, logEvent } from '../db.js';
 import { post } from '../tiktok/client.js';
 import { tokenForAccount } from './connections.js';
 import { chunk } from '../util.js';
+import { ws } from '../tenant.js';
 
 const LEVELS = { campaign: 'campaign_ids', adgroup: 'adgroup_ids', ad: 'ad_ids' };
 const SMART_LEVELS = { campaign: 'campaign_ids', adgroup: 'adgroup_ids', ad: 'smart_plus_ad_ids' };
@@ -31,7 +32,7 @@ export async function setStatus({ advertiser_id, level, ids, status, smart = tru
   for (const part of chunk(list, 20)) {
     await updateStatus({ advertiserId: String(advertiser_id), level, ids: part, op, token, smart: smart !== false });
   }
-  if (level === 'adgroup') await q(`UPDATE adgroups SET status=$2, paused_by_rule = CASE WHEN $2='ENABLE' THEN false ELSE paused_by_rule END, updated_at=now() WHERE adgroup_id = ANY($1)`, [list, op]);
+  if (level === 'adgroup') await q(`UPDATE adgroups SET status=$2, paused_by_rule = CASE WHEN $2='ENABLE' THEN false ELSE paused_by_rule END, updated_at=now() WHERE workspace_id=$3 AND adgroup_id = ANY($1)`, [list, op, ws()]);
   await logEvent('info', 'gestao', `${op === 'ENABLE' ? 'ligado' : 'pausado'} manualmente: ${list.length} ${level}(s) na conta ${advertiser_id}`);
   return { ok: true, level, status: op, count: list.length };
 }

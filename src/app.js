@@ -3,6 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, tiktokReady } from './config.js';
 import { q, one, all, getSetting, setSetting, logEvent } from './db.js';
+import { withWs, ws } from './tenant.js';
+import { ensureMigrated } from './migrate.js';
+import { hashPassword, checkPassword, validEmail, normEmail, sessionValue, readSession, SESSION_DAYS } from './auth.js';
+import { TRIAL_DAYS, getPlans, savePlans, accessOf, planOf, usage, billingConfig, recordBilling, applyPendingFor, checkLimit, hasFeature } from './services/plans.js';
 import { sign, unsign, randomId, encrypt, safeEqual } from './crypto.js';
 import { Router, HttpError, send, redirect, readBody, parseCookies, setCookie, serveFile } from './http.js';
 import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } from './pages.js';
@@ -28,31 +32,183 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 const secure = () => config.publicUrl.startsWith('https');
 const r = new Router();
 
-/* ---------------- Sessão do administrador ---------------- */
-function isAdmin(req) {
-  if (req.internal === true) return true; // chamada de dentro do servidor (MCP), já autenticada no /mcp
-  const v = unsign(parseCookies(req).sess);
-  if (!v) return false;
-  const [who, exp] = v.split(':');
-  return who === 'admin' && Number(exp) > Date.now();
+/* ---------------- Contas, sessão e cliente (espaço de trabalho) ---------------- */
+// Cada requisição do painel carrega o usuário e o espaço dele (req.ctx). As consultas usam ws() (tenant.js).
+async function loadCtx(req) {
+  if (req.ctx !== undefined) return req.ctx;
+  req.ctx = null;
+  if (req.internal === true && req.ws) { // MCP: já autenticado pela chave do espaço
+    const w = await one('SELECT * FROM workspaces WHERE id=$1', [req.ws]);
+    req.ctx = w ? { user: null, workspace: w, access: accessOf(w) } : null;
+    return req.ctx;
+  }
+  const s = readSession(req);
+  if (!s) return null;
+  const u = await one('SELECT id, email, name, is_admin, workspace_id FROM users WHERE id=$1', [s.uid]);
+  if (!u) return null;
+  // o admin do SaaS pode abrir o espaço de um cliente; os demais só o próprio
+  const wsId = u.is_admin ? s.ws : u.workspace_id;
+  const w = await one('SELECT * FROM workspaces WHERE id=$1', [wsId]);
+  if (!w) return null;
+  req.ctx = { user: u, workspace: w, access: accessOf(w) };
+  return req.ctx;
 }
+const superAdmin = async (req) => { const c = await loadCtx(req); if (!c?.user?.is_admin) throw new HttpError(403, 'só para o administrador do console'); return c; };
+
 const failed = new Map();
-r.on('POST', '/api/login', async (req, res) => {
+function throttle(req) {
   const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket?.remoteAddress || '?';
   const f = failed.get(ip) || { n: 0, until: 0 };
   if (f.until > Date.now()) throw new HttpError(429, 'muitas tentativas; espere 1 minuto');
-  const { password } = await readBody(req);
-  if (!config.adminPassword) throw new HttpError(500, 'ADMIN_PASSWORD não configurado no servidor');
-  if (!password || !safeEqual(password, config.adminPassword)) {
-    f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(ip, f);
-    throw new HttpError(401, 'senha incorreta');
-  }
-  failed.delete(ip);
-  setCookie(res, 'sess', sign(`admin:${Date.now() + 7 * 864e5}`), { maxAge: 7 * 86400, secure: secure() });
+  return { fail() { f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(ip, f); }, ok() { failed.delete(ip); } };
+}
+const startSession = (res, uid, wsId) => setCookie(res, 'sess', sessionValue(uid, wsId), { maxAge: SESSION_DAYS * 86400, secure: secure() });
+
+r.on('POST', '/api/login', async (req, res) => {
+  const t = throttle(req);
+  const { email, password } = await readBody(req);
+  const u = validEmail(email) ? await one('SELECT * FROM users WHERE email=$1', [normEmail(email)]) : null;
+  if (!u || !password || !checkPassword(password, u.pass_hash)) { t.fail(); throw new HttpError(401, 'e-mail ou senha incorretos'); }
+  t.ok();
+  await q('UPDATE users SET last_login_at=now() WHERE id=$1', [u.id]);
+  startSession(res, u.id, u.workspace_id);
   send(res, 200, { ok: true });
 }, { public: true });
+
+// Criar conta: novo cliente com 7 dias grátis (limites do Pro)
+r.on('POST', '/api/signup', async (req, res) => {
+  const t = throttle(req);
+  const b = await readBody(req);
+  const email = normEmail(b.email);
+  const name = String(b.name || '').trim().slice(0, 80);
+  const company = String(b.company || '').trim().slice(0, 80) || name;
+  if (!name) throw new HttpError(400, 'informe seu nome');
+  if (!validEmail(email)) throw new HttpError(400, 'e-mail inválido');
+  if (String(b.password || '').length < 8) throw new HttpError(400, 'a senha precisa ter 8 caracteres ou mais');
+  if (await one('SELECT 1 FROM users WHERE email=$1', [email])) { t.fail(); throw new HttpError(409, 'já existe uma conta com esse e-mail: entre com ela'); }
+  const w = await one(`INSERT INTO workspaces(name, plan, trial_ends_at) VALUES ($1, 'trial', now() + ($2 || ' days')::interval) RETURNING *`, [company, String(TRIAL_DAYS)]);
+  const u = await one('INSERT INTO users(email, name, pass_hash, workspace_id, last_login_at) VALUES ($1,$2,$3,$4, now()) RETURNING id', [email, name, hashPassword(b.password), w.id]);
+  const applied = await applyPendingFor(email, w.id);
+  await withWs(w.id, () => logEvent('info', 'conta', `conta criada por ${email}${applied ? ` (${applied} pagamento(s) aplicados)` : ''}`));
+  t.ok();
+  startSession(res, u.id, w.id);
+  send(res, 200, { ok: true });
+}, { public: true });
+
 r.on('POST', '/api/logout', (req, res) => { setCookie(res, 'sess', '', { maxAge: 0, secure: secure() }); send(res, 200, { ok: true }); }, { public: true });
-r.on('GET', '/api/me', (req, res) => send(res, 200, { admin: isAdmin(req) }), { public: true });
+r.on('GET', '/api/me', async (req, res) => {
+  const c = await loadCtx(req);
+  if (!c?.user) return send(res, 200, { admin: false, user: null });
+  const plan = await withWs(c.workspace.id, () => planOf(c.workspace));
+  send(res, 200, {
+    admin: true, // compatível: "entrou no painel"
+    user: { id: c.user.id, email: c.user.email, name: c.user.name, is_admin: c.user.is_admin, own_workspace: c.user.workspace_id },
+    workspace: { id: c.workspace.id, name: c.workspace.name, plan: c.workspace.plan, trial_ends_at: c.workspace.trial_ends_at, paid_until: c.workspace.paid_until },
+    plan: { id: plan.id, name: plan.name, accounts: plan.accounts, catalogs: plan.catalogs, products: plan.products, rules: plan.rules, mcp: plan.mcp },
+    access: c.access,
+  });
+}, { public: true });
+
+// Minha conta: nome, senha
+r.on('PUT', '/api/account', async (req, res) => {
+  const c = await loadCtx(req);
+  if (!c?.user) throw new HttpError(401, 'entre no painel');
+  const b = await readBody(req);
+  if (b.name !== undefined) await q('UPDATE users SET name=$2 WHERE id=$1', [c.user.id, String(b.name).trim().slice(0, 80)]);
+  if (b.company !== undefined && String(b.company).trim()) await q('UPDATE workspaces SET name=$2 WHERE id=$1', [c.workspace.id, String(b.company).trim().slice(0, 80)]);
+  if (b.new_password !== undefined) {
+    const u = await one('SELECT pass_hash FROM users WHERE id=$1', [c.user.id]);
+    if (!checkPassword(b.password || '', u.pass_hash)) throw new HttpError(400, 'senha atual incorreta');
+    if (String(b.new_password).length < 8) throw new HttpError(400, 'a nova senha precisa ter 8 caracteres ou mais');
+    await q('UPDATE users SET pass_hash=$2 WHERE id=$1', [c.user.id, hashPassword(b.new_password)]);
+  }
+  send(res, 200, { ok: true });
+}, { public: true, open: true });
+
+/* ---------------- Assinatura do cliente ---------------- */
+r.on('GET', '/api/billing', async (req, res) => {
+  const c = await loadCtx(req);
+  const plans = await getPlans();
+  send(res, 200, {
+    workspace: { name: c.workspace.name, plan: c.workspace.plan, trial_ends_at: c.workspace.trial_ends_at, paid_until: c.workspace.paid_until },
+    access: c.access, current: await planOf(c.workspace), usage: await usage(), email: c.user?.email || null,
+    plans: plans.map(({ hubpay_ids, hubpay_ids_year, ...p }) => p),
+    history: await all(`SELECT received_at, status, amount, plan, days, applied FROM billing_events WHERE workspace_id=$1 ORDER BY id DESC LIMIT 50`, [c.workspace.id]),
+  });
+}, { open: true });
+r.on('GET', '/api/plans', async (req, res) => send(res, 200, (await getPlans()).map(({ hubpay_ids, hubpay_ids_year, ...p }) => p)), { public: true });
+
+// Webhook da HubPay: venda aprovada/reembolsada de um plano do console
+r.on('POST', '/webhooks/hubpay/:secret', async (req, res, p) => {
+  const b = await billingConfig();
+  if (!safeEqual(p.secret, b.webhook_secret)) throw new HttpError(401, 'segredo inválido');
+  send(res, 200, await recordBilling(await readBody(req)));
+}, { public: true });
+
+/* ---------------- Área do administrador do SaaS ---------------- */
+r.on('GET', '/api/admin/overview', async (req, res) => {
+  await superAdmin(req);
+  const rows = await all(`SELECT w.*, (SELECT json_agg(json_build_object('id', u.id, 'email', u.email, 'name', u.name, 'last_login_at', u.last_login_at, 'is_admin', u.is_admin) ORDER BY u.id) FROM users u WHERE u.workspace_id=w.id) AS users,
+      (SELECT count(*) FROM accounts a WHERE a.workspace_id=w.id AND a.enabled)::int AS accounts,
+      (SELECT count(*) FROM catalogs c WHERE c.workspace_id=w.id)::int AS catalogs,
+      (SELECT count(*) FROM catalog_products p JOIN catalogs c ON c.catalog_id=p.catalog_id WHERE c.workspace_id=w.id)::int AS products,
+      (SELECT count(*) FROM batches b WHERE b.workspace_id=w.id)::int AS batches
+    FROM workspaces w ORDER BY w.id`);
+  const plans = await getPlans();
+  const list = rows.map((w) => ({ ...w, mcp_token: undefined, access: accessOf(w) }));
+  const paying = list.filter((w) => w.access.state === 'paid');
+  const mrr = paying.reduce((s, w) => s + (plans.find((p) => p.id === w.plan)?.price || 0), 0);
+  send(res, 200, {
+    workspaces: list, plans,
+    totals: { clients: list.filter((w) => w.plan !== 'interno').length, paying: paying.length, trial: list.filter((w) => w.access.state === 'trial').length, expired: list.filter((w) => w.access.state === 'expired').length, mrr },
+  });
+}, { open: true });
+r.on('PATCH', '/api/admin/workspaces/:id', async (req, res, p) => {
+  await superAdmin(req);
+  const b = await readBody(req);
+  const w = await one('SELECT * FROM workspaces WHERE id=$1', [p.id]);
+  if (!w) throw new HttpError(404, 'cliente não encontrado');
+  const plans = await getPlans();
+  if (b.plan !== undefined && ![...plans.map((x) => x.id), 'trial', 'interno'].includes(b.plan)) throw new HttpError(400, 'plano inválido');
+  if (b.plan !== undefined) await q('UPDATE workspaces SET plan=$2 WHERE id=$1', [w.id, b.plan]);
+  if (b.status !== undefined) await q('UPDATE workspaces SET status=$2 WHERE id=$1', [w.id, b.status === 'blocked' ? 'blocked' : 'active']);
+  if (b.name !== undefined) await q('UPDATE workspaces SET name=$2 WHERE id=$1', [w.id, String(b.name).trim() || w.name]);
+  if (b.notes !== undefined) await q('UPDATE workspaces SET notes=$2 WHERE id=$1', [w.id, String(b.notes)]);
+  if (Number(b.extend_days)) {
+    const col = (b.plan ?? w.plan) === 'trial' ? 'trial_ends_at' : 'paid_until';
+    await q(`UPDATE workspaces SET ${col} = GREATEST(COALESCE(${col}, now()), now()) + ($2 || ' days')::interval WHERE id=$1`, [w.id, String(Number(b.extend_days))]);
+  }
+  if (b.end_now) await q('UPDATE workspaces SET paid_until = LEAST(paid_until, now()), trial_ends_at = LEAST(trial_ends_at, now()) WHERE id=$1', [w.id]);
+  await withWs(w.id, () => logEvent('info', 'admin', `assinatura ajustada pelo administrador: ${JSON.stringify(b)}`));
+  const nw = await one('SELECT * FROM workspaces WHERE id=$1', [w.id]);
+  send(res, 200, { ...nw, mcp_token: undefined, access: accessOf(nw) });
+}, { open: true });
+// Entrar no espaço de um cliente (suporte) e voltar ao seu
+r.on('POST', '/api/admin/workspaces/:id/enter', async (req, res, p) => {
+  const c = await superAdmin(req);
+  const w = await one('SELECT id FROM workspaces WHERE id=$1', [p.id]);
+  if (!w) throw new HttpError(404, 'cliente não encontrado');
+  startSession(res, c.user.id, w.id);
+  send(res, 200, { ok: true });
+}, { open: true });
+r.on('POST', '/api/admin/users/:id/password', async (req, res, p) => {
+  await superAdmin(req);
+  const pw = randomId(9);
+  const r2 = await q('UPDATE users SET pass_hash=$2 WHERE id=$1', [p.id, hashPassword(pw)]);
+  if (!r2.rowCount) throw new HttpError(404, 'usuário não encontrado');
+  send(res, 200, { password: pw });
+}, { open: true });
+r.on('PUT', '/api/admin/plans', async (req, res) => { await superAdmin(req); send(res, 200, await savePlans((await readBody(req)).plans)); }, { open: true });
+r.on('GET', '/api/admin/billing', async (req, res) => {
+  await superAdmin(req);
+  const b = await billingConfig();
+  send(res, 200, {
+    webhook_url: `${config.publicUrl}/webhooks/hubpay/${b.webhook_secret}`,
+    events: await all(`SELECT e.id, e.received_at, e.email, e.status, e.amount, e.plan, e.days, e.applied, e.note, e.workspace_id, w.name AS workspace
+      FROM billing_events e LEFT JOIN workspaces w ON w.id=e.workspace_id ORDER BY e.id DESC LIMIT 200`),
+  });
+}, { open: true });
+r.on('GET', '/api/admin/billing/:id', async (req, res, p) => { await superAdmin(req); send(res, 200, await one('SELECT * FROM billing_events WHERE id=$1', [p.id])); }, { open: true });
 
 /* ---------------- Site público ---------------- */
 r.on('GET', '/', (req, res) => send(res, 200, companyPage()), { public: true });
@@ -86,13 +242,14 @@ r.on('GET', '/tiktok/business/callback', async (req, res) => {
   const expected = parseCookies(req).tt_state;
   setCookie(res, 'tt_state', '', { maxAge: 0, secure: secure() });
   if (!code) return send(res, 200, callbackPage('Esta é a rota de retorno da autorização do TikTok. Volte ao painel e clique em "Conectar TikTok".'));
-  if (!isAdmin(req)) return send(res, 401, callbackPage('Entre no painel antes de autorizar.'));
+  const ctx = await loadCtx(req);
+  if (!ctx) return send(res, 401, callbackPage('Entre no painel antes de autorizar.'));
   if (!state || !expected || !safeEqual(state, expected)) return send(res, 400, callbackPage('A autorização expirou ou não confere (state). Tente de novo pelo painel.'));
   try {
-    const id = await exchangeCode(code);
+    const id = await withWs(ctx.workspace.id, () => exchangeCode(code));
     redirect(res, `/app#conexoes?nova=${id}`);
   } catch (e) {
-    await logEvent('error', 'conexoes', `callback: ${e.message}`);
+    await withWs(ctx.workspace.id, () => logEvent('error', 'conexoes', `callback: ${e.message}`));
     send(res, 500, callbackPage(`Não foi possível concluir: ${e.message}`));
   }
 }, { public: true });
@@ -100,12 +257,12 @@ const callbackPage = (msg) => `<!doctype html><meta charset="utf-8"><link rel="s
 
 /* ---------------- Situação geral ---------------- */
 r.on('GET', '/api/status', async (req, res) => {
-  const counts = await one(`SELECT (SELECT count(*) FROM connections WHERE NOT revoked)::int AS connections, (SELECT count(*) FROM accounts)::int AS accounts,
-    (SELECT count(*) FROM videos)::int AS videos, (SELECT count(*) FROM templates)::int AS templates,
-    (SELECT count(*) FROM batch_items WHERE state IN ('pending','working'))::int AS queue`);
+  const counts = await one(`SELECT (SELECT count(*) FROM connections WHERE workspace_id=$1 AND NOT revoked)::int AS connections, (SELECT count(*) FROM accounts WHERE workspace_id=$1)::int AS accounts,
+    (SELECT count(*) FROM videos WHERE workspace_id=$1)::int AS videos, (SELECT count(*) FROM templates WHERE workspace_id=$1)::int AS templates,
+    (SELECT count(*) FROM batch_items i JOIN batches b ON b.id=i.batch_id WHERE b.workspace_id=$1 AND i.state IN ('pending','working'))::int AS queue`, [ws()]);
   send(res, 200, {
     tiktok: tiktokReady(), simulator: !config.tiktok.apiBase.includes('business-api.tiktok.com'), apiBase: config.tiktok.apiBase,
-    cdn: !!config.cdn.password, telegram: !!config.telegram.token, publicUrl: config.publicUrl, qps: config.tiktok.qps,
+    cdn: !!config.cdn.password && ws() === 1, telegram: !!config.telegram.token, publicUrl: config.publicUrl, qps: config.tiktok.qps,
     callback: `${config.publicUrl}/tiktok/business/callback`, today: dayIn('America/Sao_Paulo'), kinds: KINDS, defaultUtm: DEFAULT_UTM, ...counts,
   });
 });
@@ -124,45 +281,49 @@ r.on('GET', '/api/overview', async (req, res) => {
              max(a.name) AS account, max(a.currency) AS currency, sum(sd.spend) AS spend, sum(sd.impressions) AS impressions, sum(sd.clicks) AS clicks,
              max(sd.read_at) AS read_at, bool_or(g.status = 'ENABLE') AS active, bool_or(g.paused_by_rule) AS paused_by_rule
       FROM spend_daily sd LEFT JOIN accounts a ON a.advertiser_id = sd.advertiser_id LEFT JOIN adgroups g ON g.adgroup_id = sd.adgroup_id
-      WHERE sd.day BETWEEN $1 AND $2 GROUP BY 1),
-    camp AS (SELECT DISTINCT campaign_id, advertiser_id FROM spend_daily WHERE campaign_id IS NOT NULL),
+      WHERE sd.workspace_id = $3 AND sd.day BETWEEN $1 AND $2 GROUP BY 1),
+    camp AS (SELECT DISTINCT campaign_id, advertiser_id FROM spend_daily WHERE workspace_id = $3 AND campaign_id IS NOT NULL),
     sl AS (
       SELECT ${saleKey} AS id, count(*) FILTER (WHERE s.status='approved') AS sales, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved'), 0) AS revenue,
              count(*) FILTER (WHERE s.status='refunded') AS refunds
       FROM sales s LEFT JOIN camp m ON m.campaign_id = s.campaign_id
-      WHERE (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND ${saleKey} IS NOT NULL GROUP BY 1)
+      WHERE s.workspace_id = $3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND ${saleKey} IS NOT NULL GROUP BY 1)
     SELECT COALESCE(sp.id, sl.id) AS id, sp.name, sp.account, sp.currency, COALESCE(sp.spend,0) AS spend, COALESCE(sp.impressions,0) AS impressions,
            COALESCE(sp.clicks,0) AS clicks, sp.read_at, sp.active, sp.paused_by_rule,
            COALESCE(sl.sales,0)::int AS sales, COALESCE(sl.revenue,0) AS revenue, COALESCE(sl.refunds,0)::int AS refunds
-    FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT 500`, [from, to]);
+    FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT 500`, [from, to, ws()]);
   const totals = await one(`SELECT
-      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE day BETWEEN $1 AND $2) AS spend,
-      (SELECT count(*) FROM sales WHERE status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2)::int AS sales,
-      (SELECT COALESCE(sum(amount),0) FROM sales WHERE status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2) AS revenue,
-      (SELECT count(*) FROM sales WHERE status='approved' AND adgroup_id IS NULL AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2)::int AS unattributed,
-      (SELECT max(read_at) FROM spend_daily) AS last_read`, [from, to]);
+      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day BETWEEN $1 AND $2) AS spend,
+      (SELECT count(*) FROM sales WHERE workspace_id=$3 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2)::int AS sales,
+      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$3 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2) AS revenue,
+      (SELECT count(*) FROM sales WHERE workspace_id=$3 AND status='approved' AND adgroup_id IS NULL AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2)::int AS unattributed,
+      (SELECT max(read_at) FROM spend_daily WHERE workspace_id=$3) AS last_read`, [from, to, ws()]);
   const series = await all(`SELECT d::date AS day,
-      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE day = d::date) AS spend,
-      (SELECT COALESCE(sum(amount),0) FROM sales WHERE status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date) AS revenue
-    FROM generate_series($1::date - 13, $2::date, interval '1 day') d ORDER BY 1`, [to, to]);
+      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day = d::date) AS spend,
+      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$3 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date) AS revenue
+    FROM generate_series($1::date - 13, $2::date, interval '1 day') d ORDER BY 1`, [to, to, ws()]);
   send(res, 200, { from, to, level, rows, totals, series });
 });
 
 /* ---------------- Conexões e contas ---------------- */
 r.on('GET', '/api/connections', async (req, res) => send(res, 200, {
-  connections: await all('SELECT id, label, created_at, revoked, last_ok_at, last_error FROM connections ORDER BY id'),
-  bcs: await all('SELECT bc_id, name, connection_id, removed FROM bcs ORDER BY name'),
-  accounts: await all('SELECT * FROM accounts ORDER BY name'),
+  connections: await all('SELECT id, label, created_at, revoked, last_ok_at, last_error FROM connections WHERE workspace_id=$1 ORDER BY id', [ws()]),
+  bcs: await all('SELECT bc_id, name, connection_id, removed FROM bcs WHERE workspace_id=$1 ORDER BY name', [ws()]),
+  accounts: await all('SELECT * FROM accounts WHERE workspace_id=$1 ORDER BY name', [ws()]),
 }));
 r.on('POST', '/api/connections/:id/sync', async (req, res, p) => { await syncConnection(Number(p.id), { force: true }); send(res, 200, { ok: true }); });
 r.on('POST', '/api/connections/:id/revoke', async (req, res, p) => {
-  await q(`UPDATE connections SET revoked = true, token_enc = '' WHERE id = $1`, [p.id]);
+  const r2 = await q(`UPDATE connections SET revoked = true, token_enc = '' WHERE workspace_id=$2 AND id = $1`, [p.id, ws()]);
+  if (!r2.rowCount) throw new HttpError(404, 'conexão não encontrada');
   await logEvent('info', 'conexoes', `conexão #${p.id} removida (token apagado)`);
   send(res, 200, { ok: true });
 });
 r.on('PATCH', '/api/accounts/:id', async (req, res, p) => {
   const b = await readBody(req);
-  await q('UPDATE accounts SET enabled = $2 WHERE advertiser_id = $1', [p.id, !!b.enabled]);
+  const acc = await one('SELECT enabled FROM accounts WHERE workspace_id=$1 AND advertiser_id=$2', [ws(), p.id]);
+  if (!acc) throw new HttpError(404, 'conta não encontrada');
+  if (b.enabled && !acc.enabled) await checkLimit('accounts');
+  await q('UPDATE accounts SET enabled = $2 WHERE workspace_id=$3 AND advertiser_id = $1', [p.id, !!b.enabled, ws()]);
   send(res, 200, { ok: true });
 });
 
@@ -171,21 +332,26 @@ r.on('POST', '/api/accounts', async (req, res) => {
   const b = await readBody(req);
   const id = String(b.advertiser_id || '').replace(/\D/g, '');
   if (!id) throw new HttpError(400, 'informe o ID da conta de anúncio (números)');
-  const ex = await one('SELECT connection_id FROM accounts WHERE advertiser_id=$1', [id]);
+  const ex = await one('SELECT connection_id, workspace_id FROM accounts WHERE advertiser_id=$1', [id]);
+  if (ex && ex.workspace_id !== ws()) throw new HttpError(400, 'essa conta já está ligada a outro cliente do console');
   if (ex?.connection_id) throw new HttpError(400, 'essa conta já está conectada pelo TikTok');
-  send(res, 200, await one(`INSERT INTO accounts(advertiser_id, name, currency, timezone, status) VALUES ($1,$2,$3,$4,'MANUAL')
-    ON CONFLICT (advertiser_id) DO UPDATE SET name=$2, currency=$3, timezone=$4 RETURNING *`,
-  [id, String(b.name || id).trim(), String(b.currency || 'BRL').toUpperCase(), b.timezone || 'America/Sao_Paulo']));
+  if (!ex) await checkLimit('accounts');
+  send(res, 200, await one(`INSERT INTO accounts(advertiser_id, name, currency, timezone, status, workspace_id) VALUES ($1,$2,$3,$4,'MANUAL',$5)
+    ON CONFLICT (advertiser_id) DO UPDATE SET name=$2, currency=$3, timezone=$4 WHERE accounts.workspace_id=$5 RETURNING *`,
+  [id, String(b.name || id).trim(), String(b.currency || 'BRL').toUpperCase(), b.timezone || 'America/Sao_Paulo', ws()]));
 });
 r.on('DELETE', '/api/accounts/:id', async (req, res, p) => {
-  const r2 = await q('DELETE FROM accounts WHERE advertiser_id=$1 AND connection_id IS NULL', [p.id]);
+  const r2 = await q('DELETE FROM accounts WHERE workspace_id=$2 AND advertiser_id=$1 AND connection_id IS NULL', [p.id, ws()]);
   if (!r2.rowCount) throw new HttpError(400, 'só contas manuais podem ser removidas (as conectadas vêm do TikTok)');
   send(res, 200, { ok: true });
 });
 
 /* ---------------- Criativos ---------------- */
 r.on('GET', '/api/videos', async (req, res) => send(res, 200, await listVideos()));
-r.on('POST', '/api/videos/import-cdn', async (req, res) => send(res, 200, await importFromCdn()));
+r.on('POST', '/api/videos/import-cdn', async (req, res) => {
+  if (ws() !== 1) throw new HttpError(403, 'o CDN de vídeos é só da Digital Mastery Hub: adicione seus vídeos por link');
+  send(res, 200, await importFromCdn());
+});
 r.on('POST', '/api/videos', async (req, res) => {
   const b = await readBody(req);
   const urls = String(b.urls || b.url || '').split(/\s+/).filter(Boolean);
@@ -193,22 +359,22 @@ r.on('POST', '/api/videos', async (req, res) => {
   for (const url of urls) out.push(await addVideoUrl(url, urls.length === 1 ? b.name : undefined));
   send(res, 200, out);
 });
-r.on('DELETE', '/api/videos/:id', async (req, res, p) => { await q('DELETE FROM videos WHERE id=$1', [p.id]); send(res, 200, { ok: true }); });
+r.on('DELETE', '/api/videos/:id', async (req, res, p) => { await q('DELETE FROM videos WHERE workspace_id=$2 AND id=$1', [p.id, ws()]); send(res, 200, { ok: true }); });
 
 /* ---------------- Modelos ---------------- */
-r.on('GET', '/api/templates', async (req, res) => send(res, 200, await all('SELECT * FROM templates ORDER BY updated_at DESC')));
+r.on('GET', '/api/templates', async (req, res) => send(res, 200, await all('SELECT * FROM templates WHERE workspace_id=$1 ORDER BY updated_at DESC', [ws()])));
 r.on('POST', '/api/templates', async (req, res) => {
   const b = await readBody(req);
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
   if (!b.name) throw new HttpError(400, 'dê um nome ao modelo');
-  send(res, 200, await one('INSERT INTO templates(name, kind, config) VALUES ($1,$2,$3) RETURNING *', [b.name, b.kind, JSON.stringify(b.config || {})]));
+  send(res, 200, await one('INSERT INTO templates(name, kind, config, workspace_id) VALUES ($1,$2,$3,$4) RETURNING *', [b.name, b.kind, JSON.stringify(b.config || {}), ws()]));
 });
 r.on('PUT', '/api/templates/:id', async (req, res, p) => {
   const b = await readBody(req);
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
-  send(res, 200, await one('UPDATE templates SET name=$2, kind=$3, config=$4, updated_at=now() WHERE id=$1 RETURNING *', [p.id, b.name, b.kind, JSON.stringify(b.config || {})]));
+  send(res, 200, await one('UPDATE templates SET name=$2, kind=$3, config=$4, updated_at=now() WHERE workspace_id=$5 AND id=$1 RETURNING *', [p.id, b.name, b.kind, JSON.stringify(b.config || {}), ws()]));
 });
-r.on('DELETE', '/api/templates/:id', async (req, res, p) => { await q('DELETE FROM templates WHERE id=$1', [p.id]); send(res, 200, { ok: true }); });
+r.on('DELETE', '/api/templates/:id', async (req, res, p) => { await q('DELETE FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]); send(res, 200, { ok: true }); });
 
 /* ---------------- Subida em massa ---------------- */
 r.on('POST', '/api/batches/preview', async (req, res) => send(res, 200, await planBatch(await readBody(req))));
@@ -219,11 +385,12 @@ r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
     count(*) FILTER (WHERE i.state IN ('pending','working'))::int AS open,
     COALESCE(sum((i.review->>'pending')::int), 0)::int AS in_review
   FROM batches b LEFT JOIN templates t ON t.id=b.template_id LEFT JOIN batch_items i ON i.batch_id=b.id
-  GROUP BY b.id, t.name ORDER BY b.id DESC LIMIT 100`)));
-r.on('GET', '/api/batches/:id', async (req, res, p) => send(res, 200, {
-  batch: await one('SELECT * FROM batches WHERE id=$1', [p.id]),
-  items: await all(`SELECT i.*, a.name AS account FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id WHERE batch_id=$1 ORDER BY seq`, [p.id]),
-}));
+  WHERE b.workspace_id=$1 GROUP BY b.id, t.name ORDER BY b.id DESC LIMIT 100`, [ws()])));
+r.on('GET', '/api/batches/:id', async (req, res, p) => {
+  const batch = await one('SELECT * FROM batches WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
+  if (!batch) throw new HttpError(404, 'lote não encontrado');
+  send(res, 200, { batch, items: await all(`SELECT i.*, a.name AS account FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id WHERE batch_id=$1 ORDER BY seq`, [p.id]) });
+});
 r.on('POST', '/api/batches/:id/activate', async (req, res, p) => send(res, 200, await activateBatch(Number(p.id), await readBody(req))));
 r.on('POST', '/api/batches/:id/retry', async (req, res, p) => { await retryErrors(Number(p.id)); send(res, 200, { ok: true }); });
 r.on('POST', '/api/batches/:id/cancel', async (req, res, p) => { await cancelBatch(Number(p.id)); send(res, 200, { ok: true }); });
@@ -234,7 +401,7 @@ const qs = (req) => new URL(req.url, 'http://x').searchParams;
 r.on('GET', '/api/catalogs', async (req, res) => {
   const bc = qs(req).get('bc_id');
   if (bc && qs(req).get('sync')) await syncCatalogs(bc);
-  send(res, 200, { catalogs: await listCatalogs(bc), sets: await all('SELECT * FROM product_sets ORDER BY name') });
+  send(res, 200, { catalogs: await listCatalogs(bc), sets: await all('SELECT s.* FROM product_sets s JOIN catalogs c ON c.catalog_id=s.catalog_id WHERE c.workspace_id=$1 ORDER BY s.name', [ws()]) });
 });
 r.on('GET', '/api/catalogs/fields', async (req, res) => send(res, 200, FIELDS));
 r.on('GET', '/api/catalogs/google-categories', async (req, res) => send(res, 200, GOOGLE_CATEGORIES));
@@ -272,6 +439,8 @@ r.on('GET', '/feeds/:file', async (req, res, p) => {
   const token = p.file.replace(/\.(csv|txt)$/i, '');
   const cat = token.length >= 16 ? await catalogByFeedToken(token) : null;
   if (!cat) throw new HttpError(404, 'feed não encontrado');
+  const access = accessOf(await one('SELECT * FROM workspaces WHERE id=$1', [cat.workspace_id]));
+  if (!access.ok) throw new HttpError(402, 'feed pausado: a assinatura deste console não está ativa');
   const rows = await all('SELECT data FROM catalog_products WHERE catalog_id=$1 AND valid ORDER BY sku_id', [cat.catalog_id]);
   send(res, 200, productsCsv(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL'), { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' });
 }, { public: true });
@@ -279,11 +448,11 @@ r.on('GET', '/feeds/:file', async (req, res, p) => {
 /* ---------------- Gestão (ligar/pausar) e planilha de campanhas ---------------- */
 r.on('POST', '/api/status-update', async (req, res) => send(res, 200, await setStatus(await readBody(req))));
 r.on('GET', '/api/adgroups', async (req, res) => {
-  const u = qs(req), args = [dayIn('America/Sao_Paulo')], where = [];
+  const u = qs(req), args = [dayIn('America/Sao_Paulo'), ws()], where = ['g.workspace_id=$2'];
   if (u.get('advertiser_id')) { args.push(u.get('advertiser_id')); where.push(`g.advertiser_id=$${args.length}`); }
   if (u.get('campaign_id')) { args.push(u.get('campaign_id')); where.push(`g.campaign_id=$${args.length}`); }
   send(res, 200, await all(`SELECT g.*, a.name AS account, COALESCE(sd.spend,0) AS spend_today FROM adgroups g LEFT JOIN accounts a ON a.advertiser_id=g.advertiser_id
-    LEFT JOIN spend_daily sd ON sd.adgroup_id=g.adgroup_id AND sd.day=$1 ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.name, g.name LIMIT 1000`, args));
+    LEFT JOIN spend_daily sd ON sd.adgroup_id=g.adgroup_id AND sd.day=$1 WHERE ${where.join(' AND ')} ORDER BY a.name, g.name LIMIT 1000`, args));
 });
 r.on('POST', '/api/batches/plan.csv', async (req, res) => { const r2 = await planCsvFromInput(await readBody(req)); csvFile(res, 'plano-campanhas.csv', r2.csv); });
 r.on('GET', '/api/batches/:id/plan.csv', async (req, res, p) => { const r2 = await planCsvFromBatch(Number(p.id)); csvFile(res, `lote-${p.id}-${r2.name}.csv`, r2.csv); });
@@ -291,14 +460,26 @@ r.on('GET', '/api/batches/:id/plan.csv', async (req, res, p) => { const r2 = awa
 /* ---------------- MCP (Claude) ---------------- */
 // URL para o conector do Claude: /mcp/<MCP_TOKEN>. Também aceita /mcp com Authorization: Bearer <MCP_TOKEN>.
 r.on('*', '/mcp/:token', (req, res, p) => mcpHandler(req, res, p.token, handler), { public: true });
+// Chave do MCP do cliente (Ajustes)
+r.on('GET', '/api/mcp', async (req, res) => {
+  const w = await one('SELECT mcp_token FROM workspaces WHERE id=$1', [ws()]);
+  const token = w.mcp_token || (ws() === 1 ? config.mcpToken : '');
+  send(res, 200, { enabled: await hasFeature('mcp'), url: token ? `${config.publicUrl}/mcp/${token}` : null });
+});
+r.on('POST', '/api/mcp/rotate', async (req, res) => {
+  if (!(await hasFeature('mcp'))) throw new HttpError(403, 'o conector do Claude (MCP) faz parte dos planos Pro e Escala');
+  const token = randomId(24);
+  await q('UPDATE workspaces SET mcp_token=$2 WHERE id=$1', [ws(), token]);
+  send(res, 200, { url: `${config.publicUrl}/mcp/${token}` });
+});
 r.on('*', '/mcp', (req, res) => mcpHandler(req, res, (req.headers.authorization || '').replace(/^Bearer\s+/i, ''), handler), { public: true });
 
 /* ---------------- Vendas ---------------- */
 r.on('GET', '/api/sales', async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const f = u.searchParams.get('filter');
-  const where = f === 'unattributed' ? `WHERE adgroup_id IS NULL AND status='approved'` : f === 'refunded' ? `WHERE status='refunded'` : '';
-  send(res, 200, await all(`SELECT id, gateway, status, amount, currency, campaign_id, adgroup_id, ad_id, utm, sold_at, received_at, event_sent FROM sales ${where} ORDER BY sold_at DESC LIMIT 300`));
+  const where = `WHERE workspace_id=$1${f === 'unattributed' ? ` AND adgroup_id IS NULL AND status='approved'` : f === 'refunded' ? ` AND status='refunded'` : ''}`;
+  send(res, 200, await all(`SELECT id, gateway, status, amount, currency, campaign_id, adgroup_id, ad_id, utm, sold_at, received_at, event_sent FROM sales ${where} ORDER BY sold_at DESC LIMIT 300`, [ws()]));
 });
 r.on('GET', '/api/gateways', async (req, res) => {
   const g = await getSetting('gateways', { list: [] });
@@ -322,24 +503,33 @@ r.on('DELETE', '/api/gateways/:key', async (req, res, p) => {
   send(res, 200, { ok: true });
 });
 r.on('POST', '/webhooks/sales/:key', async (req, res, p) => {
-  const g = (await getSetting('gateways', { list: [] })).list.find((x) => x.key === p.key);
-  if (!g) throw new HttpError(404, 'gateway não cadastrado');
+  // o segredo do link diz de qual cliente é o gateway
   const given = new URL(req.url, 'http://x').searchParams.get('s') || req.headers['x-webhook-secret'] || '';
-  if (!safeEqual(given, g.secret)) throw new HttpError(401, 'segredo inválido');
-  const body = await readBody(req);
-  try {
-    const s = await recordSale(g.key, body, g);
-    send(res, 200, { ok: true, id: s.id, status: s.status, attributed: !!s.adgroup_id, duplicate: s.duplicate });
-  } catch (e) {
-    await logEvent('warn', 'webhook', `${g.key}: ${e.message}`);
-    throw new HttpError(400, e.message);
+  const rows = await all(`SELECT workspace_id, value FROM settings WHERE key='gateways'`);
+  let g = null, wsId = null, known = false;
+  for (const row of rows) for (const x of row.value?.list || []) {
+    if (x.key !== p.key) continue;
+    known = true;
+    if (given && safeEqual(given, x.secret)) { g = x; wsId = row.workspace_id; }
   }
+  if (!known) throw new HttpError(404, 'gateway não cadastrado');
+  if (!g) throw new HttpError(401, 'segredo inválido');
+  const body = await readBody(req);
+  await withWs(wsId, async () => {
+    try {
+      const s = await recordSale(g.key, body, g);
+      send(res, 200, { ok: true, id: s.id, status: s.status, attributed: !!s.adgroup_id, duplicate: s.duplicate });
+    } catch (e) {
+      await logEvent('warn', 'webhook', `${g.key}: ${e.message}`);
+      throw new HttpError(400, e.message);
+    }
+  });
 }, { public: true });
 
 /* ---------------- Regras ---------------- */
 r.on('GET', '/api/rules', async (req, res) => {
   const { settings, decisions } = await evaluate();
-  send(res, 200, { settings, decisions, actions: await all('SELECT ra.*, g.name AS adgroup_name, a.name AS account FROM rule_actions ra LEFT JOIN adgroups g ON g.adgroup_id = ra.adgroup_id LEFT JOIN accounts a ON a.advertiser_id = g.advertiser_id ORDER BY ra.at DESC LIMIT 200') });
+  send(res, 200, { settings, decisions, actions: await all('SELECT ra.*, g.name AS adgroup_name, a.name AS account FROM rule_actions ra LEFT JOIN adgroups g ON g.adgroup_id = ra.adgroup_id LEFT JOIN accounts a ON a.advertiser_id = g.advertiser_id WHERE ra.workspace_id=$1 ORDER BY ra.at DESC LIMIT 200', [ws()]), feature: await hasFeature('rules') });
 });
 r.on('PUT', '/api/rules', async (req, res) => {
   const b = await readBody(req);
@@ -347,6 +537,7 @@ r.on('PUT', '/api/rules', async (req, res) => {
   const next = { ...cur };
   for (const k of Object.keys(RULE_DEFAULTS)) if (k in b) next[k] = typeof RULE_DEFAULTS[k] === 'number' ? Number(b[k]) : b[k];
   if (!['notify', 'act'].includes(next.mode)) next.mode = 'notify';
+  if ((next.pause_enabled || next.resume_enabled) && !(await hasFeature('rules'))) throw new HttpError(403, 'a regra automática faz parte dos planos Pro e Escala');
   await setSetting('rules', next);
   await logEvent('info', 'regra', `ajustes da regra alterados: pausar ${next.pause_enabled ? 'ligado' : 'desligado'}, religar ${next.resume_enabled ? 'ligado' : 'desligado'}, modo ${next.mode}`);
   send(res, 200, next);
@@ -356,7 +547,7 @@ r.on('PUT', '/api/rules', async (req, res) => {
 r.on('GET', '/api/settings', async (req, res) => {
   const ev = await getSetting('events', { enabled: false });
   send(res, 200, {
-    telegram: await getSetting('telegram', { enabled: true, chat_id: config.telegram.chatId }),
+    telegram: await getSetting('telegram', { enabled: true, chat_id: ws() === 1 ? config.telegram.chatId : '' }),
     events: { enabled: !!ev.enabled, pixel_code: ev.pixel_code || '', test_event_code: ev.test_event_code || '', has_token: !!ev.token_enc },
   });
 });
@@ -373,7 +564,7 @@ r.on('PUT', '/api/settings', async (req, res) => {
   send(res, 200, { ok: true });
 });
 r.on('POST', '/api/telegram/test', async (req, res) => send(res, 200, { ok: await notify('✅ Teste do Console TikTok: alertas funcionando.') }));
-r.on('GET', '/api/events', async (req, res) => send(res, 200, await all('SELECT * FROM events_log ORDER BY id DESC LIMIT 200')));
+r.on('GET', '/api/events', async (req, res) => send(res, 200, await all('SELECT * FROM events_log WHERE workspace_id=$1 ORDER BY id DESC LIMIT 200', [ws()])));
 
 /* ---------------- Entrada ---------------- */
 // Na Vercel o rewrite manda o caminho original em ?__p= (veja vercel.json); aqui ele é restaurado
@@ -392,11 +583,16 @@ export async function handler(req, res) {
   try {
     const m = r.match(req.method, url.pathname);
     if (!m) throw new HttpError(404, `não encontrado: ${url.pathname}`);
-    if (!m.opts.public && !isAdmin(req)) {
+    if (/^\/(api|webhooks|mcp|feeds|tiktok)\b/.test(url.pathname)) await ensureMigrated();
+    if (m.opts.public) return await m.handler(req, res, m.params);
+    const ctx = await loadCtx(req);
+    if (!ctx) {
       if (url.pathname.startsWith('/api/')) throw new HttpError(401, 'entre no painel');
       return redirect(res, '/app');
     }
-    await m.handler(req, res, m.params);
+    // assinatura vencida: só Assinatura e Minha conta respondem (o admin do SaaS passa)
+    if (!m.opts.open && !ctx.access.ok && !ctx.user?.is_admin) throw new HttpError(402, `Acesso pausado (${ctx.access.reason}). Escolha um plano em Assinatura para continuar.`);
+    await withWs(ctx.workspace.id, () => m.handler(req, res, m.params));
   } catch (e) {
     const status = e.status || 500;
     if (status >= 500) console.error(req.method, url.pathname, e);

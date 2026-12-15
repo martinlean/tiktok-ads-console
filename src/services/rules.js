@@ -4,6 +4,7 @@ import { q, all, one, getSetting, logEvent } from '../db.js';
 import { updateStatus } from './manage.js';
 import { tokenOf } from './connections.js';
 import { notify } from './telegram.js';
+import { ws } from '../tenant.js';
 
 export const RULE_DEFAULTS = {
   pause_enabled: false, resume_enabled: false, mode: 'notify', // notify = só avisa; act = age no TikTok
@@ -27,16 +28,17 @@ export async function evaluate() {
     WITH today AS (
       SELECT a.advertiser_id, a.name AS account, a.currency, a.timezone, a.connection_id,
              (now() AT TIME ZONE COALESCE(a.timezone, 'America/Sao_Paulo'))::date AS day
-      FROM accounts a WHERE a.enabled)
+      FROM accounts a WHERE a.workspace_id = $1 AND a.enabled)
     SELECT g.adgroup_id, g.name, g.status, g.paused_by_rule, t.advertiser_id, t.account, t.currency, t.connection_id,
            sd.spend, sd.read_at, sd.day,
            extract(epoch FROM now() - sd.read_at) / 60 AS age_min,
            COALESCE((SELECT json_agg(json_build_object('amount', amount, 'currency', currency)) FROM sales
-                     WHERE adgroup_id = g.adgroup_id AND status = 'approved'
+                     WHERE workspace_id = $1 AND adgroup_id = g.adgroup_id AND status = 'approved'
                        AND (sold_at AT TIME ZONE COALESCE(t.timezone, 'America/Sao_Paulo'))::date = t.day), '[]') AS sales
     FROM adgroups g
     JOIN today t ON t.advertiser_id = g.advertiser_id
-    JOIN spend_daily sd ON sd.adgroup_id = g.adgroup_id AND sd.day = t.day`);
+    JOIN spend_daily sd ON sd.adgroup_id = g.adgroup_id AND sd.day = t.day
+    WHERE g.workspace_id = $1`, [ws()]);
   const decisions = [];
   for (const r of rows) {
     let revenue = 0, unknownFx = false;
@@ -70,7 +72,7 @@ export async function runRules() {
   for (const d of todo.slice(0, s.max_actions)) {
     // Não repetir o mesmo aviso a cada minuto no modo "só avisar"
     if (s.mode !== 'act') {
-      const recent = await one(`SELECT 1 FROM rule_actions WHERE adgroup_id=$1 AND action=$2 AND mode='notify' AND at > now() - interval '60 minutes'`, [d.adgroup_id, d.action]);
+      const recent = await one(`SELECT 1 FROM rule_actions WHERE workspace_id=$3 AND adgroup_id=$1 AND action=$2 AND mode='notify' AND at > now() - interval '60 minutes'`, [d.adgroup_id, d.action, ws()]);
       if (recent) continue;
     }
     let ok = null, error = null;
@@ -79,12 +81,12 @@ export async function runRules() {
         const token = await tokenOf(d.connection_id);
         await updateStatus({ advertiserId: d.advertiser_id, level: 'adgroup', ids: [d.adgroup_id], op: d.action === 'pause' ? 'DISABLE' : 'ENABLE', token });
         // Só marca depois do code 0
-        await q('UPDATE adgroups SET status=$2, paused_by_rule=$3, updated_at=now() WHERE adgroup_id=$1', [d.adgroup_id, d.action === 'pause' ? 'DISABLE' : 'ENABLE', d.action === 'pause']);
+        await q('UPDATE adgroups SET status=$2, paused_by_rule=$3, updated_at=now() WHERE workspace_id=$4 AND adgroup_id=$1', [d.adgroup_id, d.action === 'pause' ? 'DISABLE' : 'ENABLE', d.action === 'pause', ws()]);
         ok = true;
       } catch (e) { ok = false; error = e.message; }
     }
-    await q(`INSERT INTO rule_actions(adgroup_id, advertiser_id, action, mode, spend, sales, revenue, roi, reason, ok, error) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [d.adgroup_id, d.advertiser_id, d.action, s.mode, d.spend, d.sales, d.revenue, d.roi, d.reason, ok, error]);
+    await q(`INSERT INTO rule_actions(adgroup_id, advertiser_id, action, mode, spend, sales, revenue, roi, reason, ok, error, workspace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [d.adgroup_id, d.advertiser_id, d.action, s.mode, d.spend, d.sales, d.revenue, d.roi, d.reason, ok, error, ws()]);
     const verb = d.action === 'pause' ? 'Pausar' : 'Religar';
     await notify(`${s.mode === 'act' ? (ok ? (d.action === 'pause' ? '⏸ Pausado' : '▶️ Religado') : '❌ Falhou') : `👀 ${verb} (só aviso)`}: ${d.name}\nConta: ${d.account}\nGasto ${d.spend.toFixed(2)} · vendas ${d.sales} · ROI ${(d.roi ?? 0).toFixed(2)}\n${d.reason}${error ? `\nErro: ${error}` : ''}`);
     acted++;

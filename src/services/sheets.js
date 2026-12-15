@@ -5,6 +5,7 @@ import { one, all } from '../db.js';
 import { KINDS, landingUrl } from '../tiktok/payloads.js';
 import { planBatch, adVideos } from './bulk.js';
 import { toCsv } from './products.js';
+import { ws } from '../tenant.js';
 
 const COLUMNS = ['conta', 'id_conta', 'moeda', 'campanha', 'id_campanha', 'tipo', 'objetivo', 'orcamento_campanha', 'conjunto', 'id_conjunto', 'orcamento_conjunto',
   'tipo_orcamento', 'locais', 'idades', 'genero', 'publico', 'posicionamento', 'evento_otimizacao', 'lance', 'catalogo', 'bc_catalogo', 'conjunto_produtos',
@@ -44,18 +45,18 @@ function rowsFor(kind, cfg, items, videos) {
 // Antes de criar (mesmo pedido do "Revisar" da subida em massa)
 export async function planCsvFromInput(input) {
   const plan = await planBatch(input);
-  const tpl = await one('SELECT * FROM templates WHERE id=$1', [input.template_id]);
-  const videos = await all('SELECT id, name, url FROM videos WHERE id = ANY($1)', [input.video_ids || []]);
+  const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id=$1', [input.template_id, ws()]);
+  const videos = await all('SELECT id, name, url FROM videos WHERE workspace_id=$2 AND id = ANY($1)', [input.video_ids || [], ws()]);
   return { csv: toCsv(COLUMNS, rowsFor(tpl.kind, tpl.config, plan.items, videos), { sep: ';', bom: true }), rows: plan.totals.ads, totals: plan.totals, warnings: plan.warnings };
 }
 
 // De um lote que já existe (inclui os IDs do que já foi criado)
 export async function planCsvFromBatch(batchId) {
-  const batch = await one('SELECT * FROM batches WHERE id=$1', [batchId]);
+  const batch = await one('SELECT * FROM batches WHERE workspace_id=$2 AND id=$1', [batchId, ws()]);
   if (!batch) throw Object.assign(new Error('lote não encontrado'), { status: 404 });
-  const items = await all('SELECT i.*, a.name AS account, a.currency FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id WHERE batch_id=$1 ORDER BY seq', [batchId]);
+  const items = await all('SELECT i.*, a.name AS account, a.currency FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id AND a.workspace_id=$2 WHERE batch_id=$1 ORDER BY seq', [batchId, ws()]);
   const ids = [...new Set(items.flatMap((i) => i.plan.adgroups.flatMap((g) => g.ads.flatMap(adVideos))))];
-  const videos = await all('SELECT id, name, url FROM videos WHERE id = ANY($1)', [ids]);
+  const videos = await all('SELECT id, name, url FROM videos WHERE workspace_id=$2 AND id = ANY($1)', [ids, ws()]);
   const rows = rowsFor(batch.kind, batch.config, items, videos);
   return { csv: toCsv(COLUMNS, rows, { sep: ';', bom: true }), rows: rows.length, name: batch.name };
 }

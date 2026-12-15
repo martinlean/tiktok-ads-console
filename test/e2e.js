@@ -54,9 +54,13 @@ async function waitBatch(id, timeout = 120000) {
 try {
   step('Banco e processos');
   const { q, closeDb } = await import('../src/db.js');
+  const { withWs } = await import('../src/tenant.js');
+  const W = (fn) => withWs(1, fn); // serviços chamados direto rodam no espaço 1
   await q('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
   const fs = await import('node:fs/promises');
   await q(await fs.readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const { createAdmin } = await import('../scripts/create-admin.js');
+  await createAdmin('admin@teste.com', 'teste-1234', 'Admin');
   startProc('mock/tiktok-mock.js', 'mock'); startProc('server.js', 'web');
   await sleep(1500);
   ok('simulador e servidor no ar');
@@ -75,9 +79,9 @@ try {
   ok('/home, /privacy, /terms e callback respondem 200; / é o site da empresa (200, sem redirecionar)');
 
   step('Login');
-  await assert.rejects(http('POST', '/api/login', { password: 'errada' }));
+  await assert.rejects(http('POST', '/api/login', { email: 'admin@teste.com', password: 'errada' }));
   await assert.rejects(http('GET', '/api/status'));
-  await http('POST', '/api/login', { password: 'teste-123' });
+  await http('POST', '/api/login', { email: 'admin@teste.com', password: 'teste-1234' });
   ok('senha errada recusada; API protegida; login ok');
 
   step('Autorização do TikTok (OAuth) pelo simulador');
@@ -260,7 +264,7 @@ try {
   step('Revisão dos anúncios e ativação');
   await sleep(3500);
   const { syncReview } = await import('../src/services/bulk.js');
-  await syncReview(100);
+  await W(() => syncReview(100));
   const d3r = await http('GET', `/api/batches/${b3.batch.id}`);
   const rej = d3r.items.flatMap((i) => i.review.ads).filter((a) => /REJECT/.test(a.status));
   assert.equal(rej.length, 2); assert.match(rej[0].reason, /simulado/);
@@ -298,14 +302,14 @@ try {
   const { syncSpend, syncAdgroups } = await import('../src/services/spend.js');
   const { runRules } = await import('../src/services/rules.js');
   await sleep(2500);
-  await syncAdgroups(); const sp = await syncSpend();
+  await W(() => syncAdgroups()); const sp = await W(() => syncSpend());
   assert.ok(sp.rows >= 50, `linhas de gasto: ${sp.rows}`);
   const ov = await http('GET', '/api/overview?level=adgroup');
   assert.ok(ov.totals.spend > 0); assert.equal(ov.totals.sales, 2); assert.equal(ov.totals.revenue, 394); assert.equal(ov.totals.unattributed, 1);
   ok(`gasto lido: ${ov.totals.spend.toFixed(2)} em ${ov.rows.length} conjuntos; painel com 2 vendas (R$ 394), 1 delas sem atribuição`);
   // Nunca diminui gasto confirmado
   await q(`UPDATE spend_daily SET spend = spend + 1000 WHERE adgroup_id = $1`, [g2.adgroup_id]);
-  await syncSpend();
+  await W(() => syncSpend());
   const kept = (await q('SELECT spend FROM spend_daily WHERE adgroup_id=$1', [g2.adgroup_id])).rows[0].spend;
   assert.ok(Number(kept) >= 1000, 'leitura nova diminuiu gasto confirmado');
   await q(`UPDATE spend_daily SET spend = spend - 1000 WHERE adgroup_id = $1`, [g2.adgroup_id]);
@@ -313,7 +317,7 @@ try {
 
   // Modo "só avisar": calcula mas não pausa
   await http('PUT', '/api/rules', { pause_enabled: true, resume_enabled: true, mode: 'notify', min_spend: 0.01, min_roi: 2, max_actions: 25 });
-  let rr = await runRules();
+  let rr = await W(() => runRules());
   m = await mock();
   assert.ok(m.adgroups.filter((g) => /_L1_/.test(g.adgroup_name)).every((g) => g.status === 'ENABLE'), 'modo aviso não deveria pausar');
   assert.equal(rr.acted, 25, 'teto de 25 ações por rodada');
@@ -322,12 +326,12 @@ try {
   ok(`modo "só avisar": ${rr.acted} avisos (teto 25), nada pausado; conjunto com venda (ROI alto) mantido`);
   // Fonte de vendas fora do ar: não age
   await http('PUT', '/api/rules', { mode: 'act', sales_source_ok: false });
-  rr = await runRules();
+  rr = await W(() => runRules());
   assert.equal(rr.acted, 0);
   ok('fonte de vendas marcada fora do ar: a regra não age');
   // Modo agir
   await http('PUT', '/api/rules', { mode: 'act', sales_source_ok: true, max_actions: 100 });
-  rr = await runRules();
+  rr = await W(() => runRules());
   m = await mock();
   const paused = m.adgroups.filter((g) => /_L1_/.test(g.adgroup_name) && g.status === 'DISABLE').length;
   assert.equal(paused, 49, `pausados: ${paused}`);
@@ -335,8 +339,8 @@ try {
   ok(`modo "agir": ${paused} conjuntos pausados (gasto e ROI < 2), o que vendeu continua ativo`);
   // Venda atrasada chega para um pausado → religa
   await http('POST', gw.url.replace(env.PUBLIC_URL, ''), sale('PPV4', 997, g2));
-  await syncSpend();
-  rr = await runRules();
+  await W(() => syncSpend());
+  rr = await W(() => runRules());
   m = await mock();
   assert.equal(m.adgroups.find((g) => g.adgroup_id === g2.adgroup_id).status, 'ENABLE', 'deveria religar o pausado pela regra');
   ok('venda atrasada chegou: a regra religou só o conjunto que ela mesma pausou');
@@ -414,6 +418,116 @@ try {
   const batchRpc = await (await fetch(MCP, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([{ jsonrpc: '2.0', id: 7, method: 'ping' }, { jsonrpc: '2.0', id: 8, method: 'tools/list' }]) })).json();
   assert.equal(batchRpc.length, 2);
   ok(`MCP: chave conferida, initialize, ${tl.length} ferramentas, catálogo criado/importado/corrigido pelo Claude, feed, planilhas, prévia de lote, erros e prompts`);
+
+  step('SaaS: contas, separação dos dados, planos e cobrança');
+  const adminJar = { ...cookies };
+  const as = async (jar, fn) => { const keep = cookies; cookies = jar; try { return await fn(); } finally { cookies = keep; } };
+  const adminCats = (await http('GET', '/api/catalogs')).catalogs;
+  const adminTpls = await http('GET', '/api/templates');
+  const adminAcc = (await http('GET', '/api/connections')).accounts.find((a) => a.connection_id);
+  await http('PUT', '/api/admin/plans', { plans: [{ id: 'start', hubpay_ids: 'prod-start, 999' }, { id: 'pro', hubpay_ids_year: 'offer-pro-ano' }] });
+  // cadastro
+  const jarB = {};
+  await as(jarB, async () => {
+    await assert.rejects(http('POST', '/api/signup', { name: 'B', email: 'admin@teste.com', password: '12345678' }), /409/);
+    await assert.rejects(http('POST', '/api/signup', { name: 'B', email: 'cliente@b.com', password: '123' }), /400/);
+    await http('POST', '/api/signup', { name: 'Cliente B', company: 'Loja B', email: 'Cliente@B.com', password: 'senha-do-b-1' });
+    const me = await http('GET', '/api/me');
+    assert.equal(me.user.email, 'cliente@b.com'); assert.equal(me.workspace.plan, 'trial'); assert.equal(me.access.state, 'trial'); assert.equal(me.plan.accounts, 15);
+    assert.equal(me.user.is_admin, false);
+    // nada do admin aparece
+    assert.equal((await http('GET', '/api/catalogs')).catalogs.length, 0);
+    assert.equal((await http('GET', '/api/connections')).accounts.length, 0);
+    assert.equal((await http('GET', '/api/batches')).length, 0);
+    assert.equal((await http('GET', '/api/sales')).length, 0);
+    assert.equal((await http('GET', '/api/templates')).length, 0);
+    assert.equal((await http('GET', '/api/videos')).length, 0);
+    assert.ok((await http('GET', '/api/events')).every((e) => !/lote|perfectpay/.test(e.message)));
+    assert.equal((await http('GET', '/api/overview')).totals.sales, 0);
+    await assert.rejects(http('GET', `/api/catalogs/${adminCats[0].catalog_id}`), /404/);
+    await assert.rejects(http('GET', `/api/catalogs/${adminCats[0].catalog_id}/products`), /404/);
+    await assert.rejects(http('POST', `/api/catalogs/${adminCats[0].catalog_id}/products/delete`, { all: true }), /404/);
+    await assert.rejects(http('GET', `/api/batches/${b1.batch.id}`), /404/);
+    await assert.rejects(http('POST', `/api/batches/${b1.batch.id}/cancel`), /404/);
+    await assert.rejects(http('PATCH', `/api/accounts/${adminAcc.advertiser_id}`, { enabled: false }), /404/);
+    await assert.rejects(http('POST', '/api/accounts', { advertiser_id: adminAcc.advertiser_id, name: 'roubada' }), /400/);
+    await assert.rejects(http('POST', '/api/batches/preview', { template_id: adminTpls[0].id, advertiser_ids: [adminAcc.advertiser_id], video_ids: [1] }), /modelo não encontrado/);
+    await http('DELETE', `/api/templates/${adminTpls[0].id}`);
+    await assert.rejects(http('POST', '/api/videos/import-cdn'), /403/);
+    await assert.rejects(http('GET', '/api/admin/overview'), /403/);
+    await assert.rejects(http('POST', `/api/admin/workspaces/1/enter`), /403/);
+    // catálogo e gateway próprios (mesmo nome de gateway do admin)
+    const cb = await http('POST', '/api/catalogs', { name: 'Loja B' });
+    await http('POST', `/api/catalogs/${cb.catalog_id}/products`, { products: [{ sku_id: 'B1', title: 'Produto B', price: '10', link: 'https://b.com/1', image_link: 'https://b.com/1.jpg', availability: 'in stock', brand: 'B', description: 'x' }] });
+    const gwB = await http('POST', '/api/gateways', { name: 'perfectpay', currency: 'BRL' });
+    const r = await http('POST', gwB.url.replace(BASE, ''), { transaction_id: 'B-1', status: 'approved', amount: 50 });
+    assert.equal(r.ok, true);
+    assert.equal((await http('GET', '/api/sales')).length, 1);
+    // MCP só nos planos com conector (teste grátis = Pro)
+    const m = await http('POST', '/api/mcp/rotate');
+    const list = await (await fetch(m.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'listar_catalogos', arguments: {} } }) })).json();
+    const names = list.result.structuredContent.catalogs.map((c) => c.name);
+    assert.deepEqual(names, ['Loja B']);
+    jarB.mcp = m.url;
+  });
+  assert.equal((await http('GET', '/api/templates')).length, adminTpls.length, 'cliente apagou modelo do admin');
+  assert.ok(!(await http('GET', '/api/catalogs')).catalogs.some((c) => c.name === 'Loja B'));
+  assert.ok(!(await http('GET', '/api/sales')).some((x) => /B-1/.test(x.id)));
+  ok('cadastro com 7 dias grátis; o cliente não vê nem mexe em nada do admin (catálogos, lotes, contas, modelos, vendas, eventos, CDN, admin); gateway e MCP próprios');
+
+  // admin: lista, plano, limites, vencimento
+  const aov = await http('GET', '/api/admin/overview');
+  const wB = aov.workspaces.find((w) => w.users?.[0]?.email === 'cliente@b.com');
+  assert.ok(wB && wB.access.state === 'trial' && wB.catalogs === 1 && wB.products === 1);
+  await http('PATCH', `/api/admin/workspaces/${wB.id}`, { plan: 'start', extend_days: 30 });
+  await as(jarB, async () => {
+    const me = await http('GET', '/api/me');
+    assert.equal(me.plan.id, 'start'); assert.equal(me.access.state, 'paid');
+    await http('POST', '/api/catalogs', { name: 'B2' }); await http('POST', '/api/catalogs', { name: 'B3' });
+    await assert.rejects(http('POST', '/api/catalogs', { name: 'B4' }), /403.*plano Start/);
+    await assert.rejects(http('PUT', '/api/rules', { pause_enabled: true }), /403/);
+    const mc = await fetch(jarB.mcp, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+    assert.equal(mc.status, 403, 'Start não tem MCP');
+  });
+  await http('PATCH', `/api/admin/workspaces/${wB.id}`, { end_now: true });
+  await as(jarB, async () => {
+    await assert.rejects(http('GET', '/api/catalogs'), /402/);
+    const bill = await http('GET', '/api/billing');
+    assert.equal(bill.access.ok, false); assert.equal(bill.plans.length, 3); assert.ok(!('hubpay_ids' in bill.plans[0]));
+  });
+  // admin entra no espaço do cliente (suporte) e volta
+  const adminJar2 = { ...adminJar };
+  await as(adminJar2, async () => {
+    await http('POST', `/api/admin/workspaces/${wB.id}/enter`);
+    assert.ok((await http('GET', '/api/catalogs')).catalogs.some((c) => c.name === 'Loja B'));
+    await http('POST', '/api/admin/workspaces/1/enter');
+    assert.ok(!(await http('GET', '/api/catalogs')).catalogs.some((c) => c.name === 'Loja B'));
+  });
+  ok('admin: lista de clientes, troca de plano, limite do Start (3 catálogos, sem regra e sem MCP), vencido = 402 (só Assinatura abre), suporte entra e volta');
+
+  // cobrança pela HubPay
+  const hook = (await http('GET', '/api/admin/billing')).webhook_url.replace(BASE, '');
+  await assert.rejects(http('POST', '/webhooks/hubpay/errado', {}), /401/);
+  const pay = (id, email, prod, status = 'approved') => http('POST', hook, { event: 'sale', data: { transaction_id: id, status, customer: { email }, product: { id: prod }, amount: 97 } });
+  let h = await pay('T1', 'CLIENTE@b.com', 'prod-start');
+  assert.equal(h.applied, true);
+  assert.equal((await pay('T1', 'cliente@b.com', 'prod-start')).duplicate, true);
+  await as(jarB, async () => { const me = await http('GET', '/api/me'); assert.equal(me.access.state, 'paid'); assert.ok(me.access.days_left >= 29 && me.access.days_left <= 31); await http('GET', '/api/catalogs'); });
+  h = await pay('T2', 'novo@c.com', 'offer-pro-ano');
+  assert.equal(h.applied, false);
+  const jarC = {};
+  await as(jarC, async () => {
+    await http('POST', '/api/signup', { name: 'C', email: 'novo@c.com', password: 'senha-do-c-1' });
+    const me = await http('GET', '/api/me');
+    assert.equal(me.workspace.plan, 'pro'); assert.equal(me.access.state, 'paid'); assert.ok(me.access.days_left > 360);
+  });
+  await pay('T1', 'cliente@b.com', 'prod-start', 'refunded');
+  await as(jarB, async () => assert.equal((await http('GET', '/api/me')).access.ok, false));
+  const unknownPay = await pay('T3', 'cliente@b.com', 'produto-que-nao-existe');
+  assert.match(unknownPay.note, /oferta reconhecido/);
+  const ov2 = await http('GET', '/api/admin/overview');
+  assert.equal(ov2.totals.paying, 1); assert.equal(ov2.totals.mrr, 197);
+  ok('HubPay: pagamento aprovado libera 30 dias do plano certo, repetido não soma, pagamento antes do cadastro vale quando a conta nasce (anual = 365 dias), reembolso corta, produto desconhecido fica para o admin; MRR no admin');
 
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);

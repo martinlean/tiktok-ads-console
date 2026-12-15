@@ -11,6 +11,8 @@ import { randomId } from '../crypto.js';
 import { config } from '../config.js';
 import { normalizeProduct, parseProductsFile, productsCsv, toTikTokProduct } from './products.js';
 import { withCatalogDefaults, resolveCategory } from './google-categories.js';
+import { ws } from '../tenant.js';
+import { checkLimit } from './plans.js';
 
 export { parseCsv } from './products.js';
 
@@ -27,7 +29,7 @@ export function ensureReviewColumns() {
 }
 
 async function bcToken(bcId) {
-  const bc = await one('SELECT connection_id FROM bcs WHERE bc_id=$1', [bcId]);
+  const bc = await one('SELECT connection_id FROM bcs WHERE workspace_id=$2 AND bc_id=$1', [bcId, ws()]);
   if (!bc?.connection_id) throw new Error(`BC ${bcId} sem conexão com o TikTok`);
   return tokenOf(bc.connection_id);
 }
@@ -40,7 +42,7 @@ export async function getCatalog(id) {
       (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id AND p.valid)::int AS valid,
       (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id AND NOT p.valid)::int AS invalid,
       (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id AND p.sent_at IS NOT NULL)::int AS sent
-    FROM catalogs c WHERE c.catalog_id=$1`, [id]);
+    FROM catalogs c WHERE c.catalog_id=$1 AND c.workspace_id=$2`, [id, ws()]);
   if (!c) { const e = new Error(`catálogo ${id} não encontrado`); e.status = 404; throw e; }
   return { ...c, feed_url: feedUrl(c) };
 }
@@ -50,8 +52,8 @@ export async function listCatalogs(bcId) {
   const rows = await all(`SELECT c.*, count(p.*)::int AS products, count(*) FILTER (WHERE p.valid)::int AS valid, count(*) FILTER (WHERE p.valid = false)::int AS invalid,
       count(*) FILTER (WHERE p.sent_at IS NOT NULL)::int AS sent,
       (SELECT array_agg(img) FROM (SELECT p2.data->>'image_link' AS img FROM catalog_products p2 WHERE p2.catalog_id = c.catalog_id AND p2.data->>'image_link' <> '' ORDER BY p2.valid DESC, p2.sku_id LIMIT 3) t) AS thumbs
-    FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id ${bcId ? 'WHERE c.bc_id=$1' : ''}
-    GROUP BY c.catalog_id ORDER BY c.source DESC, c.name`, bcId ? [bcId] : []);
+    FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id WHERE c.workspace_id=$1 ${bcId ? 'AND c.bc_id=$2' : ''}
+    GROUP BY c.catalog_id ORDER BY c.source DESC, c.name`, bcId ? [ws(), bcId] : [ws()]);
   return rows.map((c) => ({ ...c, feed_url: feedUrl(c) }));
 }
 
@@ -59,9 +61,10 @@ export async function syncCatalogs(bcId) {
   const token = await bcToken(bcId);
   const data = await get('catalog/get/', { bc_id: bcId, page_size: 100 }, { token });
   for (const c of data.list || []) {
-    await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token) VALUES ($1,$2,$3,$4,$5,'tiktok',$6)
-             ON CONFLICT (catalog_id) DO UPDATE SET name=$3, region=COALESCE($4, catalogs.region), currency=COALESCE($5, catalogs.currency), bc_id=$2, updated_at=now()`,
-    [String(c.catalog_id), bcId, c.catalog_name || c.name, c.catalog_conf?.region_code || null, c.catalog_conf?.currency || null, randomId(18)]);
+    await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token, workspace_id) VALUES ($1,$2,$3,$4,$5,'tiktok',$6,$7)
+             ON CONFLICT (catalog_id) DO UPDATE SET name=$3, region=COALESCE($4, catalogs.region), currency=COALESCE($5, catalogs.currency), bc_id=$2, updated_at=now()
+             WHERE catalogs.workspace_id = $7`,
+    [String(c.catalog_id), bcId, c.catalog_name || c.name, c.catalog_conf?.region_code || null, c.catalog_conf?.currency || null, randomId(18), ws()]);
   }
   return listCatalogs(bcId);
 }
@@ -77,14 +80,15 @@ export async function createCatalog({ bc_id, name, region = 'BR', currency = 'BR
   name = String(name || '').trim();
   if (!name) throw Object.assign(new Error('dê um nome ao catálogo'), { status: 400 });
   currency = String(currency || 'BRL').toUpperCase(); region = String(region || 'BR').toUpperCase();
+  await checkLimit('catalogs');
   if (!bc_id) {
     const id = `loc_${randomId(9)}`;
-    await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token) VALUES ($1,NULL,$2,$3,$4,'local',$5)`, [id, name, region, currency, randomId(18)]);
+    await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token, workspace_id) VALUES ($1,NULL,$2,$3,$4,'local',$5,$6)`, [id, name, region, currency, randomId(18), ws()]);
     await logEvent('info', 'catalogo', `catálogo local "${name}" criado`);
     return id;
   }
   const id = await createTikTokCatalog({ bc_id, name, region, currency });
-  await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token) VALUES ($1,$2,$3,$4,$5,'tiktok',$6) ON CONFLICT DO NOTHING`, [id, bc_id, name, region, currency, randomId(18)]);
+  await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token, workspace_id) VALUES ($1,$2,$3,$4,$5,'tiktok',$6,$7) ON CONFLICT DO NOTHING`, [id, bc_id, name, region, currency, randomId(18), ws()]);
   return id;
 }
 
@@ -141,6 +145,9 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
     if (r.warnings.length) report.warnings++;
   }
   const keep = list.filter((r) => r.product.sku_id);
+  // limite do plano: conta só os SKUs novos (os que já existem são atualizados)
+  const existing = mode === 'replace' ? cat.products : (await one('SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, keep.map((r) => r.product.sku_id)])).n;
+  await checkLimit('products', mode === 'replace' ? keep.length - cat.products : keep.length - existing);
   await tx(async (c) => {
     if (mode === 'replace') await c.query('DELETE FROM catalog_products WHERE catalog_id=$1', [catalogId]);
     for (const part of chunk(keep, 500)) {
@@ -183,7 +190,7 @@ export async function importFromUrl(catalogId, { url, mode = 'upsert' }) {
 }
 
 export async function listProducts(catalogId, { status, review, search, limit = 200, offset = 0 } = {}) {
-  await ensureReviewColumns();
+  await getCatalog(catalogId);
   const where = ['catalog_id=$1'], args = [catalogId];
   if (review) { args.push(String(review)); where.push(`COALESCE(review_status, CASE WHEN sent_at IS NULL THEN 'not_sent' ELSE 'sent' END) = $${args.length}`); }
   if (status === 'valid') where.push('valid');
@@ -201,6 +208,7 @@ export async function listProducts(catalogId, { status, review, search, limit = 
 export async function upsertProduct(catalogId, sku, fields) {
   const cat = await getCatalog(catalogId);
   const prev = await one('SELECT data FROM catalog_products WHERE catalog_id=$1 AND sku_id=$2', [catalogId, sku]);
+  if (!prev) await checkLimit('products');
   const r = normalizeProduct({ ...fields, sku_id: sku }, { currency: cat.currency || 'BRL', base: prev?.data || null });
   await q(`INSERT INTO catalog_products(catalog_id, sku_id, data, issues, valid) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (catalog_id, sku_id) DO UPDATE SET data=$3, issues=$4, valid=$5, updated_at=now(), sent_at=NULL`,
@@ -241,8 +249,9 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
     if (!bc_id) throw Object.assign(new Error('para enviar pela API, escolha o BC (bc_id) do catálogo'), { status: 400 });
     const target = tiktok_catalog_id ? String(tiktok_catalog_id) : await createTikTokCatalog({ bc_id, name: cat.name, region: cat.region || 'BR', currency: cat.currency || 'BRL' });
     await tx(async (c) => {
-      const exists = (await c.query('SELECT 1 FROM catalogs WHERE catalog_id=$1', [target])).rowCount;
-      if (exists) { // já sincronizado: junta os produtos no catálogo do TikTok e apaga o local
+      const found = (await c.query('SELECT workspace_id FROM catalogs WHERE catalog_id=$1', [target])).rows[0];
+      if (found && found.workspace_id !== ws()) throw Object.assign(new Error('esse catálogo do TikTok já está ligado a outro cliente do console'), { status: 400 });
+      if (found) { // já sincronizado: junta os produtos no catálogo do TikTok e apaga o local
         await c.query(`INSERT INTO catalog_products(catalog_id, sku_id, data, issues, valid) SELECT $2, sku_id, data, issues, valid FROM catalog_products WHERE catalog_id=$1
           ON CONFLICT (catalog_id, sku_id) DO UPDATE SET data=EXCLUDED.data, issues=EXCLUDED.issues, valid=EXCLUDED.valid, updated_at=now(), sent_at=NULL`, [catalogId, target]);
         await c.query('UPDATE catalogs SET feed_token = COALESCE(feed_token, $2) WHERE catalog_id=$1', [target, cat.feed_token]);

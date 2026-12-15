@@ -5,6 +5,7 @@ import { q, one, all } from '../db.js';
 import { get, post } from '../tiktok/client.js';
 import { tokenForAccount } from './connections.js';
 import { sleep } from '../util.js';
+import { ws } from '../tenant.js';
 
 export async function importFromCdn() {
   if (!config.cdn.password) throw new Error('CDN_PASSWORD não configurado');
@@ -13,8 +14,8 @@ export async function importFromCdn() {
   const data = await res.json();
   let added = 0;
   for (const b of data.blobs || data || []) {
-    const r = await q('INSERT INTO videos(url, name, size) VALUES ($1,$2,$3) ON CONFLICT (url) DO NOTHING',
-      [b.url, (b.pathname || b.url).split('/').pop(), b.size || null]);
+    const r = await q('INSERT INTO videos(url, name, size, workspace_id) VALUES ($1,$2,$3,$4) ON CONFLICT (workspace_id, url) DO NOTHING',
+      [b.url, (b.pathname || b.url).split('/').pop(), b.size || null, ws()]);
     added += r.rowCount;
   }
   return { added, total: (data.blobs || data || []).length };
@@ -22,8 +23,8 @@ export async function importFromCdn() {
 
 export async function addVideoUrl(url, name) {
   if (!/^https:\/\//.test(url)) throw new Error('o link precisa ser https e público');
-  return one(`INSERT INTO videos(url, name) VALUES ($1,$2) ON CONFLICT (url) DO UPDATE SET name = EXCLUDED.name RETURNING *`,
-    [url, name || decodeURIComponent(url.split('/').pop().split('?')[0])]);
+  return one(`INSERT INTO videos(url, name, workspace_id) VALUES ($1,$2,$3) ON CONFLICT (workspace_id, url) DO UPDATE SET name = EXCLUDED.name RETURNING *`,
+    [url, name || decodeURIComponent(url.split('/').pop().split('?')[0]), ws()]);
 }
 
 const inflight = new Map();
@@ -37,7 +38,7 @@ export function ensureVideo(videoId, advertiserId) {
 async function uploadOnce(videoId, advertiserId) {
   const done = await one(`SELECT * FROM video_uploads WHERE video_id=$1 AND advertiser_id=$2 AND status='done'`, [videoId, advertiserId]);
   if (done) return done;
-  const v = await one('SELECT * FROM videos WHERE id = $1', [videoId]);
+  const v = await one('SELECT * FROM videos WHERE workspace_id=$1 AND id = $2', [ws(), videoId]);
   if (!v) throw new Error(`vídeo ${videoId} não existe`);
   const token = await tokenForAccount(advertiserId);
   await q(`INSERT INTO video_uploads(video_id, advertiser_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [videoId, advertiserId]);
@@ -72,5 +73,5 @@ async function uploadOnce(videoId, advertiserId) {
 export async function listVideos() {
   return all(`SELECT v.*, COALESCE(json_agg(json_build_object('advertiser_id', u.advertiser_id, 'status', u.status, 'error', u.error))
                 FILTER (WHERE u.advertiser_id IS NOT NULL), '[]') AS uploads
-              FROM videos v LEFT JOIN video_uploads u ON u.video_id = v.id GROUP BY v.id ORDER BY v.id DESC`);
+              FROM videos v LEFT JOIN video_uploads u ON u.video_id = v.id WHERE v.workspace_id=$1 GROUP BY v.id ORDER BY v.id DESC`, [ws()]);
 }

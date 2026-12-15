@@ -5,7 +5,10 @@
 import { readBody, send } from '../http.js';
 import { safeEqual } from '../crypto.js';
 import { config } from '../config.js';
-import { logEvent } from '../db.js';
+import { logEvent, one } from '../db.js';
+import { ensureMigrated } from '../migrate.js';
+import { accessOf, hasFeature } from '../services/plans.js';
+import { withWs } from '../tenant.js';
 import { TOOLS, PROMPTS } from './tools.js';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -109,12 +112,19 @@ async function handleMessage(appHandler, m) {
 export async function mcpHandler(req, res, token, appHandler) {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, Mcp-Protocol-Version', 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Expose-Headers': 'Mcp-Session-Id' };
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
-  const want = config.mcpToken;
-  if (!want || want.length < 24) return send(res, 503, { error: 'MCP desligado: configure MCP_TOKEN (24+ caracteres) no servidor' }, cors);
-  if (!token || !safeEqual(String(token), want)) {
+  // Cada cliente tem a sua chave (Ajustes → Conector do Claude). MCP_TOKEN do servidor = espaço 1.
+  await ensureMigrated();
+  token = String(token || '');
+  let w = token.length >= 24 ? await one('SELECT * FROM workspaces WHERE mcp_token=$1', [token]) : null;
+  if (!w && config.mcpToken && config.mcpToken.length >= 24 && safeEqual(token, config.mcpToken)) w = await one('SELECT * FROM workspaces WHERE id=1');
+  if (!w) {
     await logEvent('warn', 'mcp', 'acesso ao MCP com chave errada');
     return send(res, 401, { error: 'chave do MCP inválida' }, cors);
   }
+  if (!accessOf(w).ok) return send(res, 402, { error: 'assinatura do console não está ativa' }, cors);
+  if (!(await withWs(w.id, () => hasFeature('mcp', w)))) return send(res, 403, { error: 'o conector do Claude faz parte dos planos Pro e Escala' }, cors);
+  const app = appHandler;
+  appHandler = (rq, rs) => { rq.ws = w.id; return app(rq, rs); };
   if (req.method === 'GET') return send(res, 405, { error: 'este servidor MCP não abre fluxo SSE; use POST' }, { ...cors, Allow: 'POST' });
   if (req.method === 'DELETE') { res.writeHead(204, cors); return res.end(); }
   if (req.method !== 'POST') return send(res, 405, { error: 'use POST' }, { ...cors, Allow: 'POST' });

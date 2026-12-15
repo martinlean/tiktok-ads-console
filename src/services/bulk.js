@@ -7,6 +7,13 @@ import { campaignBody, adgroupBody, adBody, paths, KINDS, ID_FIELD, adIdOf } fro
 import { tokenForAccount, isActive } from './connections.js';
 import { ensureVideo } from './creatives.js';
 import { fillName, dayIn, chunk } from '../util.js';
+import { ws } from '../tenant.js';
+
+const ownBatch = async (id) => {
+  const b = await one('SELECT * FROM batches WHERE workspace_id=$1 AND id=$2', [ws(), id]);
+  if (!b) throw Object.assign(new Error('lote não encontrado'), { status: 404 });
+  return b;
+};
 
 const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '').slice(0, 24);
 const pad = (n) => String(n).padStart(2, '0');
@@ -18,11 +25,11 @@ export const adVideos = (a) => (a.video_ids?.length ? a.video_ids : a.video_id !
  *   adgroups_per_campaign, ads_per_adgroup, distribution: 'rotate'|'all', product, preview }
  */
 export async function planBatch(input) {
-  const tpl = await one('SELECT * FROM templates WHERE id = $1', [input.template_id]);
+  const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw new Error('modelo não encontrado');
-  const accounts = await all('SELECT * FROM accounts WHERE advertiser_id = ANY($1)', [input.advertiser_ids || []]);
+  const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [input.advertiser_ids || [], ws()]);
   if (!accounts.length) throw new Error('escolha ao menos uma conta');
-  const videos = input.video_ids?.length ? await all('SELECT id, name FROM videos WHERE id = ANY($1) ORDER BY id', [input.video_ids]) : [];
+  const videos = input.video_ids?.length ? await all('SELECT id, name FROM videos WHERE workspace_id=$2 AND id = ANY($1) ORDER BY id', [input.video_ids, ws()]) : [];
   if (!videos.length) throw new Error('escolha ao menos um vídeo');
   const cfg = tpl.config;
   const perAccount = Math.max(1, Math.min(500, Number(input.campaigns_per_account) || 1));
@@ -64,8 +71,8 @@ export async function planBatch(input) {
   const byCurrency = {};
   for (const it of items) byCurrency[it.currency || '?'] = (byCurrency[it.currency || '?'] || 0) + perCampaign;
   const names = items.map((i) => [i.advertiser_id, i.campaign_name]);
-  const clash = names.length ? await all(`SELECT campaign_name FROM batch_items WHERE (advertiser_id, campaign_name) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
-    [names.map((x) => x[0]), names.map((x) => x[1])]) : [];
+  const clash = names.length ? await all(`SELECT campaign_name FROM batch_items WHERE batch_id IN (SELECT id FROM batches WHERE workspace_id=$3) AND (advertiser_id, campaign_name) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
+    [names.map((x) => x[0]), names.map((x) => x[1]), ws()]) : [];
   if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);
@@ -78,12 +85,12 @@ export async function planBatch(input) {
 }
 
 export async function createBatch(input) {
-  const tpl = await one('SELECT * FROM templates WHERE id = $1', [input.template_id]);
+  const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw new Error('modelo não encontrado');
-  const manual = await all('SELECT name FROM accounts WHERE advertiser_id = ANY($1) AND connection_id IS NULL', [input.advertiser_ids || []]);
+  const manual = await all('SELECT name FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1) AND connection_id IS NULL', [input.advertiser_ids || [], ws()]);
   if (manual.length) throw Object.assign(new Error(`conta(s) sem conexão com o TikTok: ${manual.map((a) => a.name).join(', ')}. Conecte pelo TikTok ou use a planilha de campanhas.`), { status: 400 });
-  const batch = await one(`INSERT INTO batches(name, template_id, kind, config) VALUES ($1,$2,$3,$4) RETURNING *`,
-    [input.name || `Lote ${new Date().toLocaleString('pt-BR')}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, input })]);
+  const batch = await one(`INSERT INTO batches(name, template_id, kind, config, workspace_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+    [input.name || `Lote ${new Date().toLocaleString('pt-BR')}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, input }), ws()]);
   const plan = await planBatch({ ...input, batchNo: batch.id });
   if (plan.blocked) { await q('DELETE FROM batches WHERE id = $1', [batch.id]); throw new Error(plan.warnings.at(-1)); }
   for (const it of plan.items) {
@@ -101,8 +108,10 @@ export async function claimItem() {
       SELECT i.id FROM batch_items i JOIN batches b ON b.id = i.batch_id
       WHERE b.status = 'running' AND (i.state = 'pending' OR (i.state = 'working' AND i.lease_until < now()))
         AND (i.next_try_at IS NULL OR i.next_try_at <= now())
+        AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = b.workspace_id AND w.status <> 'blocked'
+          AND (w.plan = 'interno' OR w.paid_until > now() OR (w.plan = 'trial' AND w.trial_ends_at > now())))
       ORDER BY i.batch_id, i.seq LIMIT 1 FOR UPDATE OF i SKIP LOCKED)
-    RETURNING *`);
+    RETURNING *, (SELECT workspace_id FROM batches WHERE id = batch_items.batch_id) AS workspace_id`);
 }
 
 const accountCache = new Map(); // pixel e identidade por conta (no processo)
@@ -146,13 +155,13 @@ async function save(item, patch) {
 }
 
 export async function processItem(item) {
-  const batch = await one('SELECT * FROM batches WHERE id = $1', [item.batch_id]);
+  const batch = await ownBatch(item.batch_id);
   const cfg = batch.config;
   const kind = batch.kind;
   const P = paths();
   const adv = item.advertiser_id;
   try {
-    const acc = await one('SELECT * FROM accounts WHERE advertiser_id = $1', [adv]);
+    const acc = await one('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = $1', [adv, ws()]);
     if (!acc) throw new TikTokError(0.2, 'conta não encontrada nas conexões');
     if (!isActive(acc.status)) throw new TikTokError(0.3, `conta não está ativa (${acc.status})`);
     const token = await tokenForAccount(adv);
@@ -230,18 +239,19 @@ async function finishBatchIfDone(batchId) {
 }
 
 export async function retryErrors(batchId) {
+  await ownBatch(batchId);
   await q(`UPDATE batch_items SET state='pending', attempts=0, next_try_at=NULL, error=NULL WHERE batch_id=$1 AND state='error'`, [batchId]);
   await q(`UPDATE batches SET status='running' WHERE id=$1`, [batchId]);
 }
 export async function cancelBatch(batchId) {
+  await ownBatch(batchId);
   await q(`UPDATE batch_items SET state='canceled' WHERE batch_id=$1 AND state IN ('pending','error')`, [batchId]);
   await q(`UPDATE batches SET status='canceled' WHERE id=$1`, [batchId]);
 }
 
 // Ativa o lote: campanhas, depois conjuntos, depois anúncios. onlyApproved: só anúncios aprovados na revisão.
 export async function activateBatch(batchId, { onlyApproved = false } = {}) {
-  const batch = await one('SELECT * FROM batches WHERE id=$1', [batchId]);
-  if (!batch) throw Object.assign(new Error('lote não encontrado'), { status: 404 });
+  await ownBatch(batchId);
   const items = await all(`SELECT * FROM batch_items WHERE batch_id=$1 AND state='done'`, [batchId]);
   const byAcc = new Map();
   for (const it of items) {
@@ -276,8 +286,8 @@ export async function activateBatch(batchId, { onlyApproved = false } = {}) {
 // Status de revisão dos anúncios (aprovado, em análise, reprovado + motivo)
 export async function syncReview(limit = 30) {
   const items = await all(`SELECT i.*, b.kind FROM batch_items i JOIN batches b ON b.id=i.batch_id
-    WHERE i.state='done' AND b.created_at > now() - interval '7 days'
-      AND (i.review IS NULL OR (i.review->>'pending')::int > 0) ORDER BY i.updated_at LIMIT $1`, [limit]);
+    WHERE b.workspace_id = $2 AND i.state='done' AND b.created_at > now() - interval '7 days'
+      AND (i.review IS NULL OR (i.review->>'pending')::int > 0) ORDER BY i.updated_at LIMIT $1`, [limit, ws()]);
   for (const it of items) {
     try {
       const token = await tokenForAccount(it.advertiser_id);

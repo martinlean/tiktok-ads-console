@@ -1,6 +1,9 @@
 // Worker: fica ligado o tempo todo (Railway). Sobe a fila, lê o gasto, aplica a regra e manda alertas.
 import { config, tiktokReady } from './src/config.js';
-import { logEvent, closeDb } from './src/db.js';
+import { logEvent, closeDb, all } from './src/db.js';
+import { withWs } from './src/tenant.js';
+import { ensureMigrated } from './src/migrate.js';
+import { hasFeature } from './src/services/plans.js';
 import { claimItem, processItem, syncReview } from './src/services/bulk.js';
 import { syncSpend, syncAdgroups } from './src/services/spend.js';
 import { runRules } from './src/services/rules.js';
@@ -16,10 +19,23 @@ async function queueLoop(slot) {
     try {
       const item = await claimItem();
       if (!item) { await sleep(2000); continue; }
-      await processItem(item);
+      await withWs(item.workspace_id, () => processItem(item));
     } catch (e) { console.error(`[fila ${slot}]`, e.message); await sleep(5000); }
   }
 }
+
+// Clientes com acesso ativo (teste, pago ou interno). Cada tarefa roda separada por cliente.
+const ACTIVE = `SELECT * FROM workspaces WHERE status <> 'blocked' AND (plan = 'interno' OR paid_until > now() OR (plan = 'trial' AND trial_ends_at > now())) ORDER BY id`;
+const perWorkspace = (name, fn, feature) => async () => {
+  const out = {};
+  for (const w of await all(ACTIVE)) {
+    await withWs(w.id, async () => {
+      if (feature && !(await hasFeature(feature, w))) return;
+      try { out[w.id] = await fn(); } catch (e) { console.error(`[${name} #${w.id}]`, e.message); await logEvent('error', name, e.message); }
+    });
+  }
+  return out;
+};
 
 function every(ms, name, fn) {
   let running = false;
@@ -37,13 +53,14 @@ function every(ms, name, fn) {
 
 console.log(`Worker iniciado. API: ${config.tiktok.apiBase} · limite ${config.tiktok.qps} QPS · ${PARALLEL} na fila`);
 if (!tiktokReady()) console.log('Aviso: TIKTOK_APP_ID/SECRET ausentes (ok com o simulador).');
+await ensureMigrated();
 const timers = [
-  every(10 * 60e3, 'conexoes', () => syncAll()),
-  every(60e3, 'gasto', () => syncSpend()),
-  every(5 * 60e3, 'conjuntos', () => syncAdgroups()),
-  every(60e3, 'regra', () => runRules().then((r) => r.acted)),
-  every(5 * 60e3, 'revisao', () => syncReview()),
-  every(5 * 60e3, 'alertas', () => checkAlerts()),
+  every(10 * 60e3, 'conexoes', perWorkspace('conexoes', () => syncAll())),
+  every(60e3, 'gasto', perWorkspace('gasto', () => syncSpend())),
+  every(5 * 60e3, 'conjuntos', perWorkspace('conjuntos', () => syncAdgroups())),
+  every(60e3, 'regra', perWorkspace('regra', () => runRules().then((r) => r.acted), 'rules')),
+  every(5 * 60e3, 'revisao', perWorkspace('revisao', () => syncReview())),
+  every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
 ];
 const loops = Array.from({ length: PARALLEL }, (_, i) => queueLoop(i + 1));
 
