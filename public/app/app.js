@@ -325,9 +325,8 @@ function lineChart(series, wide = 1) {
 
 ROUTES.painel = async () => {
   const state = ROUTES.painel.state ||= { from: today(), to: today(), level: 'campaign', bc: '', acc: '' };
-  const conns = await api('GET', '/api/connections').catch(() => ({ bcs: [], accounts: [] }));
   const fq = `${state.bc ? `&bc=${encodeURIComponent(state.bc)}` : ''}${state.acc ? `&acc=${encodeURIComponent(state.acc)}` : ''}`;
-  const [d, events, cats, tpls, batches] = await Promise.all([api('GET', `/api/overview?from=${state.from}&to=${state.to}&level=${state.level}${fq}`),
+  const [conns, d, events, cats, tpls, batches] = await Promise.all([api('GET', '/api/connections').catch(() => ({ bcs: [], accounts: [] })),api('GET', `/api/overview?from=${state.from}&to=${state.to}&level=${state.level}${fq}`),
     api('GET', '/api/events').catch(() => []), api('GET', '/api/catalogs').catch(() => ({ catalogs: [] })), api('GET', '/api/templates').catch(() => []), api('GET', '/api/batches').catch(() => [])]);
   const t = d.totals;
   const roi = t.spend > 0 ? t.revenue / t.spend : 0;

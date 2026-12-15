@@ -60,7 +60,8 @@ export async function syncConnection(connectionId, { force = false } = {}) {
         await q(`INSERT INTO bcs(bc_id, name, connection_id, workspace_id) VALUES ($1,$2,$3,$4)
                  ON CONFLICT (bc_id) DO UPDATE SET name = $2, connection_id = $3, removed = false, updated_at = now() WHERE bcs.workspace_id = $4`,
         [bcId, bc.bc_info?.name || bc.name || bcId, connectionId, ws()]);
-        const assets = await getAll('bc/asset/get/', { bc_id: bcId, asset_type: 'ADVERTISER' }, { token }).catch(() => []);
+        const assets = await getAll('bc/asset/get/', { bc_id: bcId, asset_type: 'ADVERTISER' }, { token })
+          .catch(async (e) => { await logEvent('warn', 'conexoes', `contas do BC ${bcId} não vieram (${e.message}); uso o BC dono de cada conta`); return []; });
         for (const a of assets) owner.set(String(a.asset_id), bcId);
       }
       const ids = [...new Set([...reachable.keys(), ...owner.keys()])];
@@ -78,7 +79,7 @@ export async function syncConnection(connectionId, { force = false } = {}) {
                    ON CONFLICT (advertiser_id) DO UPDATE SET name=$2, bc_id=COALESCE($3, accounts.bc_id), connection_id=$4,
                      currency=$5, timezone=$6, status=$7, balance=COALESCE($8, accounts.balance), updated_at=now()
                    WHERE accounts.workspace_id = $9`,
-          [id, a.name || reachable.get(id) || id, owner.get(id) || null, connectionId, a.currency, a.timezone || a.display_timezone, a.status, a.balance ?? null, ws(), enabled]);
+          [id, a.name || reachable.get(id) || id, owner.get(id) || (a.owner_bc_id ? String(a.owner_bc_id) : null), connectionId, a.currency, a.timezone || a.display_timezone, a.status, a.balance ?? null, ws(), enabled]);
           if (!r.rowCount) taken++;
           else if (isNew) { known.add(id); if (enabled) free--; else skipped++; }
         }
