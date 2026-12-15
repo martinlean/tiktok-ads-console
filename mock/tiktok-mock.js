@@ -138,8 +138,8 @@ const routes = {
     return [0, 'OK', page(rows, p)];
   },
   'catalog/create/': (p) => {
-    if (need(p, ['bc_id', 'catalog_name']).length) return [40002, 'catalog_name is required'];
-    const c = { catalog_id: id(), bc_id: String(p.bc_id), catalog_name: p.catalog_name, catalog_conf: p.catalog_conf };
+    if (need(p, ['bc_id', 'name']).length) return [40002, 'name: Missing data for required field.'];
+    const c = { catalog_id: id(), bc_id: String(p.bc_id), catalog_name: p.name, catalog_conf: p.catalog_conf };
     S.catalogs.push(c);
     return [0, 'OK', { catalog_id: c.catalog_id }];
   },
@@ -147,7 +147,7 @@ const routes = {
   'catalog/product/upload/': (p) => {
     if (!S.catalogs.some((c) => c.catalog_id === p.catalog_id)) return [40002, 'catalog not found'];
     for (const pr of p.products || []) {
-      if (need(pr, ['sku_id', 'title', 'image_url']).length || !pr.price?.price) return [40002, `product ${pr.sku_id}: missing field`];
+      if (need(pr, ['sku_id', 'title', 'image_url']).length || !pr.price_info?.price || !pr.product_detail) return [40002, `product ${pr.sku_id}: 'price_info' and 'product_detail' are required in 'ECOM' catalog`];
       S.products = S.products.filter((x) => !(x.catalog_id === p.catalog_id && x.sku_id === pr.sku_id));
       S.products.push({ ...pr, catalog_id: p.catalog_id, audit_status: 'APPROVED' });
     }

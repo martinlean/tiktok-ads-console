@@ -129,7 +129,7 @@ try {
   assert.equal(prods.find((p) => p.sku_id === 'K1').data.sale_price, 149.9);
   assert.ok(prods.every((p) => p.sent_at));
   let m0 = await mock();
-  assert.equal(m0.products.find((x) => x.sku_id === 'K1').price.price, 199.9);
+  assert.equal(m0.products.find((x) => x.sku_id === 'K1').price_info.price, 199.9);
   assert.equal(m0.products.find((x) => x.sku_id === 'K1').landing_page.landing_page_url, 'https://loja.exemplo.com/k1');
   const { product_set_id } = await http('POST', `/api/catalogs/${catalog_id}/sets`, { name: 'Kits 1 e 2', sku_ids: ['K1', 'K2'] });
   const badUp = await http('POST', `/api/catalogs/${catalog_id}/products`, { csv: 'sku_id;title\nX;sem preço', send: true });
