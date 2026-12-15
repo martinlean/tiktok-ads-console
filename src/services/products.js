@@ -230,7 +230,7 @@ export function toTikTokProduct(p) {
     image_url: p.image_link,
     ...(p.additional_image_link ? { additional_image_urls: p.additional_image_link.split(',') } : {}),
     ...(p.video_link ? { video_url: p.video_link } : {}),
-    price: { price: p.price, ...(p.sale_price != null ? { sale_price: p.sale_price } : {}) }, // CONFERIR
+    price_info: { price: p.price, ...(p.sale_price != null ? { sale_price: p.sale_price } : {}) }, // conferido no teste real: TikTok exige price_info
     landing_page: { landing_page_url: p.link }, // CONFERIR
     ...(p.item_group_id ? { item_group_id: p.item_group_id } : {}),
     ...(p.google_product_category ? { google_product_category: p.google_product_category } : {}),
