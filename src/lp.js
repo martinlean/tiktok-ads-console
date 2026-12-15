@@ -99,7 +99,7 @@ export function landingPage(plans) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kardume · Escale no TikTok Ads com mais ROI</title>
 <meta name="description" content="Conecte todas as suas BCs e contas de anúncio, suba criativos em massa e veja a venda real de cada anúncio. 7 dias grátis.">
-<meta name="theme-color" content="#0B0C10"><link rel="icon" href="/app/favicon.svg">
+<meta name="theme-color" content="#000000"><link rel="icon" href="/app/favicon.svg">
 <link rel="preload" href="/app/bricolage.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/app/dmsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app/lp.css"><script src="/app/lp.js" defer></script><script src="/app/globe.js" defer></script></head><body>
 <header class="top"><div class="wrap"><a class="logo" href="/" aria-label="Kardume"><img src="/app/mark.svg" alt="" width="30" height="30">kardume</a>
