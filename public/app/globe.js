@@ -54,8 +54,8 @@
 
   // arcos de venda: saem de uma cidade do mundo (ou do espaço) e caem numa cidade do Brasil
   const css = getComputedStyle(document.documentElement), cv = (k, d) => (css.getPropertyValue(k) || d).trim();
-  const COLORS = cv('--g-arcs', '155,135,255|61,220,174|34,211,238|109,77,255').split('|');
-  const LANDC = cv('--g-land', '200,206,232').split(',').map(Number), GLOW = cv('--g-glow', '109,77,255'), CITY = cv('--g-city', '255,226,180'), SEA = cv('--g-sea', '#171a2a,#0c0e17,#090a10').split(',');
+  const COLORS = cv('--g-arcs', '43,89,255|244,241,234|34,197,94|43,89,255').split('|');
+  const LANDC = cv('--g-land', '200,206,232').split(',').map(Number), GLOW = cv('--g-glow', '43,89,255'), CITY = cv('--g-city', '255,226,180'), SEA = cv('--g-sea', '#171a2a,#0c0e17,#090a10').split(',');
   const arcs = [], pings = [];
   let nextArc = 0;
   function spawn(t) {

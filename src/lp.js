@@ -99,7 +99,7 @@ export function landingPage(plans) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kardume · Escale no TikTok Ads com mais ROI</title>
 <meta name="description" content="Conecte todas as suas BCs e contas de anúncio, suba criativos em massa e veja a venda real de cada anúncio. 7 dias grátis.">
-<meta name="theme-color" content="#07080C"><link rel="icon" href="/app/favicon.svg">
+<meta name="theme-color" content="#0F0E0C"><link rel="icon" href="/app/favicon.svg">
 <link rel="preload" href="/app/bricolage.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/app/dmsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app/lp.css"><script src="/app/lp.js" defer></script><script src="/app/globe.js" defer></script></head><body>
 <header class="top"><div class="wrap"><a class="logo" href="/" aria-label="Kardume"><img src="/app/mark.svg" alt="" width="30" height="30">kardume</a>
@@ -158,7 +158,7 @@ ${mini('Pergunte e decida rápido', 'Pergunte ao Claude como está a operação 
 <section><div class="wrap"><div class="final"><div style="display:flex;flex-direction:column;gap:14px"><h2>Mais ROI, mais contas, mais venda</h2><p class="lead">7 dias grátis no plano Pro. Sem cartão.</p></div>
 <div class="ctas"><a class="btn primary" href="/app#criar">Testar 7 dias grátis</a><a class="btn" href="/app">Entrar</a></div></div></div></section>
 </main>
-<footer class="site"><div class="wrap"><span><b class="logo" style="font-size:18px;color:#fff"><img src="/app/mark.svg" alt="" width="22" height="22">kardume</b> · ${esc(co.name)}${cnpj ? ` · CNPJ ${esc(cnpj)}` : ''}</span>
+<footer class="site"><div class="wrap"><span><b class="logo" style="font-size:18px;color:var(--text)"><img src="/app/mark.svg" alt="" width="22" height="22">kardume</b> · ${esc(co.name)}${cnpj ? ` · CNPJ ${esc(cnpj)}` : ''}</span>
 <nav aria-label="Rodapé"><a href="/empresa">Empresa</a><a href="/privacy">Privacidade</a><a href="/terms">Termos</a><a href="/home">Sobre o app (EN)</a></nav></div></footer>
 </body></html>`;
 }
