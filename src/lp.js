@@ -11,7 +11,7 @@ function bulkAnim() {
   const tiles = [['gancho_01.mp4', '0:14'], ['gancho_02.mp4', '0:21'], ['unboxing.mp4', '0:32'], ['review_a.mp4', '0:18'], ['review_b.mp4', '0:25'], ['oferta.mp4', '0:12']];
   const centers = [];
   const tl = tiles.map(([n, d], i) => {
-    const x = 24 + (i % 3) * 100; const y = 78 + Math.floor(i / 3) * 190;
+    const x = 24 + (i % 3) * 100; const y = 112 + Math.floor(i / 3) * 190;
     centers.push([x + 82, y + 71]);
     return `<div class="bk-tile" style="left:${x}px;top:${y}px;animation-delay:${(i * 0.3).toFixed(1)}s"><span class="d num">${d}</span><span class="pl"></span><span class="n">${n}</span></div>`;
   }).join('');
@@ -22,14 +22,14 @@ function bulkAnim() {
     const y = 8 + j * 172; bcPts.push([890, y + 20]);
     const accs = [0, 1, 2, 3].map((k) => {
       const d = ((j * 4 + k) * 0.12).toFixed(2);
-      return `<div class="bk-acc"><div class="t"><span>Conta ${String(first + k).padStart(2, '0')}</span><span class="ok" style="animation-delay:${d}s">✓</span></div><div class="bar"><i style="animation-delay:${d}s"></i></div><small>6 campanhas</small></div>`;
+      return `<div class="bk-acc"><div class="t"><span>Conta ${String(first + k).padStart(2, '0')}</span><small>6 campanhas</small><span class="ok" style="animation-delay:${d}s">✓</span></div><div class="bar"><i style="animation-delay:${d}s"></i></div></div>`;
     }).join('');
     return `<div class="bk-bc" style="top:${y}px"><header><b>${name}</b><span>conectada</span></header><div class="bk-accs">${accs}</div></div>`;
   }).join('');
   const curve = ([x1, y1], [x2, y2]) => { const m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; };
   const pin = centers.map((c) => curve(c, hl));
   const pout = bcPts.map((p) => curve(hr, p));
-  const svg = `<svg width="1280" height="520" aria-hidden="true"><g fill="none" stroke="#262B3A" stroke-width="1.5">${pin.map((d) => `<path d="${d}"/>`).join('')}</g><g fill="none" stroke="#22D3EE" stroke-width="1.5" opacity=".7">${pout.map((d) => `<path class="bk-line" d="${d}"/>`).join('')}</g></svg>`;
+  const svg = `<svg width="1280" height="520" aria-hidden="true"><g fill="none" style="stroke:var(--line)" stroke-width="1.5">${pin.map((d) => `<path d="${d}"/>`).join('')}</g><g fill="none" style="stroke:var(--info)" stroke-width="1.5" opacity=".7">${pout.map((d) => `<path class="bk-line" d="${d}"/>`).join('')}</g></svg>`;
   const parts = pin.map((d, i) => `<span class="bk-p1" style="offset-path:path('${d}');animation-delay:${(i * 0.3).toFixed(1)}s"></span>`).join('')
     + pout.flatMap((d, j) => [0, 1, 2].map((r) => `<span class="bk-p2" style="offset-path:path('${d}');animation-delay:${(j * 0.25 + r * 0.45).toFixed(2)}s"></span>`)).join('');
   const hub = `<div class="bk-hub"><div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted)"><span>Lote</span><span>modelo salvo</span></div>

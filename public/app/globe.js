@@ -49,23 +49,25 @@
     const r = host.getBoundingClientRect();
     dpr = Math.min(2, devicePixelRatio || 1);
     W = host.width = Math.round(r.width * dpr); H = host.height = Math.round(r.height * dpr);
-    R = Math.min(W, H) * 0.46; cx = W / 2; cy = H / 2;
+    R = Math.min(W, H) * 0.36; cx = W / 2; cy = H / 2;
   }
 
   // arcos de venda: saem de uma cidade do mundo (ou do espaço) e caem numa cidade do Brasil
-  const COLORS = ['155,135,255', '61,220,174', '34,211,238', '109,77,255'];
+  const css = getComputedStyle(document.documentElement), cv = (k, d) => (css.getPropertyValue(k) || d).trim();
+  const COLORS = cv('--g-arcs', '155,135,255|61,220,174|34,211,238|109,77,255').split('|');
+  const LANDC = cv('--g-land', '200,206,232').split(',').map(Number), GLOW = cv('--g-glow', '109,77,255'), CITY = cv('--g-city', '255,226,180'), SEA = cv('--g-sea', '#171a2a,#0c0e17,#090a10').split(',');
   const arcs = [], pings = [];
   let nextArc = 0;
   function spawn(t) {
     const to = brc[(Math.random() * brc.length * 0.7) | 0];
-    const fromSpace = Math.random() < 0.35;
+    const fromSpace = Math.random() < 0.3;
     const from = fromSpace ? null : (Math.random() < 0.5 ? brc[(Math.random() * brc.length) | 0] : origins[(Math.random() * origins.length) | 0]);
     if (from === to) return;
     let a = from ? from.v : null;
     if (!a) { const ang = Math.random() * Math.PI * 2; a = { x: to.v.x + Math.cos(ang) * 0.9, y: to.v.y + 0.6 + Math.random() * 0.5, z: to.v.z + Math.sin(ang) * 0.9 }; const m = Math.hypot(a.x, a.y, a.z); a = { x: a.x / m, y: a.y / m, z: a.z / m }; }
     const dot = Math.max(-1, Math.min(1, a.x * to.v.x + a.y * to.v.y + a.z * to.v.z));
     const om = Math.acos(dot) || 0.001;
-    arcs.push({ a, b: to.v, om, h: fromSpace ? 0.9 : 0.12 + om * 0.32, space: fromSpace, t0: t, dur: 1600 + om * 900, col: COLORS[(Math.random() * COLORS.length) | 0], to });
+    arcs.push({ a, b: to.v, om, h: fromSpace ? 0.55 : 0.1 + om * 0.22, space: fromSpace, t0: t, dur: 1600 + om * 900, col: COLORS[(Math.random() * COLORS.length) | 0], to });
   }
   function arcPoint(A, u) {
     const s = Math.sin(A.om);
@@ -81,14 +83,14 @@
     ctx.clearRect(0, 0, W, H);
     // atmosfera
     let g = ctx.createRadialGradient(cx, cy, R * 0.9, cx, cy, R * 1.22);
-    g.addColorStop(0, 'rgba(109,77,255,0.20)'); g.addColorStop(0.35, 'rgba(109,77,255,0.07)'); g.addColorStop(1, 'rgba(109,77,255,0)');
+    g.addColorStop(0, `rgba(${GLOW},0.20)`); g.addColorStop(0.35, `rgba(${GLOW},0.07)`); g.addColorStop(1, `rgba(${GLOW},0)`);
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.22, 0, 7); ctx.fill();
     // oceano
     g = ctx.createRadialGradient(cx - R * 0.45, cy - R * 0.4, R * 0.1, cx, cy, R);
-    g.addColorStop(0, '#171a2a'); g.addColorStop(0.7, '#0c0e17'); g.addColorStop(1, '#090a10');
+    g.addColorStop(0, SEA[0]); g.addColorStop(0.7, SEA[1]); g.addColorStop(1, SEA[2]);
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
     // borda iluminada
-    ctx.strokeStyle = 'rgba(155,135,255,0.28)'; ctx.lineWidth = 1.2 * dpr; ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI * 0.75, Math.PI * 1.75); ctx.stroke();
+    ctx.strokeStyle = `rgba(${GLOW},0.32)`; ctx.lineWidth = 1.2 * dpr; ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI * 0.75, Math.PI * 1.75); ctx.stroke();
 
     // terra
     for (const b of bucket) b.length = 0;
@@ -103,7 +105,7 @@
     for (let b = 0; b < LV; b++) {
       const arr = bucket[b]; if (!arr.length) continue;
       const k = (b + 1) / LV;
-      ctx.fillStyle = `rgba(${190 + 40 * k | 0},${196 + 38 * k | 0},${222 + 26 * k | 0},${0.18 + 0.8 * k})`;
+      ctx.fillStyle = `rgba(${LANDC[0] - 12 + 40 * k | 0},${LANDC[1] - 12 + 40 * k | 0},${LANDC[2] - 12 + 30 * k | 0},${0.18 + 0.8 * k})`;
       ctx.beginPath();
       for (let i = 0; i < arr.length; i += 3) { const s = arr[i + 2]; ctx.rect(arr[i] - s / 2, arr[i + 1] - s / 2, s, s); }
       ctx.fill();
@@ -115,7 +117,7 @@
       const tw = reduce ? 1 : 0.75 + 0.25 * Math.sin(t / 700 + p.seed * 40);
       const a = Math.min(1, p.lit * tw * Math.min(1, v.z * 2));
       const s = (1.2 + p.lit * 1.6) * dpr * (0.6 + 0.6 * v.z);
-      ctx.fillStyle = `rgba(255,226,180,${a})`;
+      ctx.fillStyle = `rgba(${CITY},${a})`;
       ctx.fillRect(cx + v.x * R - s / 2, cy - v.y * R - s / 2, s, s);
     }
     // pinos no Brasil
@@ -124,7 +126,7 @@
       const v = view(c.v); if (v.z <= 0.1) continue;
       const x = cx + v.x * R, y = cy - v.y * R;
       g = ctx.createRadialGradient(x, y, 0, x, y, 14 * dpr * c.w);
-      g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.25, 'rgba(210,200,255,0.55)'); g.addColorStop(1, 'rgba(109,77,255,0)');
+      g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.25, `rgba(${GLOW},0.55)`); g.addColorStop(1, `rgba(${GLOW},0)`);
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 14 * dpr * c.w, 0, 7); ctx.fill();
     }
     // arcos
@@ -139,7 +141,8 @@
         const v = view(arcPoint(A, uu));
         const P = { x: cx + v.x * R, y: cy - v.y * R, hid: occluded(v) };
         if (prev && !P.hid && !prev.hid) {
-          ctx.strokeStyle = `rgba(${A.col},${(s / STEPS) * 0.95})`; ctx.lineWidth = (0.6 + 1.3 * (s / STEPS)) * dpr;
+          const edge = Math.max(0, Math.min(1, (1.36 - Math.hypot(v.x, v.y)) / 0.22));
+          ctx.strokeStyle = `rgba(${A.col},${(s / STEPS) * 0.95 * edge})`; ctx.lineWidth = (0.6 + 1.3 * (s / STEPS)) * dpr;
           ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(P.x, P.y); ctx.stroke();
         }
         prev = P;
