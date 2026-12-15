@@ -19,12 +19,13 @@ export const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e |
 export const normEmail = (e) => String(e || '').trim().toLowerCase();
 
 export const SESSION_DAYS = 14;
-export const sessionValue = (uid, ws) => sign(`u:${uid}:${ws}:${Date.now() + SESSION_DAYS * 864e5}`);
+// gen = users.session_gen: trocar a senha ou "sair de todos os aparelhos" aumenta o número e derruba os cookies antigos
+export const sessionValue = (uid, ws, gen = 0) => sign(`u:${uid}:${ws}:${Date.now() + SESSION_DAYS * 864e5}:${gen}`);
 // { uid, ws } ou null
 export function readSession(req) {
   const v = unsign(parseCookies(req).sess);
   if (!v) return null;
-  const [k, uid, ws, exp] = v.split(':');
+  const [k, uid, ws, exp, gen] = v.split(':');
   if (k !== 'u' || !(Number(exp) > Date.now())) return null;
-  return { uid: Number(uid), ws: Number(ws) };
+  return { uid: Number(uid), ws: Number(ws), gen: Number(gen) || 0 };
 }

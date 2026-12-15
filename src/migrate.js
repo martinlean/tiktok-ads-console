@@ -94,6 +94,14 @@ CREATE TABLE IF NOT EXISTS media (
 );
 CREATE INDEX IF NOT EXISTS media_ws ON media(workspace_id, id DESC);`,
   },
+  {
+    v: 4,
+    sql: `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_gen int NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  key text PRIMARY KEY, n int NOT NULL DEFAULT 0, until timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
+);`,
+  },
 ];
 
 let done = null;

@@ -622,6 +622,57 @@ try {
   assert.ok(!(await http('GET', '/api/videos')).some((v) => v.url === mv.url));
   ok('mídia: foto e vídeo vão para a pasta do cliente, link de fora recusado, cliente não vê nem apaga a mídia de outro nem registra arquivo na pasta alheia, cota do plano (Start 5 GB), apagar tira do criativo');
 
+  step('Segurança');
+  {
+    const raw = (method, path, { body, headers = {} } = {}) => fetch(BASE + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+    // cabeçalhos
+    const h = (await raw('GET', '/app')).headers;
+    assert.match(h.get('content-security-policy') || '', /script-src 'self'(;|$)/);
+    assert.match(h.get('content-security-policy') || '', /frame-ancestors 'none'/);
+    assert.equal(h.get('x-frame-options'), 'DENY'); assert.equal(h.get('x-content-type-options'), 'nosniff');
+    assert.ok(h.get('referrer-policy')); assert.ok(h.get('permissions-policy'));
+    // o painel não tem script embutido (a CSP bloquearia)
+    const appJs = await (await raw('GET', '/app/app.js')).text();
+    assert.ok(!/\son[a-z]+="/.test(appJs), 'app.js sem on*= embutido');
+    assert.ok(!/<script>/.test(await (await raw('GET', '/app')).text()));
+    // pedido de outro site
+    const ck = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ');
+    assert.equal((await raw('POST', '/api/catalogs', { body: { name: 'x' }, headers: { cookie: ck, origin: 'https://site-malicioso.com' } })).status, 403);
+    assert.equal((await raw('POST', '/api/login', { body: { email: 'a@b.com', password: 'x' }, headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
+    assert.notEqual((await raw('GET', '/api/me', { headers: { cookie: ck, origin: 'https://site-malicioso.com' } })).status, 403, 'leitura não é barrada');
+    // limite de tentativas: por IP (5) e por e-mail (10, mesmo trocando de IP)
+    const tryLogin = (ip, email, pw = 'errada-123') => raw('POST', '/api/login', { body: { email, password: pw }, headers: { 'x-real-ip': ip } });
+    for (let i = 0; i < 5; i++) assert.equal((await tryLogin('10.9.0.1', `ninguem${i}@x.com`)).status, 401);
+    const blocked = await tryLogin('10.9.0.1', 'outro@x.com');
+    assert.equal(blocked.status, 429); assert.match((await blocked.json()).error, /espere/);
+    assert.equal((await tryLogin('10.9.0.2', 'outro@x.com')).status, 401, 'outro IP segue livre');
+    for (let i = 0; i < 10; i++) { const st = (await tryLogin(`10.8.0.${i}`, 'cliente@b.com')).status; assert.equal(st, 401); }
+    assert.equal((await tryLogin('10.8.1.1', 'cliente@b.com', 'senha-do-b-1')).status, 429, 'e-mail travado mesmo com a senha certa');
+    await q("DELETE FROM auth_attempts WHERE key LIKE 'em:cliente@b.com'");
+    // trocar a senha derruba as outras sessões; a atual continua
+    const jarOld = {}, jarNew = {};
+    await as(jarOld, () => http('POST', '/api/login', { email: 'cliente@b.com', password: 'senha-do-b-1' }));
+    await as(jarNew, async () => {
+      await http('POST', '/api/login', { email: 'cliente@b.com', password: 'senha-do-b-1' });
+      await http('PUT', '/api/account', { password: 'senha-do-b-1', new_password: 'senha-nova-b-2' });
+      assert.equal((await http('GET', '/api/me')).user.email, 'cliente@b.com');
+    });
+    await as(jarOld, async () => { assert.equal((await http('GET', '/api/me')).user, null); await assert.rejects(http('GET', '/api/catalogs'), /401/); });
+    // sair de todos os aparelhos
+    await as(jarNew, async () => { await http('POST', '/api/logout-all'); });
+    await as(jarNew, async () => { await http('POST', '/api/login', { email: 'cliente@b.com', password: 'senha-nova-b-2' }); });
+    const jarStale = { ...jarNew };
+    await as(jarNew, () => http('POST', '/api/logout-all'));
+    await as(jarStale, async () => { assert.equal((await http('GET', '/api/me')).user, null); await assert.rejects(http('GET', '/api/catalogs'), /401/); });
+    // webhook com segredo inexistente / errado
+    assert.equal((await raw('POST', '/webhooks/hubpay/undefined', { body: { event: 'purchase.completed' } })).status, 401);
+    assert.equal((await raw('POST', '/webhooks/hubpay/', { body: {} })).status === 200, false);
+    // erro interno não vaza detalhe do banco
+    const bad = await raw('GET', '/api/catalogs/%27%3B%20select', { headers: { cookie: ck } });
+    assert.ok(!/syntax|relation|column/i.test(await bad.text()));
+  }
+  ok('cabeçalhos (CSP sem script embutido, sem iframe, nosniff), pedido de outro site barrado, limite de tentativas por IP e por e-mail guardado no banco, trocar senha e "sair de todos" derrubam sessões, webhook sem segredo recusado, erro interno sem detalhe');
+
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);
   ok('rotas do painel respondem');

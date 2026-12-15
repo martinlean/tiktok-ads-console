@@ -46,8 +46,8 @@ async function loadCtx(req) {
   }
   const s = readSession(req);
   if (!s) return null;
-  const u = await one('SELECT id, email, name, is_admin, workspace_id FROM users WHERE id=$1', [s.uid]);
-  if (!u) return null;
+  const u = await one('SELECT id, email, name, is_admin, workspace_id, session_gen FROM users WHERE id=$1', [s.uid]);
+  if (!u || (u.session_gen || 0) !== s.gen) return null;
   // o admin do SaaS pode abrir o espaço de um cliente; os demais só o próprio
   const wsId = u.is_admin ? s.ws : u.workspace_id;
   const w = await one('SELECT * FROM workspaces WHERE id=$1', [wsId]);
@@ -57,29 +57,46 @@ async function loadCtx(req) {
 }
 const superAdmin = async (req) => { const c = await loadCtx(req); if (!c?.user?.is_admin) throw new HttpError(403, 'só para o administrador do console'); return c; };
 
-const failed = new Map();
-function throttle(req) {
-  const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket?.remoteAddress || '?';
-  const f = failed.get(ip) || { n: 0, until: 0 };
-  if (f.until > Date.now()) throw new HttpError(429, 'muitas tentativas; espere 1 minuto');
-  return { fail() { f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(ip, f); }, ok() { failed.delete(ip); } };
+// Limite de tentativas guardado no banco (vale para todas as instâncias da Vercel):
+// por IP, 5 erros travam 1 min; por e-mail, 10 erros travam 15 min (contra quem troca de IP)
+export const clientIp = (req) => String(req.headers['x-real-ip'] || req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '?').split(',')[0].trim();
+async function throttle(req, email) {
+  const keys = [[`ip:${clientIp(req)}`, 5, 60], ...(email ? [[`em:${normEmail(email)}`, 10, 900]] : [])];
+  const rows = await all('SELECT key, until FROM auth_attempts WHERE key = ANY($1) AND until > now()', [keys.map((k) => k[0])]);
+  if (rows.length) {
+    const secs = Math.max(...rows.map((r) => Math.ceil((new Date(r.until) - Date.now()) / 1000)));
+    throw new HttpError(429, `muitas tentativas; espere ${secs > 90 ? `${Math.ceil(secs / 60)} minutos` : `${secs} segundos`}`);
+  }
+  return {
+    async fail() {
+      for (const [k, max, secs] of keys) {
+        await q(`INSERT INTO auth_attempts(key, n, updated_at) VALUES ($1, 1, now())
+          ON CONFLICT (key) DO UPDATE SET n = CASE WHEN auth_attempts.updated_at < now() - interval '30 minutes' THEN 1 ELSE auth_attempts.n + 1 END, updated_at = now()`, [k]);
+        await q(`UPDATE auth_attempts SET until = now() + ($2 || ' seconds')::interval, n = 0 WHERE key=$1 AND n >= $3`, [k, String(secs), max]);
+      }
+    },
+    async ok() { await q('DELETE FROM auth_attempts WHERE key = ANY($1)', [keys.map((k) => k[0])]); },
+  };
 }
-const startSession = (res, uid, wsId) => setCookie(res, 'sess', sessionValue(uid, wsId), { maxAge: SESSION_DAYS * 86400, secure: secure() });
+const startSession = async (res, uid, wsId) => {
+  const u = await one('SELECT session_gen FROM users WHERE id=$1', [uid]);
+  setCookie(res, 'sess', sessionValue(uid, wsId, u?.session_gen || 0), { maxAge: SESSION_DAYS * 86400, secure: secure() });
+};
 
 r.on('POST', '/api/login', async (req, res) => {
-  const t = throttle(req);
   const { email, password } = await readBody(req);
+  const t = await throttle(req, validEmail(email) ? email : null);
   const u = validEmail(email) ? await one('SELECT * FROM users WHERE email=$1', [normEmail(email)]) : null;
-  if (!u || !password || !checkPassword(password, u.pass_hash)) { t.fail(); throw new HttpError(401, 'e-mail ou senha incorretos'); }
-  t.ok();
+  if (!u || !password || !checkPassword(password, u.pass_hash)) { await t.fail(); throw new HttpError(401, 'e-mail ou senha incorretos'); }
+  await t.ok();
   await q('UPDATE users SET last_login_at=now() WHERE id=$1', [u.id]);
-  startSession(res, u.id, u.workspace_id);
+  await startSession(res, u.id, u.workspace_id);
   send(res, 200, { ok: true });
 }, { public: true });
 
 // Criar conta: novo cliente com 7 dias grátis (limites do Pro)
 r.on('POST', '/api/signup', async (req, res) => {
-  const t = throttle(req);
+  const t = await throttle(req);
   const b = await readBody(req);
   const email = normEmail(b.email);
   const name = String(b.name || '').trim().slice(0, 80);
@@ -87,17 +104,24 @@ r.on('POST', '/api/signup', async (req, res) => {
   if (!name) throw new HttpError(400, 'informe seu nome');
   if (!validEmail(email)) throw new HttpError(400, 'e-mail inválido');
   if (String(b.password || '').length < 8) throw new HttpError(400, 'a senha precisa ter 8 caracteres ou mais');
-  if (await one('SELECT 1 FROM users WHERE email=$1', [email])) { t.fail(); throw new HttpError(409, 'já existe uma conta com esse e-mail: entre com ela'); }
+  if (await one('SELECT 1 FROM users WHERE email=$1', [email])) { await t.fail(); throw new HttpError(409, 'já existe uma conta com esse e-mail: entre com ela'); }
   const w = await one(`INSERT INTO workspaces(name, plan, trial_ends_at) VALUES ($1, 'trial', now() + ($2 || ' days')::interval) RETURNING *`, [company, String(TRIAL_DAYS)]);
   const u = await one('INSERT INTO users(email, name, pass_hash, workspace_id, last_login_at) VALUES ($1,$2,$3,$4, now()) RETURNING id', [email, name, hashPassword(b.password), w.id]);
   const applied = await applyPendingFor(email, w.id);
   await withWs(w.id, () => logEvent('info', 'conta', `conta criada por ${email}${applied ? ` (${applied} pagamento(s) aplicados)` : ''}`));
-  t.ok();
-  startSession(res, u.id, w.id);
+  await t.ok();
+  await startSession(res, u.id, w.id);
   send(res, 200, { ok: true });
 }, { public: true });
 
 r.on('POST', '/api/logout', (req, res) => { setCookie(res, 'sess', '', { maxAge: 0, secure: secure() }); send(res, 200, { ok: true }); }, { public: true });
+r.on('POST', '/api/logout-all', async (req, res) => {
+  const c = await loadCtx(req);
+  if (!c?.user) throw new HttpError(401, 'entre no painel');
+  await q('UPDATE users SET session_gen=session_gen+1 WHERE id=$1', [c.user.id]);
+  setCookie(res, 'sess', '', { maxAge: 0, secure: secure() });
+  send(res, 200, { ok: true });
+}, { public: true, open: true });
 r.on('GET', '/api/me', async (req, res) => {
   const c = await loadCtx(req);
   if (!c?.user) return send(res, 200, { admin: false, user: null });
@@ -123,7 +147,8 @@ r.on('PUT', '/api/account', async (req, res) => {
     const u = await one('SELECT pass_hash FROM users WHERE id=$1', [c.user.id]);
     if (!checkPassword(b.password || '', u.pass_hash)) throw new HttpError(400, 'senha atual incorreta');
     if (String(b.new_password).length < 8) throw new HttpError(400, 'a nova senha precisa ter 8 caracteres ou mais');
-    await q('UPDATE users SET pass_hash=$2 WHERE id=$1', [c.user.id, hashPassword(b.new_password)]);
+    await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1 WHERE id=$1', [c.user.id, hashPassword(b.new_password)]);
+    await startSession(res, c.user.id, c.workspace.id);
   }
   send(res, 200, { ok: true });
 }, { public: true, open: true });
@@ -159,7 +184,7 @@ r.on('GET', '/api/plans', async (req, res) => send(res, 200, (await getPlans()).
 // Webhook da HubPay: venda aprovada/reembolsada de um plano do console
 r.on('POST', '/webhooks/hubpay/:secret', async (req, res, p) => {
   const b = await billingConfig();
-  if (!safeEqual(p.secret, b.webhook_secret)) throw new HttpError(401, 'segredo inválido');
+  if (!b.webhook_secret || !safeEqual(p.secret, b.webhook_secret)) throw new HttpError(401, 'segredo inválido');
   const body = await readBody(req);
   // Pix gerado pelo console: confirma perguntando à HubPay (o corpo do aviso não basta)
   const fromApi = await chargeFromWebhook(body);
@@ -210,13 +235,13 @@ r.on('POST', '/api/admin/workspaces/:id/enter', async (req, res, p) => {
   const c = await superAdmin(req);
   const w = await one('SELECT id FROM workspaces WHERE id=$1', [p.id]);
   if (!w) throw new HttpError(404, 'cliente não encontrado');
-  startSession(res, c.user.id, w.id);
+  await startSession(res, c.user.id, w.id);
   send(res, 200, { ok: true });
 }, { open: true });
 r.on('POST', '/api/admin/users/:id/password', async (req, res, p) => {
   await superAdmin(req);
   const pw = randomId(9);
-  const r2 = await q('UPDATE users SET pass_hash=$2 WHERE id=$1', [p.id, hashPassword(pw)]);
+  const r2 = await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1 WHERE id=$1', [p.id, hashPassword(pw)]);
   if (!r2.rowCount) throw new HttpError(404, 'usuário não encontrado');
   send(res, 200, { password: pw });
 }, { open: true });
@@ -552,7 +577,7 @@ r.on('POST', '/webhooks/sales/:key', async (req, res, p) => {
   for (const row of rows) for (const x of row.value?.list || []) {
     if (x.key !== p.key) continue;
     known = true;
-    if (given && safeEqual(given, x.secret)) { g = x; wsId = row.workspace_id; }
+    if (given && x.secret && safeEqual(given, x.secret)) { g = x; wsId = row.workspace_id; }
   }
   if (!known) throw new HttpError(404, 'gateway não cadastrado');
   if (!g) throw new HttpError(401, 'segredo inválido');
@@ -619,10 +644,39 @@ export function restoreUrl(req) {
   req.url = `/${p.replace(/^\/+/, '')}${qs ? `?${qs}` : ''}`;
 }
 
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:", "media-src 'self' blob: https:", "font-src 'self'",
+  "connect-src 'self' https://vercel.com https://*.public.blob.vercel-storage.com",
+  "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
+].join('; ');
+function securityHeaders(res) {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+}
+// Pedido que muda dados vindo de outro site é recusado (o cookie já é SameSite=Lax; isto é a segunda tranca)
+export function crossSite(req, pathname) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || !pathname.startsWith('/api/')) return false;
+  const origin = req.headers.origin;
+  if (origin) {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+    try { return new URL(origin).host.toLowerCase() !== host; } catch { return true; }
+  }
+  return req.headers['sec-fetch-site'] === 'cross-site';
+}
+const internalError = (e) => !e.status && (e.severity || /^[0-9A-Z]{5}$/.test(String(e.code || '')) || /ECONN|ETIMEDOUT|relation |column |syntax error|password authentication/i.test(String(e.message)));
+
 export async function handler(req, res) {
   restoreUrl(req);
   const url = new URL(req.url, 'http://x');
+  securityHeaders(res);
   try {
+    if (crossSite(req, url.pathname)) throw new HttpError(403, 'pedido de outro site recusado');
     const m = r.match(req.method, url.pathname);
     if (!m) throw new HttpError(404, `não encontrado: ${url.pathname}`);
     if (/^\/(api|webhooks|mcp|feeds|tiktok)\b/.test(url.pathname)) await ensureMigrated();
@@ -638,6 +692,7 @@ export async function handler(req, res) {
   } catch (e) {
     const status = e.status || 500;
     if (status >= 500) console.error(req.method, url.pathname, e);
+    if (internalError(e)) e.message = 'erro interno; tente de novo em instantes';
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/') || url.pathname.startsWith('/mcp')) send(res, status, { error: e.message });
     else send(res, status, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app/site.css"><main class="doc"><h1>${status}</h1><p>${String(e.message).replace(/</g, '&lt;')}</p></main>`);
   }

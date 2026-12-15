@@ -593,7 +593,7 @@ ROUTES.lote = async (id) => {
 const GCAT = {};
 const googleCats = () => (GCAT.v ||= api('GET', '/api/catalogs/google-categories'));
 const thumbStack = (imgs = []) => `<div class="stack">${[0, 1, 2].map((i) => imgs[i]
-  ? `<span class="th" style="--i:${i}"><img src="${esc(imgs[i])}" alt="" loading="lazy" onerror="this.remove()"></span>`
+  ? `<span class="th" style="--i:${i}"><img src="${esc(imgs[i])}" alt="" loading="lazy" data-err="remove"></span>`
   : `<span class="th ph" style="--i:${i}">${ic('package')}</span>`).join('')}</div>`;
 
 ROUTES.catalogos = async (arg) => {
@@ -681,15 +681,15 @@ async function catalogPage(id) {
       <div class="push"><div class="seg" title="modo de exibição"><button class="btn sm icon ${st.grid ? 'primary' : ''}" data-v="1" aria-label="grade">${ic('painel')}</button><button class="btn sm icon ${st.grid ? '' : 'primary'}" data-v="0" aria-label="lista">${ic('menu')}</button></div>
       <button class="btn sm primary" id="padd">${ic('plus')}Produto</button></div></div>
     ${list.items.length ? (st.grid ? `<div class="pgrid">${list.items.map((p) => { const d = p.data, w = why(p); return `<div class="pcard ${p.valid ? '' : 'bad'}" data-edit="${esc(p.sku_id)}" tabindex="0">
-        <label class="pc-check" onclick="event.stopPropagation()"><input type="checkbox" data-sku="${esc(p.sku_id)}"></label>
-        <div class="pc-img">${d.image_link ? `<img src="${esc(d.image_link)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'pc-noimg',textContent:'sem imagem'}))">` : '<span class="pc-noimg">sem imagem</span>'}</div>
+        <label class="pc-check" data-stop><input type="checkbox" data-sku="${esc(p.sku_id)}"></label>
+        <div class="pc-img">${d.image_link ? `<img src="${esc(d.image_link)}" alt="" loading="lazy" data-err="noimg">` : '<span class="pc-noimg">sem imagem</span>'}</div>
         <div class="pc-body"><span class="pc-title">${esc(d.title || '(sem título)')}</span><span class="pc-price">${price(d)}</span>
           <span class="small faint mono">${esc(p.sku_id)}</span>
           <div class="pc-tags">${okTag(p)}${local ? '' : rvTag(p)}</div>
           ${w.length ? `<span class="small ${p.review_status === 'rejected' ? 'err-t' : 'muted'} pc-why" title="${esc(w.join('\n'))}">${esc(w[0])}</span>` : ''}</div></div>`; }).join('')}</div>`
       : `<table><thead><tr><th><input type="checkbox" id="pall"></th><th></th><th>SKU</th><th>Produto</th><th class="n">Preço</th><th>Estoque</th><th>Situação</th>${local ? '' : '<th>Aprovação TikTok</th>'}</tr></thead><tbody>
       ${list.items.map((p) => `<tr><td><input type="checkbox" data-sku="${esc(p.sku_id)}"></td>
-        <td>${p.data.image_link ? `<img class="thumb" src="${esc(p.data.image_link)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : ''}</td>
+        <td>${p.data.image_link ? `<img class="thumb" src="${esc(p.data.image_link)}" alt="" loading="lazy" data-err="hide">` : ''}</td>
         <td class="mono">${esc(p.sku_id)}</td><td><a href="#" data-edit="${esc(p.sku_id)}">${esc(p.data.title || '(sem título)')}</a>${p.data.brand ? `<div class="small muted">${esc(p.data.brand)}</div>` : ''}</td>
         <td class="n">${price(p.data)}</td><td class="small">${esc(p.data.availability || '')}</td><td>${okTag(p)}${p.valid ? '' : `<div class="small err-t">${esc(p.issues?.errors?.[0] || '')}</div>`}</td>
         ${local ? '' : `<td class="small">${rvTag(p)}${why(p).length ? `<div class="small muted" style="max-width:320px">${why(p).slice(0, 2).map(esc).join('<br>')}</div>` : ''}</td>`}</tr>`).join('')}</tbody></table>`)
@@ -777,7 +777,7 @@ async function catalogPage(id) {
     $('#review2') && ($('#review2').onclick = (e) => run(e.target, doReview));
     $('#padd').onclick = () => productEditor(null);
     $$('[data-edit]').forEach((a) => {
-      const openIt = (ev) => { ev.preventDefault(); productEditor(list.items.find((x) => x.sku_id === a.dataset.edit)); };
+      const openIt = (ev) => { if (ev.target.closest('[data-stop]')) return; ev.preventDefault(); productEditor(list.items.find((x) => x.sku_id === a.dataset.edit)); };
       a.onclick = openIt; a.onkeydown = (ev) => ev.key === 'Enter' && openIt(ev);
     });
   }
@@ -866,7 +866,7 @@ async function catalogPage(id) {
       const input = k === 'description' ? `<textarea data-k="${k}" style="font-family:inherit;min-height:84px">${esc(val)}</textarea>`
         : `<input data-k="${k}" value="${esc(val)}" ${k === 'sku_id' && p ? 'readonly' : ''} ${k === 'google_product_category' ? `list="gcats" placeholder="${esc(cat.google_category ? `herda: ${cat.google_category}` : 'ex.: 201 ou Relógios')}"` : ''}>`;
       return `<label class="${['description', 'title', 'link', 'image_link', 'additional_image_link', 'google_product_category'].includes(k) ? 'full' : ''}">${k}${f.req ? ' *' : ''}${input}${f.help ? `<span class="muted small">${esc(f.help)}</span>` : ''}</label>`; };
-    drawer(p ? esc(data.title || p.sku_id) : 'Novo produto', `${p?.data?.image_link ? `<img class="dr-img" src="${esc(p.data.image_link)}" alt="" onerror="this.remove()">` : ''}
+    drawer(p ? esc(data.title || p.sku_id) : 'Novo produto', `${p?.data?.image_link ? `<img class="dr-img" src="${esc(p.data.image_link)}" alt="" data-err="remove">` : ''}
       ${p && !p.valid ? `<div class="banner">${esc(p.issues.errors.join(' · '))}</div>` : ''}
       ${p && why(p).length ? `<div class="banner info">${why(p).map(esc).join('<br>')}</div>` : ''}
       <datalist id="gcats">${cats.map((c) => `<option value="${c.id}">${esc(c.label)} — ${esc(c.path)}</option>`).join('')}</datalist>
@@ -894,7 +894,7 @@ async function catalogPage(id) {
 const FIELDS_CACHE = {};
 /* ---------------- Mídia (fotos e vídeos guardados no console) ---------------- */
 const MB = 1048576;
-const fmtBytes = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const fmtBytes = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : (b > 0 ? `${Math.max(1, Math.round(b / 1024))} KB` : "0 KB"));
 const fmtDur = (d) => (d ? `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : '');
 let blobPut = null;
 const putBlob = async (...a) => { blobPut ||= (await import('/app/blob-client.js')).put; return blobPut(...a); };
@@ -1014,7 +1014,7 @@ function bindMediaFields(root, titleOf) {
     const paint = () => {
       const urls = list();
       prev.innerHTML = urls.map((u, i) => kind === 'video' ? `<video src="${esc(u)}" muted playsinline controls preload="metadata"></video>`
-        : `<figure><img src="${esc(u)}" alt="" loading="lazy" onerror="this.style.opacity=.25">${multi ? `<button type="button" class="x" data-rm="${i}" aria-label="Tirar">${ic('x')}</button>` : ''}</figure>`).join('');
+        : `<figure><img src="${esc(u)}" alt="" loading="lazy" data-err="fade">${multi ? `<button type="button" class="x" data-rm="${i}" aria-label="Tirar">${ic('x')}</button>` : ''}</figure>`).join('');
       prev.hidden = !urls.length; clear.hidden = !urls.length || multi;
       drop.classList.toggle('has', urls.length > 0 && !multi);
       $$('[data-rm]', prev).forEach((b) => (b.onclick = () => { const u = list(); u.splice(Number(b.dataset.rm), 1); input.value = u.join(','); paint(); }));
@@ -1057,7 +1057,7 @@ ROUTES.midia = async () => {
     <input type="file" id="mfile" multiple hidden accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.mov,.m4v"><div class="vup-bar" hidden><i></i></div><span class="muted small" id="mmsg"></span></div>
   <div class="toolbar"><div class="seg">${[['', 'Tudo'], ['image', 'Fotos'], ['video', 'Vídeos']].map(([k, l]) => `<button class="btn sm ${st.kind === k ? 'primary' : ''}" data-kf="${k}">${l}</button>`).join('')}</div>
     <div class="search">${ic('search')}<input id="mq" placeholder="Buscar pelo nome" value="${esc(st.q)}"></div>
-    <div class="use mini push"><div class="use-h"><span>Espaço usado</span><b>${fmtBytes(r.used_bytes)}${r.quota_bytes < 1e15 ? ` <small>de ${fmtBytes(r.quota_bytes)}</small>` : ''}</b></div><div class="meter ${pct >= 90 ? 'hot' : ''}"><i style="width:${pct}%"></i></div></div></div>
+    <div class="use mini push"><div class="use-h"><span>Espaço usado</span><b>${fmtBytes(r.used_bytes)}${r.quota_bytes < 1e15 ? ` <small>de ${fmtBytes(r.quota_bytes)}</small>` : ' <small>· sem limite</small>'}</b></div><div class="meter ${pct >= 90 ? 'hot' : ''}"><i style="width:${pct}%"></i></div></div></div>
   ${r.items.length ? `<div class="mgrid">${r.items.map((m) => mediaCard(m)).join('')}</div>` : emptyState('image', 'Sua mídia está vazia', 'Envie as fotos e os vídeos dos produtos. Depois é só escolher no editor do produto: o link entra sozinho no catálogo.')}`;
   const dz = $('#mdz'), fi = $('#mfile'), bar = $('.vup-bar', dz), fill = $('.vup-bar i', dz), msg = $('#mmsg');
   const send = async (files) => {
@@ -1159,7 +1159,9 @@ ROUTES.ajustes = async () => {
     <label>E-mail<input value="${esc(ME.user.email)}" disabled></label><label>&nbsp;<button class="btn primary" id="acSave">Salvar</button></label></div>
     <h3 class="sub-h">Trocar senha</h3><div class="form" style="grid-template-columns:1fr 1fr">
     <label>Senha atual<input type="password" id="pw0" autocomplete="current-password"></label><label>Nova senha (8+)<input type="password" id="pw1" autocomplete="new-password"></label>
-    <label>&nbsp;<button class="btn" id="pwSave">${ic('lock')}Trocar senha</button></label></div></div>
+    <label>&nbsp;<button class="btn" id="pwSave">${ic('lock')}Trocar senha</button></label></div>
+    <h3 class="sub-h">Sessões</h3><p class="muted small">Trocar a senha já desconecta os outros aparelhos. Se esqueceu o painel aberto em outro computador, use o botão.</p>
+    <button class="btn ghost" id="outAll">Sair de todos os aparelhos</button></div>
   <div class="card"><h2>Conector do Claude (MCP)</h2><p class="muted small">Cole este link em Claude → Configurações → Conectores → Adicionar conector personalizado. O Claude passa a operar este console (catálogos, lotes, planilhas). Quem tem o link tem acesso: não compartilhe.</p>
     ${!mcp.enabled ? `<div class="banner">Disponível nos planos Pro e Escala. <a href="#assinatura">Ver planos</a></div>` : mcp.url ? `<div class="copybox"><span class="mono">${esc(mcp.url)}</span><button class="btn sm" data-copy="${esc(mcp.url)}">${ic('copy')}Copiar</button></div><div class="row" style="margin-top:10px"><button class="btn sm ghost" id="mcpNew">${ic('refresh')}Gerar link novo</button></div>` : `<button class="btn primary" id="mcpNew">${ic('link')}Gerar link do conector</button>`}</div></div>
   ${ME.user.is_admin ? `<div class="card"><h2>Situação do servidor</h2>
@@ -1181,6 +1183,7 @@ ROUTES.ajustes = async () => {
   <div class="card"><h2>Registro</h2>${logs.length ? `<table><tbody>${logs.map((l) => `<tr><td class="small" style="white-space:nowrap">${when(l.at)}</td><td><span class="tag ${l.level === 'error' ? 'err' : l.level === 'warn' ? 'warn' : ''}">${esc(l.source)}</span></td><td class="small">${esc(l.message)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Vazio.</div>'}</div>`;
   $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
   $('#acSave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/account', { name: $('#acName').value, company: $('#acCo').value }); ME = await api('GET', '/api/me'); toast('Salvo'); });
+  $('#outAll').onclick = (e) => confirm('Desconectar este e todos os outros aparelhos?') && run(e.target, async () => { await api('POST', '/api/logout-all'); location.reload(); });
   $('#pwSave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/account', { password: $('#pw0').value, new_password: $('#pw1').value }); $('#pw0').value = $('#pw1').value = ''; toast('Senha trocada'); });
   if ($('#mcpNew')) $('#mcpNew').onclick = (e) => (!mcp.url || confirm('O link atual para de funcionar. Gerar outro?')) && run(e.target, async () => { await api('POST', '/api/mcp/rotate'); route(); });
   $('#tgsave').onclick = (e) => run(e.target, async () => { await api('PUT', '/api/settings', { telegram: { chat_id: $('#tgchat').value.trim(), enabled: $('#tgon').checked } }); toast('Salvo'); });
@@ -1355,3 +1358,12 @@ ROUTES.admin = async (arg) => {
 };
 
 start().catch((e) => { document.body.innerHTML = `<div class="card" style="margin:40px">Erro: ${esc(e.message)}</div>`; });
+
+// Sem atributos on*= no HTML (a CSP não permite script embutido): erros de imagem e cliques tratados aqui
+document.addEventListener('error', (e) => {
+  const el = e.target; const k = el?.dataset?.err; if (!k) return;
+  if (k === 'remove') el.remove();
+  else if (k === 'hide') el.style.visibility = 'hidden';
+  else if (k === 'fade') el.style.opacity = '.25';
+  else if (k === 'noimg') el.replaceWith(Object.assign(document.createElement('span'), { className: 'pc-noimg', textContent: 'sem imagem' }));
+}, true);
