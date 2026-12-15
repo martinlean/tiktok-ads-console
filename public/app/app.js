@@ -11,6 +11,11 @@ const localDay = (ms = Date.now()) => new Date(ms - new Date(ms).getTimezoneOffs
 const today = () => STATUS?.today || localDay();
 const daysBefore = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
 
+// Ícones Lucide (ISC), só os usados
+const ICONS = {"painel": "<rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\" /> <rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\" />", "conexoes": "<path d=\"M12 22v-5\" /> <path d=\"M15 8V2\" /> <path d=\"M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z\" /> <path d=\"M9 8V2\" />", "criativos": "<path d=\"m12.296 3.464 3.02 3.956\" /> <path d=\"M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z\" /> <path d=\"M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" /> <path d=\"m6.18 5.276 3.1 3.899\" />", "modelos": "<rect width=\"18\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"9\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" /> <rect width=\"5\" height=\"7\" x=\"16\" y=\"14\" rx=\"1\" />", "massa": "<path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5\" /> <path d=\"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09\" /> <path d=\"M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z\" /> <path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05\" />", "catalogos": "<path d=\"M16 10a4 4 0 0 1-8 0\" /> <path d=\"M3.103 6.034h17.794\" /> <path d=\"M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z\" />", "vendas": "<path d=\"M12 17V7\" /> <path d=\"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8\" /> <path d=\"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z\" />", "regras": "<path d=\"M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z\" />", "ajustes": "<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" />", "logout": "<path d=\"m16 17 5-5-5-5\" /> <path d=\"M21 12H9\" /> <path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\" />", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />", "plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />", "download": "<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />", "copy": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\" /> <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />", "refresh": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" /> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" /> <path d=\"M8 16H3v5\" />", "trash": "<path d=\"M10 11v6\" /> <path d=\"M14 11v6\" /> <path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\" /> <path d=\"M3 6h18\" /> <path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\" />", "check": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m16 9-5.5 5.5L8 12\" />", "alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />", "error": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m15 9-6 6\" /> <path d=\"m9 9 6 6\" />", "clock": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 6v6l4 2\" />", "external": "<path d=\"M15 3h6v6\" /> <path d=\"M10 14 21 3\" /> <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\" />", "search": "<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />", "wallet": "<path d=\"M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1\" /> <path d=\"M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4\" />", "cart": "<path d=\"m2.05 2.05 1.099-.028a1 1 0 0 1 1.008.815l2.69 14.347A1 1 0 0 0 7.83 18H18\" /> <path d=\"M4.563 5h16.435a1 1 0 0 1 .981 1.204l-1.026 6.226A2 2 0 0 1 18.962 14H6.25\" /> <circle cx=\"18\" cy=\"20\" r=\"2\" /> <circle cx=\"8\" cy=\"20\" r=\"2\" />", "coins": "<path d=\"M13.744 17.736a6 6 0 1 1-7.48-7.48\" /> <path d=\"M15 6h1v4\" /> <path d=\"m6.134 14.768.866-.5 2 3.464\" /> <circle cx=\"16\" cy=\"8\" r=\"6\" />", "trending": "<path d=\"M16 7h6v6\" /> <path d=\"m22 7-8.5 8.5-5-5L2 17\" />", "percent": "<line x1=\"19\" x2=\"5\" y1=\"5\" y2=\"19\" /> <circle cx=\"6.5\" cy=\"6.5\" r=\"2.5\" /> <circle cx=\"17.5\" cy=\"17.5\" r=\"2.5\" />", "unlink": "<path d=\"m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13\" /> <path d=\"m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11\" /> <path d=\"M17 20v2\" /> <path d=\"M2 7h2\" /> <path d=\"M20 17h2\" /> <path d=\"M7 2v2\" />", "upload": "<path d=\"M12 3v12\" /> <path d=\"m17 8-5-5-5 5\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" />", "link": "<path d=\"m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13\" /> <path d=\"m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11\" /> <path d=\"m9 15 6-6\" />", "video": "<path d=\"m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5\" /> <rect x=\"2\" y=\"6\" width=\"14\" height=\"12\" rx=\"2\" />", "package": "<path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\" /> <path d=\"M12 22V12\" /> <polyline points=\"3.29 7 12 12 20.71 7\" /> <path d=\"m7.5 4.27 9 5.15\" />", "info": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 16v-4\" /> <path d=\"M12 8h.01\" />", "chevron": "<path d=\"m9 18 6-6-6-6\" />", "back": "<path d=\"m12 19-7-7 7-7\" /> <path d=\"M19 12H5\" />", "sparkles": "<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\" /> <path d=\"M20 2v4\" /> <path d=\"M22 4h-4\" /> <circle cx=\"4\" cy=\"20\" r=\"2\" />", "calendar": "<path d=\"M8 2v3\" /> <path d=\"M16 2v3\" /> <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" /> <path d=\"M3 9h18\" />", "lock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" /> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\" />", "play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\" />", "eye": "<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" />", "shield": "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\" /> <path d=\"m9 12 2 2 4-4\" />", "image": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\" /> <circle cx=\"9\" cy=\"9\" r=\"2\" /> <path d=\"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21\" />", "file": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" /> <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" /> <path d=\"M8 13h2\" /> <path d=\"M14 13h2\" /> <path d=\"M8 17h2\" /> <path d=\"M14 17h2\" />", "pause": "<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\" /> <rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\" />", "users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\" />"};
+const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const emptyState = (icon, title, text = '', action = '') => `<div class="empty"><div class="ico">${ic(icon, 'lg')}</div><b>${title}</b>${text ? `<p>${text}</p>` : ''}${action ? `<div style="margin-top:8px">${action}</div>` : ''}</div>`;
+
 let STATUS = null;
 const view = () => $('#view');
 
@@ -22,11 +27,14 @@ async function api(method, path, body) {
   return data;
 }
 function toast(text, ms = 3200) {
-  const t = document.createElement('div'); t.className = 'toast'; t.textContent = text; document.body.append(t); setTimeout(() => t.remove(), ms);
+  const bad = /^Erro/.test(text);
+  const t = document.createElement('div'); t.className = `toast${bad ? ' err' : ''}`; t.innerHTML = `${ic(bad ? 'error' : 'check')}<span></span>`; t.lastChild.textContent = text;
+  document.body.append(t); setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
 }
 async function run(btn, fn) {
-  const old = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Aguarde…'; }
-  try { return await fn(); } catch (e) { toast(`Erro: ${e.message}`, 6000); } finally { if (btn) { btn.disabled = false; btn.textContent = old; } }
+  const old = btn?.innerHTML, w = btn?.offsetWidth;
+  if (btn) { btn.disabled = true; btn.style.minWidth = `${w}px`; btn.innerHTML = '<span class="spin"></span>'; }
+  try { return await fn(); } catch (e) { toast(`Erro: ${e.message}`, 6000); } finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; btn.style.minWidth = ''; } }
 }
 async function download(method, path, body, filename) {
   const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -36,21 +44,32 @@ async function download(method, path, body, filename) {
 async function copy(text) { await navigator.clipboard.writeText(text); toast('Copiado'); }
 
 const NAV = [
-  ['painel', '◔', 'Painel'], ['conexoes', '⛓', 'Conexões'], ['criativos', '▶', 'Criativos'], ['modelos', '▤', 'Modelos'],
-  ['massa', '⇪', 'Subir em massa'], ['catalogos', '▦', 'Catálogos'], ['vendas', '$', 'Vendas'], ['regras', '⚙', 'Regras'], ['ajustes', '☰', 'Ajustes'],
+  ['Visão geral', [['painel', 'painel', 'Painel'], ['vendas', 'vendas', 'Vendas']]],
+  ['Anúncios', [['massa', 'massa', 'Subir em massa'], ['modelos', 'modelos', 'Modelos'], ['criativos', 'criativos', 'Criativos'], ['regras', 'regras', 'Regras']]],
+  ['Catálogo', [['catalogos', 'catalogos', 'Catálogos']]],
+  ['Conta', [['conexoes', 'conexoes', 'Conexões'], ['ajustes', 'ajustes', 'Ajustes']]],
 ];
+const BRAND = `<div class="brand"><span class="logo"></span><div>Traffic Analisys<small>Console TikTok Ads</small></div></div>`;
 
 function shell() {
-  document.body.innerHTML = `<div class="shell"><aside><div class="brand"><span class="logo">▲</span>Console TikTok</div>
-  ${NAV.map(([k, i, l]) => `<a href="#${k}" data-nav="${k}"><span class="ic">${i}</span>${l}</a>`).join('')}
-  <div class="foot"><span id="envInfo"></span><a href="#" id="logout" style="padding:0">Sair</a></div></aside><main id="view"></main></div>`;
+  document.body.innerHTML = `<div class="topbar">${BRAND}<button class="btn icon ghost" id="menuBtn" aria-label="Abrir menu">${ic('menu', 'lg')}</button></div>
+  <div class="shell"><aside>${BRAND}
+  ${NAV.map(([g, items]) => `<div class="navgroup">${g}</div>${items.map(([k, i, l]) => `<a class="nav" href="#${k}" data-nav="${k}">${ic(i)}${l}</a>`).join('')}`).join('')}
+  <div class="foot"><div class="envcard" id="envInfo"></div><a href="#" class="logout" id="logout">${ic('logout')}Sair</a></div></aside>
+  <main id="view"></main></div><div class="scrim" id="scrim"></div><div id="progress"></div>`;
   $('#logout').onclick = async (e) => { e.preventDefault(); await api('POST', '/api/logout'); location.reload(); };
+  $('#menuBtn').onclick = () => document.body.classList.toggle('nav-open');
+  $('#scrim').onclick = () => document.body.classList.remove('nav-open');
+  // tabelas largas rolam de lado dentro do cartão (no celular)
+  new MutationObserver(() => $$('#view table').forEach((t) => { if (!t.parentElement.classList.contains('tbl')) { const w = document.createElement('div'); w.className = 'tbl'; t.before(w); w.append(t); } }))
+    .observe(document.body, { childList: true, subtree: true });
 }
 
 function showLogin() {
-  document.body.innerHTML = `<div class="login card"><div class="brand" style="display:flex;gap:9px;align-items:center;font-weight:700;margin-bottom:14px"><span class="logo">▲</span>Console TikTok</div>
-  <form id="lf" class="form" style="grid-template-columns:1fr"><label>Senha do administrador<input type="password" id="pw" autofocus></label>
-  <button class="btn primary">Entrar</button><p class="muted small" id="lerr"></p></form></div>`;
+  document.body.innerHTML = `<div class="login-wrap"><div class="login"><span class="logo" style="width:40px;height:40px;border-radius:11px"></span>
+  <h1>Entrar no console</h1><p>Traffic Analisys · campanhas, catálogos e vendas do TikTok Ads.</p>
+  <form id="lf" class="form" style="grid-template-columns:1fr;gap:14px"><label>Senha do administrador<input type="password" id="pw" autofocus autocomplete="current-password"></label>
+  <button class="btn primary">${ic('lock')}Entrar</button><p class="small err-t" id="lerr" style="margin:0"></p></form></div></div>`;
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     try { await api('POST', '/api/login', { password: $('#pw').value }); start(); } catch (err) { $('#lerr').textContent = err.message; }
@@ -61,8 +80,34 @@ const ROUTES = {};
 async function route() {
   const [name, arg] = (location.hash.slice(1) || 'painel').split(/[/?]/);
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'lote' && a.dataset.nav === 'massa')));
-  view().innerHTML = '<div class="empty">Carregando…</div>';
+  document.body.classList.remove('nav-open');
+  const changed = !view().children.length || view().dataset.route !== name;
+  if (changed) { view().classList.remove('enter'); view().innerHTML = SKELETON; }
+  view().dataset.route = name;
+  document.body.classList.add('loading-route');
   try { await (ROUTES[name] || ROUTES.painel)(arg); } catch (e) { view().innerHTML = `<div class="card err-t">Erro: ${esc(e.message)}</div>`; }
+  document.body.classList.remove('loading-route');
+  if (changed) { window.scrollTo(0, 0); animateIn(); }
+}
+const SKELETON = '<div class="skeleton" aria-busy="true"><div class="sk h"></div><div class="row4"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div></div>';
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// entrada da página: cascata via CSS (.enter) + contagem dos números dos indicadores
+function animateIn() {
+  const v = view(); if (reduced()) return;
+  void v.offsetWidth; v.classList.add('enter');
+  clearTimeout(animateIn.t); animateIn.t = setTimeout(() => v.classList.remove('enter'), 1400);
+  $$('.kpi .v', v).forEach(countUp);
+}
+function countUp(el) {
+  if (el.children.length) return;
+  const txt = el.textContent, m = txt.match(/-?\d[\d.]*(,\d+)?/);
+  if (!m) return;
+  const dec = m[1] ? m[1].length - 1 : 0, target = Number(m[0].replace(/\./g, '').replace(',', '.'));
+  if (!isFinite(target) || target === 0) return;
+  const fmt = (n) => txt.slice(0, m.index) + n.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + txt.slice(m.index + m[0].length);
+  const t0 = performance.now(), dur = 900;
+  const step = (now) => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 4); el.textContent = fmt(target * e); if (k < 1) requestAnimationFrame(step); else el.textContent = txt; };
+  requestAnimationFrame(step);
 }
 
 async function start() {
@@ -70,23 +115,55 @@ async function start() {
   if (!me.admin) return showLogin();
   shell();
   STATUS = await api('GET', '/api/status');
-  $('#envInfo').innerHTML = STATUS.simulator ? '<span class="tag warn">Simulador da API</span>' : STATUS.tiktok ? '<span class="tag ok">API do TikTok</span>' : '<span class="tag">App do TikTok pendente</span>';
+  const env = STATUS.simulator ? ['warn', 'Simulador da API', 'nada vai ao TikTok'] : STATUS.tiktok ? ['ok', 'TikTok conectado', `${STATUS.accounts} conta(s) · ${STATUS.connections} conexão(ões)`] : ['', 'App do TikTok pendente', 'catálogos funcionam sem a API'];
+  $('#envInfo').innerHTML = `<span class="dot ${env[0]}"></span><div><b>${env[1]}</b>${env[2]}</div>`;
   window.onhashchange = route;
   route();
 }
 
 /* ======================= Painel ======================= */
+// Gráfico de linhas (receita x gasto): 2 séries com cores validadas para daltonismo, grade discreta, dica ao passar o mouse.
 function lineChart(series) {
-  const W = 900, H = 180, P = 28;
-  const max = Math.max(1, ...series.map((s) => Math.max(Number(s.spend), Number(s.revenue))));
-  const x = (i) => P + (i * (W - P * 2)) / Math.max(1, series.length - 1);
-  const y = (v) => H - P - (Number(v) / max) * (H - P * 2);
+  const W = Math.max(300, Math.round((view()?.clientWidth || 940) - (innerWidth <= 900 ? 32 : 82))), H = innerWidth <= 900 ? 180 : 220, L = 50, R = 10, T = 14, B = 26;
+  const vals = series.flatMap((s) => [Number(s.spend), Number(s.revenue)]);
+  const raw = Math.max(1, ...vals);
+  const step = (() => { const p = 10 ** Math.floor(Math.log10(raw / 4)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => raw / x <= 4) || p * 10; })();
+  const max = Math.ceil(raw / step) * step;
+  const x = (i) => L + (i * (W - L - R)) / Math.max(1, series.length - 1);
+  const y = (v) => T + (1 - Number(v) / max) * (H - T - B);
   const path = (k) => series.map((s, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(s[k]).toFixed(1)}`).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-    <line x1="${P}" x2="${W - P}" y1="${H - P}" y2="${H - P}" stroke="#262c3a"/>
-    <path d="${path('spend')}" fill="none" stroke="#ff8a8a" stroke-width="2"/><path d="${path('revenue')}" fill="none" stroke="#35c48a" stroke-width="2"/>
-    ${series.map((s, i) => (i % 2 === 0 || i === series.length - 1 ? `<text x="${x(i)}" y="${H - 8}" fill="#8b93a7" font-size="11" text-anchor="middle">${s.day.slice(8, 10)}/${s.day.slice(5, 7)}</text>` : '')).join('')}
-  </svg><div class="row small"><span style="color:#ff8a8a">━ gasto</span><span style="color:#35c48a">━ receita</span><span class="muted">últimos 14 dias</span></div>`;
+  const area = (k) => `${path(k)}L${x(series.length - 1).toFixed(1)} ${y(0)}L${x(0).toFixed(1)} ${y(0)}Z`;
+  const short = (v) => (v >= 1000 ? `${num(v / 1000, v % 1000 ? 1 : 0)} mil` : num(v, step < 1 ? 2 : 0));
+  const ticks = []; for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
+  const every = Math.ceil(series.length / Math.max(3, Math.floor(W / 110)));
+  const empty = !vals.some((v) => v > 0);
+  const id = `c${Math.random().toString(36).slice(2, 7)}`;
+  setTimeout(() => {
+    const svg = document.getElementById(id); if (!svg) return;
+    const tip = svg.nextElementSibling, cross = svg.querySelector('.cross');
+    svg.onpointermove = (e) => {
+      const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W;
+      const i = Math.max(0, Math.min(series.length - 1, Math.round(((px - L) / (W - L - R)) * (series.length - 1))));
+      const s = series[i];
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.style.opacity = 1;
+      svg.querySelectorAll('.pt').forEach((c) => { const k = c.dataset.k; c.setAttribute('cx', x(i)); c.setAttribute('cy', y(s[k])); c.style.opacity = 1; });
+      tip.innerHTML = `<b>${s.day.slice(8, 10)}/${s.day.slice(5, 7)}</b><div><i style="background:var(--s1);width:8px;height:8px;border-radius:2px"></i><span>Receita</span><span>${money(s.revenue)}</span></div><div><i style="background:var(--s2);width:8px;height:8px;border-radius:2px"></i><span>Gasto</span><span>${money(s.spend)}</span></div>`;
+      tip.style.left = `${(x(i) / W) * r.width}px`; tip.style.top = `${(Math.min(y(s.spend), y(s.revenue)) / H) * r.height - 10}px`; tip.style.opacity = 1;
+    };
+    svg.onpointerleave = () => { tip.style.opacity = 0; cross.style.opacity = 0; svg.querySelectorAll('.pt').forEach((c) => (c.style.opacity = 0)); };
+  });
+  return `<div class="chart-wrap"><svg id="${id}" class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Receita e gasto por dia">
+    <defs><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#338ced" stop-opacity=".28"/><stop offset="1" stop-color="#338ced" stop-opacity="0"/></linearGradient></defs>
+    <g class="grid">${(empty ? [0] : ticks).map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 10}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}</g>
+    ${empty ? `<text x="${(L + W - R) / 2}" y="${(H - B) / 2}" text-anchor="middle" style="font-size:13px;fill:var(--muted)">Sem gasto nem receita no período</text>` : `<path class="area" d="${area('revenue')}" fill="url(#${id}g)"/>`}
+    <path class="draw" pathLength="1" d="${path('revenue')}" fill="none" stroke="var(--s1)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    <path class="draw" pathLength="1" d="${path('spend')}" fill="none" stroke="var(--s2)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    <line class="cross" y1="${T}" y2="${H - B}" stroke="var(--line2)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" style="opacity:0"/>
+    <circle class="pt" data-k="revenue" r="4.5" fill="var(--s1)" stroke="var(--panel)" stroke-width="2" vector-effect="non-scaling-stroke" style="opacity:0"/>
+    <circle class="pt" data-k="spend" r="4.5" fill="var(--s2)" stroke="var(--panel)" stroke-width="2" vector-effect="non-scaling-stroke" style="opacity:0"/>
+    ${series.map((s, i) => (i % every === 0 || i === series.length - 1 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${s.day.slice(8, 10)}/${s.day.slice(5, 7)}</text>` : '')).join('')}
+    <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/>
+  </svg><div class="chart-tip"></div></div>`;
 }
 
 ROUTES.painel = async () => {
@@ -95,27 +172,31 @@ ROUTES.painel = async () => {
   const t = d.totals;
   const roi = t.spend > 0 ? t.revenue / t.spend : 0;
   const profit = t.revenue - t.spend;
-  view().innerHTML = `<div class="head"><h1>Painel</h1><span class="sub">gasto lido ${ago(t.last_read)}</span>
-    <div class="push"><input type="date" id="from" value="${state.from}"><span class="muted">até</span><input type="date" id="to" value="${state.to}">
-    <button class="btn sm" data-r="0">Hoje</button><button class="btn sm" data-r="6">7 dias</button><button class="btn sm" data-r="29">30 dias</button></div></div>
-  ${!STATUS.accounts ? `<div class="banner info">Nenhuma conta conectada ainda. Comece por <a href="#conexoes">Conexões</a>.</div>` : ''}
+  const RANGES = [['0', 'Hoje'], ['6', '7 dias'], ['29', '30 dias']];
+  const curRange = state.to === today() ? RANGES.find(([n]) => daysBefore(state.to, Number(n)) === state.from)?.[0] : null;
+  const kpi = (icon, label, value, cls = '', hint = '', hero = false) => `<div class="kpi${hero ? ' hero' : ''}"><div class="l">${ic(icon)}${label}</div><div class="v ${cls}">${value}</div>${hint ? `<div class="h">${hint}</div>` : ''}</div>`;
+  const cpa = t.sales ? t.spend / t.sales : null;
+  view().innerHTML = `<div class="head"><h1>Painel</h1><span class="sub">Gasto e vendas atribuídas por UTM · gasto lido ${ago(t.last_read)}</span>
+    <div class="push"><div class="seg">${RANGES.map(([n, l]) => `<button class="btn sm ${curRange === n ? 'primary' : ''}" data-r="${n}">${l}</button>`).join('')}</div>
+    <input type="date" id="from" value="${state.from}"><span class="muted small">até</span><input type="date" id="to" value="${state.to}"></div></div>
+  ${!STATUS.accounts ? `<div class="banner info"><span>Nenhuma conta conectada ainda. Comece por <a href="#conexoes">Conexões</a>.</span></div>` : ''}
   <div class="kpis">
-    <div class="kpi"><div class="l">Gasto</div><div class="v">${money(t.spend)}</div></div>
-    <div class="kpi"><div class="l">Vendas</div><div class="v">${num(t.sales)}</div></div>
-    <div class="kpi"><div class="l">Receita</div><div class="v">${money(t.revenue)}</div></div>
-    <div class="kpi"><div class="l">ROI</div><div class="v ${roi >= 2 ? 'ok' : t.spend ? 'err' : ''}">${num(roi, 2)}</div></div>
-    <div class="kpi"><div class="l">Lucro</div><div class="v ${profit >= 0 ? 'ok' : 'err'}">${money(profit)}</div></div>
-    <div class="kpi"><div class="l">Vendas sem atribuição</div><div class="v ${t.unattributed ? 'err' : ''}">${num(t.unattributed)}</div></div>
+    ${kpi('trending', 'Lucro', money(profit), profit > 0 ? 'ok' : profit < 0 ? 'err' : '', `receita ${money(t.revenue)} − gasto ${money(t.spend)}`, true)}
+    ${kpi('wallet', 'Gasto', money(t.spend), '', cpa != null ? `${money(cpa)} por venda` : 'sem vendas no período')}
+    ${kpi('coins', 'Receita', money(t.revenue))}
+    ${kpi('cart', 'Vendas', num(t.sales), '', t.unattributed ? `<span class="warn-t">${num(t.unattributed)} sem atribuição</span>` : 'todas atribuídas')}
+    ${kpi('percent', 'ROI', t.spend ? `${num(roi, 2)}×` : '—', roi >= 2 ? 'ok' : t.spend ? 'err' : '', 'receita ÷ gasto')}
   </div>
-  <div class="card">${lineChart(d.series)}</div>
-  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Por ${{ account: 'conta', campaign: 'campanha', adgroup: 'conjunto' }[state.level]}</h2>
-    <div class="push">${[['account', 'Conta'], ['campaign', 'Campanha'], ['adgroup', 'Conjunto']].map(([k, l]) => `<button class="btn sm ${state.level === k ? 'primary' : ''}" data-l="${k}">${l}</button>`).join('')}</div></div>
+  <div class="card"><div class="chart-head"><h2>Receita e gasto</h2><span class="small faint">últimos ${d.series.length} dias</span>
+    <div class="push legend"><span><i style="background:var(--s1)"></i>Receita</span><span><i style="background:var(--s2)"></i>Gasto</span></div></div>${lineChart(d.series)}</div>
+  <div class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Por ${{ account: 'conta', campaign: 'campanha', adgroup: 'conjunto' }[state.level]}</h2>
+    <div class="push"><div class="seg">${[['account', 'Conta'], ['campaign', 'Campanha'], ['adgroup', 'Conjunto']].map(([k, l]) => `<button class="btn sm ${state.level === k ? 'primary' : ''}" data-l="${k}">${l}</button>`).join('')}</div></div></div>
   ${d.rows.length ? `<table><thead><tr><th>Nome</th>${state.level !== 'account' ? '<th>Conta</th>' : ''}<th class="n">Gasto</th><th class="n">Vendas</th><th class="n">Receita</th><th class="n">ROI</th><th class="n">Lucro</th><th class="n">Cliques</th><th>Status</th></tr></thead><tbody>
-  ${d.rows.map((r) => { const rr = r.spend > 0 ? r.revenue / r.spend : null; return `<tr><td>${esc(r.name || r.id)}<div class="muted small mono">${esc(r.id)}</div></td>${state.level !== 'account' ? `<td>${esc(r.account || '')}</td>` : ''}
+  ${d.rows.map((r) => { const rr = r.spend > 0 ? r.revenue / r.spend : null; return `<tr><td><b>${esc(r.name || r.id)}</b><div class="small mono faint">${esc(r.id)}</div></td>${state.level !== 'account' ? `<td class="muted">${esc(r.account || '')}</td>` : ''}
     <td class="n">${money(r.spend, r.currency)}</td><td class="n">${r.sales}${r.refunds ? ` <span class="muted">(-${r.refunds})</span>` : ''}</td><td class="n">${money(r.revenue)}</td>
-    <td class="n ${rr === null ? '' : rr >= 2 ? 'ok-t' : 'err-t'}">${rr === null ? '—' : num(rr, 2)}</td><td class="n ${r.revenue - r.spend >= 0 ? 'ok-t' : 'err-t'}">${money(r.revenue - r.spend)}</td><td class="n">${num(r.clicks)}</td>
+    <td class="n ${rr === null ? '' : rr >= 2 ? 'ok-t' : 'err-t'}">${rr === null ? '—' : `${num(rr, 2)}×`}</td><td class="n ${r.revenue - r.spend >= 0 ? 'ok-t' : 'err-t'}">${money(r.revenue - r.spend)}</td><td class="n">${num(r.clicks)}</td>
     <td>${r.active === true ? '<span class="tag ok">ativo</span>' : r.active === false ? '<span class="tag">pausado</span>' : ''}${r.paused_by_rule ? ' <span class="tag warn">pela regra</span>' : ''}</td></tr>`; }).join('')}
-  </tbody></table>` : '<div class="empty">Sem gasto nem vendas no período.</div>'}</div>`;
+  </tbody></table>` : emptyState('activity', 'Sem gasto nem vendas no período', 'Quando as campanhas rodarem, cada uma aparece aqui com gasto, vendas, ROI e lucro.')}</div>`;
   $('#from').onchange = (e) => { state.from = e.target.value; route(); };
   $('#to').onchange = (e) => { state.to = e.target.value; route(); };
   $$('[data-r]').forEach((b) => (b.onclick = () => { state.to = today(); state.from = daysBefore(state.to, Number(b.dataset.r)); route(); }));
@@ -128,22 +209,22 @@ ROUTES.conexoes = async () => {
   const d = await api('GET', '/api/connections');
   const bcName = Object.fromEntries(d.bcs.map((b) => [b.bc_id, b.name]));
   view().innerHTML = `<div class="head"><h1>Conexões</h1><span class="sub">Business Centers e contas autorizadas</span>
-    <div class="push"><a class="btn primary" href="/tiktok/connect" id="connect">Conectar TikTok</a></div></div>
+    <div class="push"><a class="btn primary" href="/tiktok/connect" id="connect">${ic('plus')}Conectar TikTok</a></div></div>
   ${!STATUS.tiktok ? `<div class="banner">O botão "Conectar TikTok" funciona quando o app estiver aprovado e o App ID e o Secret estiverem nas variáveis do servidor. Rota de retorno para cadastrar no app: <b class="mono copy" data-copy="${esc(STATUS.callback)}">${esc(STATUS.callback)}</b></div>` : ''}
   <div class="banner info">Na tela do TikTok, marque <b>todos os BCs</b> que quiser conectar: só entram os marcados. Cada autorização vira uma conexão nova e não apaga as anteriores.</div>
   <div class="card"><h2>Conexões (${d.connections.filter((c) => !c.revoked).length})</h2>
   ${d.connections.length ? `<table><thead><tr><th>#</th><th>Nome</th><th>Criada</th><th>Última leitura</th><th>Situação</th><th></th></tr></thead><tbody>
     ${d.connections.map((c) => `<tr><td>${c.id}</td><td>${esc(c.label)}</td><td>${when(c.created_at)}</td><td>${ago(c.last_ok_at)}</td>
     <td>${c.revoked ? '<span class="tag">removida</span>' : c.last_error ? `<span class="tag err" title="${esc(c.last_error)}">erro</span> <span class="small muted">${esc(c.last_error)}</span>` : '<span class="tag ok">ok</span>'}</td>
-    <td class="n">${c.revoked ? '' : `<button class="btn sm" data-sync="${c.id}">Atualizar</button> <button class="btn sm danger" data-revoke="${c.id}">Remover</button>`}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhuma conexão. Clique em "Conectar TikTok".</div>'}</div>
+    <td class="n">${c.revoked ? '' : `<button class="btn sm" data-sync="${c.id}">${ic('refresh')}Atualizar</button> <button class="btn sm danger" data-revoke="${c.id}">${ic('unlink')}Remover</button>`}</td></tr>`).join('')}</tbody></table>` : emptyState('conexoes', 'Nenhuma conexão', 'Clique em "Conectar TikTok" e autorize os Business Centers.')}</div>
   <div class="card"><h2>Contas de anúncio (${d.accounts.length})</h2>
   ${d.accounts.length ? `<table><thead><tr><th>Usar</th><th>Conta</th><th>BC</th><th>Moeda</th><th>Fuso</th><th class="n">Saldo</th><th>Status</th></tr></thead><tbody>
   ${d.accounts.map((a) => `<tr><td><input type="checkbox" data-acc="${a.advertiser_id}" ${a.enabled ? 'checked' : ''}></td><td>${esc(a.name)}<div class="muted small mono">${a.advertiser_id}</div></td>
     <td>${esc(bcName[a.bc_id] || a.bc_id || '—')}</td><td>${esc(a.currency || '')}</td><td class="small">${esc(a.timezone || '')}</td><td class="n">${a.balance != null ? money(a.balance, a.currency) : '—'}</td><td>${accStatus(a.status)}${a.connection_id ? '' : ` <button class="btn sm danger" data-delacc="${a.advertiser_id}">Remover</button>`}</td></tr>`).join('')}
-  </tbody></table>` : '<div class="empty">As contas aparecem aqui depois da primeira conexão.</div>'}
+  </tbody></table>` : emptyState('users', 'Nenhuma conta ainda', 'As contas de anúncio aparecem aqui depois da primeira conexão com o TikTok.')}
   <details style="margin-top:12px"><summary>Cadastrar conta à mão (antes da API: serve para gerar a planilha de campanhas)</summary>
     <div class="form" style="margin-top:10px"><label>ID da conta de anúncio<input id="macc" class="mono" placeholder="7xxxxxxxxxxxxxxxxx"></label><label>Nome<input id="mname" placeholder="Conta 01"></label>
-    <label>Moeda<input id="mcur" value="BRL"></label><label>&nbsp;<button class="btn" id="madd">Cadastrar</button></label></div></details></div>`;
+    <label>Moeda<input id="mcur" value="BRL"></label><label>&nbsp;<button class="btn" id="madd">${ic('plus')}Cadastrar</button></label></div></details></div>`;
   $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
   $$('[data-sync]').forEach((b) => (b.onclick = () => run(b, async () => { await api('POST', `/api/connections/${b.dataset.sync}/sync`); toast('Contas atualizadas'); route(); })));
   $$('[data-revoke]').forEach((b) => (b.onclick = () => confirm('Remover esta conexão? O token é apagado. Para voltar, autorize de novo.') && run(b, async () => { await api('POST', `/api/connections/${b.dataset.revoke}/revoke`); route(); })));
@@ -158,15 +239,15 @@ ROUTES.criativos = async () => {
   const [videos, conns] = await Promise.all([api('GET', '/api/videos'), api('GET', '/api/connections')]);
   const accName = Object.fromEntries(conns.accounts.map((a) => [a.advertiser_id, a.name]));
   view().innerHTML = `<div class="head"><h1>Criativos</h1><span class="sub">${videos.length} vídeos · o TikTok baixa cada vídeo pelo link público</span>
-    <div class="push"><button class="btn" id="imp">Importar do CDN</button></div></div>
+    <div class="push"><button class="btn" id="imp">${ic('download')}Importar do CDN</button></div></div>
   <div class="card"><h2>Adicionar por link</h2><p class="muted small">Cole um ou mais links públicos (https), um por linha. Use os links do CDN de vídeos.</p>
     <textarea id="urls" placeholder="https://...public.blob.vercel-storage.com/videos/criativo-01.mp4"></textarea>
-    <div class="row" style="margin-top:8px"><button class="btn primary" id="add">Adicionar</button></div></div>
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="add">${ic('plus')}Adicionar</button></div></div>
   <div class="card">${videos.length ? `<table><thead><tr><th style="width:120px">Prévia</th><th>Vídeo</th><th>Enviado às contas</th><th></th></tr></thead><tbody>
   ${videos.map((v) => `<tr><td><video src="${esc(v.url)}#t=0.5" preload="metadata" muted style="width:110px;height:70px;object-fit:cover;border-radius:6px;background:#000"></video></td>
     <td><b>${esc(v.name)}</b><div class="small muted">${v.size ? num(v.size / 1048576, 1) + ' MB · ' : ''}<a href="${esc(v.url)}" target="_blank">abrir</a></div></td>
     <td>${v.uploads.length ? v.uploads.map((u) => `<span class="tag ${u.status === 'done' ? 'ok' : u.status === 'error' ? 'err' : ''}" title="${esc(u.error || '')}">${esc(accName[u.advertiser_id] || u.advertiser_id)}</span>`).join(' ') : '<span class="muted small">ainda em nenhuma (sobe sozinho no primeiro lote)</span>'}</td>
-    <td class="n"><button class="btn sm danger" data-del="${v.id}">Excluir</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum vídeo. Importe do CDN ou cole os links.</div>'}</div>`;
+    <td class="n"><button class="btn sm danger" data-del="${v.id}">${ic('trash')}Excluir</button></td></tr>`).join('')}</tbody></table>` : emptyState('video', 'Nenhum vídeo na biblioteca', 'Importe do CDN de vídeos ou cole os links públicos acima. Cada vídeo sobe sozinho para as contas no primeiro lote.')}</div>`;
   $('#imp').onclick = (e) => run(e.target, async () => { const r = await api('POST', '/api/videos/import-cdn'); toast(`${r.added} vídeo(s) novos do CDN`); route(); });
   $('#add').onclick = (e) => run(e.target, async () => { await api('POST', '/api/videos', { urls: $('#urls').value }); route(); });
   $$('[data-del]').forEach((b) => (b.onclick = () => confirm('Excluir da biblioteca? (não apaga do TikTok nem do CDN)') && run(b, async () => { await api('DELETE', `/api/videos/${b.dataset.del}`); route(); })));
@@ -181,13 +262,13 @@ ROUTES.modelos = async (arg) => {
   const list = await api('GET', '/api/templates');
   if (arg) return editTemplate(arg === 'novo' ? null : list.find((t) => String(t.id) === arg));
   view().innerHTML = `<div class="head"><h1>Modelos</h1><span class="sub">configuração salva de campanha + conjunto + anúncio</span>
-    <div class="push"><a class="btn primary" href="#modelos/novo">Novo modelo</a></div></div>
+    <div class="push"><a class="btn primary" href="#modelos/novo">${ic('plus')}Novo modelo</a></div></div>
   <div class="card">${list.length ? `<table><thead><tr><th>Nome</th><th>Tipo</th><th class="n">Orçamento</th><th>Link</th><th>Atualizado</th><th></th></tr></thead><tbody>
   ${list.map((t) => `<tr><td><b>${esc(t.name)}</b></td><td><span class="tag info">${esc(STATUS.kinds[t.kind]?.label || t.kind)}</span></td>
     <td class="n">${money(t.config.budget?.amount)} <span class="muted small">/dia por ${t.config.budget?.level === 'campaign' ? 'campanha' : 'conjunto'}</span></td>
     <td class="small">${esc((t.config.ad?.landing_page_url || '').slice(0, 50))}</td><td>${when(t.updated_at)}</td>
-    <td class="n"><a class="btn sm" href="#modelos/${t.id}">Editar</a> <a class="btn sm" href="#massa?modelo=${t.id}">Usar</a> <button class="btn sm danger" data-del="${t.id}">Excluir</button></td></tr>`).join('')}
-  </tbody></table>` : '<div class="empty">Crie o primeiro modelo: tipo, orçamento, público, texto e link. Depois use em "Subir em massa".</div>'}</div>`;
+    <td class="n"><a class="btn sm" href="#modelos/${t.id}">Editar</a> <a class="btn sm" href="#massa?modelo=${t.id}">${ic('massa')}Usar</a> <button class="btn sm danger" data-del="${t.id}">Excluir</button></td></tr>`).join('')}
+  </tbody></table>` : emptyState('modelos', 'Nenhum modelo ainda', 'Um modelo guarda tipo de campanha, orçamento, público, textos e link. Depois é só escolher em "Subir em massa".', '<a class="btn primary" href="#modelos/novo">' + ic('plus') + 'Criar o primeiro modelo</a>')}</div>`;
   $$('[data-del]').forEach((b) => (b.onclick = () => confirm('Excluir o modelo?') && run(b, async () => { await api('DELETE', `/api/templates/${b.dataset.del}`); route(); })));
 };
 
@@ -196,7 +277,7 @@ async function editTemplate(t) {
   const c = t?.config || {};
   const kind = t?.kind || 'web';
   const sel = (v, x) => (v === x ? 'selected' : '');
-  view().innerHTML = `<div class="head"><h1>${t ? 'Editar modelo' : 'Novo modelo'}</h1><div class="push"><a class="btn" href="#modelos">Voltar</a><button class="btn primary" id="save">Salvar modelo</button></div></div>
+  view().innerHTML = `<div class="head"><h1>${t ? 'Editar modelo' : 'Novo modelo'}</h1><div class="push"><a class="btn" href="#modelos">${ic('back')}Voltar</a><button class="btn primary" id="save">${ic('check')}Salvar modelo</button></div></div>
   <div class="card"><h2>Geral</h2><div class="form">
     <label>Nome do modelo<input id="name" value="${esc(t?.name || '')}" placeholder="Ex.: Produto X — conversão BR"></label>
     <label>Tipo<select id="kind">${Object.entries(STATUS.kinds).map(([k, v]) => `<option value="${k}" ${sel(kind, k)}>${esc(v.label)}</option>`).join('')}</select><span class="muted small">Tudo sai pelo Smart+ do TikTok. Controle manual: orçamento, público, posicionamento e lance exatamente como abaixo, 1 vídeo por anúncio e sem criativos automáticos. Automático: o TikTok amplia público e combina vídeos e textos.</span></label>
@@ -283,24 +364,24 @@ ROUTES.massa = async () => {
   <div class="card"><h2>Lotes</h2>${batches.length ? `<table><thead><tr><th>#</th><th>Lote</th><th>Modelo</th><th>Progresso</th><th>Situação</th><th>Criado</th><th></th></tr></thead><tbody>
   ${batches.map((b) => `<tr><td>${b.id}</td><td><a href="#lote/${b.id}">${esc(b.name)}</a></td><td>${esc(b.template || '')}</td>
     <td style="min-width:160px"><div class="bar"><i style="width:${b.total ? (100 * b.done) / b.total : 0}%"></i></div><span class="small muted">${b.done}/${b.total} criadas${b.errors ? ` · <span class="err-t">${b.errors} erro(s)</span>` : ''}${b.in_review ? ` · ${b.in_review} em revisão` : ''}</span></td>
-    <td>${batchTag(b)}</td><td>${when(b.created_at)}</td><td class="n"><a class="btn sm" href="#lote/${b.id}">Abrir</a></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum lote ainda.</div>'}</div>`;
+    <td>${batchTag(b)}</td><td>${when(b.created_at)}</td><td class="n"><a class="btn sm" href="#lote/${b.id}">Abrir</a></td></tr>`).join('')}</tbody></table>` : emptyState('massa', 'Nenhum lote ainda', 'Cada subida em massa vira um lote aqui, com o progresso e a revisão do TikTok de cada campanha.')}</div>`;
   const wiz = $('#wiz');
-  const nav = (back, nextLabel = 'Continuar') => `<div class="row" style="margin-top:14px">${back ? '<button class="btn" id="back">Voltar</button>' : ''}<button class="btn primary" id="next">${nextLabel}</button></div>`;
+  const nav = (back, nextLabel = 'Continuar') => `<div class="row" style="margin-top:14px">${back ? `<button class="btn" id="back">${ic('back')}Voltar</button>` : ''}<button class="btn primary" id="next">${nextLabel}</button></div>`;
   const bindNav = (onNext) => { $('#back') && ($('#back').onclick = () => { w.step--; route(); }); $('#next').onclick = (e) => run(e.target, onNext); };
 
   if (w.step === 1) {
     wiz.innerHTML = tpls.length ? `<h2>Escolha o modelo</h2><div class="pick">${tpls.map((t) => `<label><input type="radio" name="tpl" value="${t.id}" ${String(w.template_id) === String(t.id) ? 'checked' : ''}><span><b>${esc(t.name)}</b><br><span class="small muted">${esc(STATUS.kinds[t.kind]?.label)} · ${money(t.config.budget?.amount)}/dia</span></span></label>`).join('')}</div>${nav(false)}`
-      : '<div class="empty">Crie um modelo primeiro em <a href="#modelos/novo">Modelos</a>.</div>';
+      : emptyState('modelos', 'Primeiro, um modelo', 'A subida em massa usa um modelo salvo (orçamento, público, textos e link). Tudo nasce pausado.', '<a class="btn primary" href="#modelos/novo">' + ic('plus') + 'Criar modelo</a>');
     if (tpls.length) bindNav(async () => { const v = $('[name=tpl]:checked')?.value; if (!v) throw new Error('escolha um modelo'); w.template_id = v; w.step = 2; route(); });
   } else if (w.step === 2) {
     wiz.innerHTML = `<h2>Em quais contas?</h2><div class="row" style="margin-bottom:8px"><button class="btn sm" id="all">Marcar todas as ativas</button><button class="btn sm" id="none">Limpar</button></div>
-      <div class="pick">${accounts.map((a) => `<label><input type="checkbox" data-a="${a.advertiser_id}" ${w.advertiser_ids.includes(a.advertiser_id) ? 'checked' : ''} ${a.status === 'STATUS_ENABLE' ? '' : 'disabled'}><span><b>${esc(a.name)}</b><br><span class="small muted">${esc(a.currency || '')} · ${a.status === 'STATUS_ENABLE' ? 'ativa' : a.status === 'STATUS_LIMIT' ? 'suspensa' : esc(a.status || '')}</span></span></label>`).join('') || '<div class="empty">Nenhuma conta. Conecte em Conexões.</div>'}</div>${nav(true)}`;
+      <div class="pick">${accounts.map((a) => `<label><input type="checkbox" data-a="${a.advertiser_id}" ${w.advertiser_ids.includes(a.advertiser_id) ? 'checked' : ''} ${a.status === 'STATUS_ENABLE' ? '' : 'disabled'}><span><b>${esc(a.name)}</b><br><span class="small muted">${esc(a.currency || '')} · ${a.status === 'STATUS_ENABLE' ? 'ativa' : a.status === 'STATUS_LIMIT' ? 'suspensa' : esc(a.status || '')}</span></span></label>`).join('') || emptyState('users', 'Nenhuma conta ativa', 'Conecte o TikTok em Conexões.')}</div>${nav(true)}`;
     $('#all').onclick = () => $$('[data-a]:not(:disabled)').forEach((c) => (c.checked = true));
     $('#none').onclick = () => $$('[data-a]').forEach((c) => (c.checked = false));
     bindNav(async () => { w.advertiser_ids = $$('[data-a]').filter((c) => c.checked).map((c) => c.dataset.a); if (!w.advertiser_ids.length) throw new Error('marque ao menos uma conta'); w.step = 3; route(); });
   } else if (w.step === 3) {
     wiz.innerHTML = `<h2>Vídeos e quantidade</h2><div class="row" style="margin-bottom:8px"><button class="btn sm" id="vall">Marcar todos</button><button class="btn sm" id="vnone">Limpar</button><span class="muted small">${w.video_ids.length} marcados</span></div>
-      <div class="pick">${videos.map((v) => `<label><input type="checkbox" data-v="${v.id}" ${w.video_ids.includes(v.id) ? 'checked' : ''}><span class="small">${esc(v.name)}</span></label>`).join('') || '<div class="empty">Nenhum vídeo. Adicione em Criativos.</div>'}</div>
+      <div class="pick">${videos.map((v) => `<label><input type="checkbox" data-v="${v.id}" ${w.video_ids.includes(v.id) ? 'checked' : ''}><span class="small">${esc(v.name)}</span></label>`).join('') || emptyState('video', 'Nenhum vídeo', 'Adicione os vídeos em Criativos.')}</div>
       <div class="form" style="margin-top:14px">
         <label>Campanhas por conta<input type="number" id="cpa" min="1" max="500" value="${w.campaigns_per_account}"></label>
         <label>Conjuntos por campanha<input type="number" id="apc" min="1" max="50" value="${w.adgroups_per_campaign}"></label>
@@ -328,7 +409,7 @@ ROUTES.massa = async () => {
       <table><thead><tr><th>#</th><th>Conta</th><th>Campanha</th><th>Conjuntos e anúncios</th></tr></thead><tbody>
       ${p.items.slice(0, 200).map((i) => `<tr><td>${i.seq}</td><td>${esc(i.account)}</td><td class="mono">${esc(i.campaign_name)}</td><td class="small">${i.plan.adgroups.map((g) => `${esc(g.name)}: ${g.ads.length} anúncio(s)`).join('<br>')}</td></tr>`).join('')}
       </tbody></table>${p.items.length > 200 ? `<p class="muted small">… e mais ${p.items.length - 200}</p>` : ''}
-      <div class="row" style="margin-top:12px"><button class="btn" id="plancsv">Baixar planilha (uma linha por anúncio)</button><span class="muted small">para criar à mão no Gerenciador ou conferir antes</span></div>
+      <div class="row" style="margin-top:12px"><button class="btn" id="plancsv">${ic('file')}Baixar planilha (uma linha por anúncio)</button><span class="muted small">para criar à mão no Gerenciador ou conferir antes</span></div>
       ${nav(true, `Criar ${t.campaigns} campanhas (pausadas)`)}`;
     $('#plancsv').onclick = (e) => run(e.target, () => download('POST', '/api/batches/plan.csv', w, `plano-${(w.name || 'campanhas').replace(/[^\w-]+/g, '_')}.csv`));
     if (p.blocked || !STATUS.tiktok) $('#next').disabled = true;
@@ -349,8 +430,8 @@ ROUTES.lote = async (id) => {
   const done = d.items.filter((i) => i.state === 'done').length, err = d.items.filter((i) => i.state === 'error').length, open = d.items.filter((i) => ['pending', 'working'].includes(i.state)).length;
   const rejected = d.items.flatMap((i) => (i.review?.ads || []).filter((a) => /REJECT/i.test(a.status || '')).map((a) => ({ ...a, campaign: i.campaign_name })));
   view().innerHTML = `<div class="head"><h1>Lote #${b.id}</h1><span class="sub">${esc(b.name)} · ${esc(STATUS.kinds[b.kind]?.label || b.kind)}</span>
-    <div class="push"><a class="btn" href="#massa">Voltar</a><a class="btn" href="/api/batches/${b.id}/plan.csv">Planilha</a>${err ? '<button class="btn" id="retry">Tentar de novo os erros</button>' : ''}${open ? '<button class="btn danger" id="cancel">Cancelar o que falta</button>' : ''}
-    <button class="btn" id="actApproved" ${done ? '' : 'disabled'}>Ativar só aprovados</button><button class="btn primary" id="act" ${done ? '' : 'disabled'}>Ativar tudo</button></div></div>
+    <div class="push"><a class="btn" href="#massa">${ic('back')}Voltar</a><a class="btn" href="/api/batches/${b.id}/plan.csv">${ic('file')}Planilha</a>${err ? '<button class="btn" id="retry">Tentar de novo os erros</button>' : ''}${open ? '<button class="btn danger" id="cancel">Cancelar o que falta</button>' : ''}
+    <button class="btn" id="actApproved" ${done ? '' : 'disabled'}>Ativar só aprovados</button><button class="btn primary" id="act" ${done ? '' : 'disabled'}>${ic('play')}Ativar tudo</button></div></div>
   <div class="kpis"><div class="kpi"><div class="l">Criadas</div><div class="v ok">${done}/${d.items.length}</div></div><div class="kpi"><div class="l">Na fila</div><div class="v">${open}</div></div>
     <div class="kpi"><div class="l">Erros</div><div class="v ${err ? 'err' : ''}">${err}</div></div><div class="kpi"><div class="l">Anúncios reprovados</div><div class="v ${rejected.length ? 'err' : ''}">${rejected.length}</div></div>
     <div class="kpi"><div class="l">Ativado</div><div class="v" style="font-size:16px">${b.activated_at ? when(b.activated_at) : 'ainda não'}</div></div></div>
@@ -381,19 +462,19 @@ ROUTES.catalogos = async (arg) => {
   const [conns, d] = await Promise.all([api('GET', '/api/connections'), api('GET', '/api/catalogs')]);
   const bcName = Object.fromEntries(conns.bcs.map((b) => [b.bc_id, b.name]));
   view().innerHTML = `<div class="head"><h1>Catálogos</h1><span class="sub">monte aqui e suba no TikTok por link de feed, planilha ou API</span>
-    <div class="push"><a class="btn" href="/api/catalogs/template.csv">Baixar planilha modelo</a>
+    <div class="push"><a class="btn" href="/api/catalogs/template.csv">${ic('download')}Planilha modelo</a>
     ${conns.bcs.length ? `<select id="bc" style="width:auto">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)}</option>`).join('')}</select><button class="btn" id="sync" ${STATUS.tiktok ? '' : 'disabled title="precisa do app do TikTok aprovado"'}>Ler catálogos do BC</button>` : ''}</div></div>
   <div class="card"><h2>Novo catálogo</h2><div class="form">
     <label>Nome<input id="cname" placeholder="Ex.: Loja X — Brasil"></label><label>Moeda<input id="ccur" value="BRL"></label><label>País<input id="creg" value="BR"></label>
     <label>Onde<select id="cwhere"><option value="">Só no console (planilha e link de feed)</option>${conns.bcs.map((b) => `<option value="${b.bc_id}" ${STATUS.tiktok ? '' : 'disabled'}>No BC ${esc(b.name)} (pela API)</option>`).join('')}</select></label>
-    <label>&nbsp;<button class="btn primary" id="create">Criar catálogo</button></label></div></div>
+    <label>&nbsp;<button class="btn primary" id="create">${ic('plus')}Criar catálogo</button></label></div></div>
   <div class="card"><h2>Catálogos</h2>${d.catalogs.length ? `<table><thead><tr><th>Catálogo</th><th>Onde</th><th class="n">Válidos</th><th class="n">Com erro</th><th>Link do feed</th><th></th></tr></thead><tbody>
     ${d.catalogs.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="muted small mono">${esc(c.catalog_id)} · ${esc(c.currency || '')}</div></td>
       <td>${c.source === 'local' ? '<span class="tag">só no console</span>' : `<span class="tag info">TikTok</span> <span class="small muted">${esc(bcName[c.bc_id] || c.bc_id || '')}</span>`}</td>
       <td class="n ok-t">${c.valid}</td><td class="n ${c.invalid ? 'err-t' : 'muted'}">${c.invalid}</td>
       <td>${c.feed_url ? `<button class="btn sm" data-copy="${esc(c.feed_url)}">Copiar link</button>` : '—'}</td>
       <td class="n"><a class="btn sm ${st.open === c.catalog_id ? 'primary' : ''}" href="#catalogos/${encodeURIComponent(c.catalog_id)}">Abrir</a></td></tr>`).join('')}</tbody></table>`
-    : '<div class="empty">Nenhum catálogo ainda. Crie um acima e importe a planilha.</div>'}</div>
+    : emptyState('catalogos', 'Nenhum catálogo ainda', 'Crie um acima e importe a planilha ou o link de produtos da loja.')}</div>
   <div id="detail"></div>`;
   $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
   $('#sync') && ($('#sync').onclick = (e) => run(e.target, async () => { await api('GET', `/api/catalogs?bc_id=${$('#bc').value}&sync=1`); route(); }));
@@ -428,7 +509,7 @@ async function catalogDetail(id, conns, bcName) {
   const ago = (t) => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : new Date(t).toLocaleString('pt-BR'); };
   const reviewCard = local ? '' : `<div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Aprovação no TikTok</h2>
       <span class="small muted">conferido ${ago(cat.review_checked_at)}</span>
-      <div class="push">${STATUS.tiktok ? '<button class="btn primary" id="review2">Atualizar aprovação</button>' : ''}</div></div>
+      <div class="push">${STATUS.tiktok ? `<button class="btn primary" id="review2">${ic('refresh')}Atualizar aprovação</button>` : ''}</div></div>
     ${rs ? `<div class="row" style="gap:8px;flex-wrap:wrap">
         ${[['approved', 'ok', 'aprovados'], ['processing', 'warn', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_found', 'err', 'não estão no TikTok'], ['not_sent', '', 'não enviados']]
           .filter(([k]) => rs[k]).map(([k, c, l]) => `<button class="btn sm ${st.review === k ? 'primary' : ''}" data-rv="${k}"><span class="tag ${c}">${rs[k]}</span> ${l}</button>`).join('')}
@@ -438,20 +519,21 @@ async function catalogDetail(id, conns, bcName) {
           : `${esc(u.status || '')} · ${u.added ?? 0} novo(s), ${u.updated ?? 0} atualizado(s)${u.errors ? `, <span class="err-t">${u.errors} erro(s)</span>` : ''}${u.warnings ? `, ${u.warnings} aviso(s)` : ''}`}</p>`).join('')}
       ${rs.processing || rs.not_found ? '<p class="small muted" style="margin:8px 0 0">A análise do TikTok leva de minutos a algumas horas. A tela confere sozinha quando você abre o catálogo (a cada 10 min no máximo).</p>' : ''}`
     : `<p class="muted small">${cat.sent ? 'Ainda não conferido. Clique em "Atualizar aprovação".' : 'Envie os produtos pela API para ver a aprovação de cada um.'}</p>`}</div>`;
+  if (!$('#detail')) return; // saiu da tela antes de carregar
   $('#detail').innerHTML = `<div class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">${esc(cat.name)}</h2>
       ${local ? '<span class="tag">só no console</span>' : `<span class="tag info">TikTok · ${esc(bcName[cat.bc_id] || cat.bc_id)}</span>`}
       <span class="tag ok">${cat.valid} válidos</span>${cat.invalid ? `<span class="tag err">${cat.invalid} com erro</span>` : ''}${!local ? `<span class="tag">${cat.sent} enviados pela API</span>` : ''}
-      <div class="push"><a class="btn" href="/api/catalogs/${enc}/export.csv">Baixar planilha TikTok</a><button class="btn danger" id="delCat">Remover</button></div></div>
+      <div class="push"><a class="btn" href="/api/catalogs/${enc}/export.csv">${ic('download')}Planilha TikTok</a><button class="btn danger" id="delCat">${ic('trash')}Remover</button></div></div>
     <div class="banner info"><b>Subir no TikTok sem a API:</b> no TikTok Ads Manager abra <b>Ferramentas → Catálogos</b> (Catalog Manager), crie um catálogo de e-commerce
       (${esc(cur)}) e em <b>Adicionar produtos → Feed de dados</b> cole o link abaixo com atualização <b>diária</b>. O TikTok relê o link sozinho: tudo o que você mudar aqui chega lá no dia seguinte.
       Também dá para usar <b>Adicionar produtos → Planilha</b> com o arquivo do botão "Baixar planilha TikTok". Só produtos válidos entram nos dois.</div>
     <div class="form"><label class="full">Link do feed (público, só leitura)<div class="row"><input class="mono" readonly value="${esc(cat.feed_url || '')}" style="flex:1">
-      <button class="btn" data-copy="${esc(cat.feed_url || '')}">Copiar</button><button class="btn" id="rotate" title="o link antigo para de funcionar">Trocar link</button></div></label></div>
+      <button class="btn" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button><button class="btn" id="rotate" title="o link antigo para de funcionar">${ic('refresh')}Trocar link</button></div></label></div>
     <h3>Importar produtos</h3>
     <div class="form"><label>Arquivo (CSV, TSV, XML do Google Shopping)<input type="file" id="pfile" accept=".csv,.tsv,.txt,.xml,.json,text/csv,text/xml"></label>
       <label>Ou link (Google Planilhas aberto para leitura, CSV ou feed XML da loja)<input id="purl" type="url" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
       <label>Modo<select id="pmode"><option value="upsert">Atualizar e acrescentar (pelo SKU)</option><option value="replace">Substituir o catálogo inteiro</option></select></label>
-      <label>&nbsp;<button class="btn primary" id="pimport">Importar</button></label>
+      <label>&nbsp;<button class="btn primary" id="pimport">${ic('upload')}Importar</button></label>
       <p class="muted small full">Colunas aceitas: as do TikTok (sku_id, title, description, price, sale_price, link, image_link, brand, availability…) ou em português (código, nome, descrição, preço, preço promocional, url, imagem, marca, disponibilidade…). Preço pode vir como 199,90, R$ 1.299,90 ou 199.90 BRL.</p></div>
     <div id="report"></div>
     <h3>Enviar pela API do TikTok</h3>
@@ -474,7 +556,7 @@ async function catalogDetail(id, conns, bcName) {
       <td class="small">${esc(p.data.availability || '')}</td>
       <td title="${esc(issues(p))}">${p.valid ? (p.issues?.warnings?.length ? `<span class="tag warn">ok, ${p.issues.warnings.length} aviso(s)</span>` : '<span class="tag ok">ok</span>') : `<span class="tag err">erro</span><div class="small err-t">${esc(p.issues?.errors?.[0] || '')}</div>`}</td>
       ${local ? '' : `<td class="small">${rvTag(p)}</td>`}</tr>`).join('')}
-    </tbody></table>` : '<div class="empty">Nenhum produto aqui.</div>'}
+    </tbody></table>` : emptyState('package', 'Nenhum produto aqui', 'Importe a planilha ou o link de produtos acima, ou mude o filtro.')}
     <div class="row" style="margin-top:10px">${pages > 1 ? `<button class="btn sm" id="pprev" ${st.page ? '' : 'disabled'}>‹</button><span class="small muted">página ${st.page + 1} de ${pages}</span><button class="btn sm" id="pnext" ${st.page + 1 < pages ? '' : 'disabled'}>›</button>` : ''}
       <div class="push"><button class="btn sm danger" id="pdel">Remover marcados</button>${cat.invalid ? '<button class="btn sm danger" id="pdelbad">Remover todos com erro</button>' : ''}
       ${!local ? '<input id="psname" placeholder="nome do conjunto" style="width:160px"><button class="btn sm" id="pset">Criar conjunto com os marcados</button>' : ''}</div></div></div>`;
@@ -592,7 +674,7 @@ ROUTES.vendas = async () => {
   ${sales.map((s) => `<tr><td>${when(s.sold_at)}</td><td class="mono small">${esc(s.id)}</td><td class="n">${money(s.amount, s.currency)}</td>
     <td>${{ approved: '<span class="tag ok">aprovada</span>', refunded: '<span class="tag err">estornada</span>', canceled: '<span class="tag">cancelada</span>', pending: '<span class="tag warn">pendente</span>' }[s.status]}</td>
     <td class="mono small">${s.adgroup_id ? `${esc(s.campaign_id || '—')}<br>${esc(s.adgroup_id)}<br>${esc(s.ad_id || '—')}` : '<span class="warn-t">sem atribuição</span>'}</td><td>${s.event_sent ? '<span class="tag ok">enviada</span>' : ''}</td></tr>`).join('')}
-  </tbody></table>` : '<div class="empty">Nenhuma venda.</div>'}</div>`;
+  </tbody></table>` : emptyState('vendas', 'Nenhuma venda ainda', 'As vendas chegam pelo webhook do gateway de pagamento e são ligadas ao anúncio pelas UTMs.')}</div>`;
   $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
   $$('[data-f]').forEach((b) => (b.onclick = () => { st.filter = b.dataset.f; route(); }));
   $$('[data-del]').forEach((b) => (b.onclick = () => confirm('Remover o webhook? O link para de funcionar.') && run(b, async () => { await api('DELETE', `/api/gateways/${b.dataset.del}`); route(); })));
@@ -618,9 +700,9 @@ ROUTES.regras = async () => {
   </div><div class="row" style="margin-top:12px"><button class="btn primary" id="save">Salvar</button></div></div>
   <div class="card"><h2>Agora (prévia do que a regra faria)</h2>${d.decisions.length ? `<table><thead><tr><th>Conjunto</th><th>Conta</th><th class="n">Gasto</th><th class="n">Vendas</th><th class="n">ROI</th><th>Decisão</th></tr></thead><tbody>
     ${d.decisions.map((x) => `<tr><td>${esc(x.name)}<div class="mono small muted">${x.adgroup_id}</div></td><td>${esc(x.account)}</td><td class="n">${money(x.spend)}</td><td class="n">${x.sales}</td><td class="n">${x.roi === null ? '—' : num(x.roi, 2)}</td>
-    <td><span class="tag ${x.action === 'pause' ? 'err' : x.action === 'resume' ? 'ok' : ''}">${{ pause: 'pausar', resume: 'religar', skip: 'não julga' }[x.action]}</span> <span class="small muted">${esc(x.reason)}</span></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum conjunto para pausar ou religar agora.</div>'}</div>
+    <td><span class="tag ${x.action === 'pause' ? 'err' : x.action === 'resume' ? 'ok' : ''}">${{ pause: 'pausar', resume: 'religar', skip: 'não julga' }[x.action]}</span> <span class="small muted">${esc(x.reason)}</span></td></tr>`).join('')}</tbody></table>` : emptyState('check', 'Nada a fazer agora', 'Nenhum conjunto para pausar ou religar.')}</div>
   <div class="card"><h2>Histórico</h2>${d.actions.length ? `<table><thead><tr><th>Quando</th><th>Conjunto</th><th>Ação</th><th class="n">Gasto</th><th class="n">Vendas</th><th class="n">ROI</th><th>Motivo</th><th>Resultado</th></tr></thead><tbody>
-    ${d.actions.map((a) => `<tr><td>${when(a.at)}</td><td class="small">${esc(a.adgroup_name || '')}${a.account ? ` <span class="muted">· ${esc(a.account)}</span>` : ''}<div class="muted mono">${a.adgroup_id}</div></td><td>${a.action === 'pause' ? 'pausar' : 'religar'}${a.mode === 'notify' ? ' <span class="muted small">(aviso)</span>' : ''}</td><td class="n">${money(a.spend)}</td><td class="n">${a.sales}</td><td class="n">${num(a.roi, 2)}</td><td class="small">${esc(a.reason)}</td><td>${a.ok === true ? '<span class="tag ok">feito</span>' : a.ok === false ? `<span class="tag err" title="${esc(a.error)}">falhou</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhuma ação ainda.</div>'}</div>`;
+    ${d.actions.map((a) => `<tr><td>${when(a.at)}</td><td class="small">${esc(a.adgroup_name || '')}${a.account ? ` <span class="muted">· ${esc(a.account)}</span>` : ''}<div class="muted mono">${a.adgroup_id}</div></td><td>${a.action === 'pause' ? 'pausar' : 'religar'}${a.mode === 'notify' ? ' <span class="muted small">(aviso)</span>' : ''}</td><td class="n">${money(a.spend)}</td><td class="n">${a.sales}</td><td class="n">${num(a.roi, 2)}</td><td class="small">${esc(a.reason)}</td><td>${a.ok === true ? '<span class="tag ok">feito</span>' : a.ok === false ? `<span class="tag err" title="${esc(a.error)}">falhou</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>` : emptyState('clock', 'Nenhuma ação ainda', 'O que a regra pausar ou religar aparece aqui.')}</div>`;
   $('#save').onclick = (e) => run(e.target, async () => {
     let fx; try { fx = JSON.parse($('#fx').value || '{}'); } catch { throw new Error('conversão de moeda: JSON inválido'); }
     if ($('#mode').value === 'act' && !confirm('Modo "agir": a regra vai pausar e religar conjuntos de verdade. Confirmar?')) return;
