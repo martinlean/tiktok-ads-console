@@ -683,6 +683,28 @@ try {
   }
   ok('cabeçalhos (CSP sem script embutido, sem iframe, nosniff), pedido de outro site barrado, limite de tentativas por IP e por e-mail guardado no banco, trocar senha e "sair de todos" derrubam sessões, webhook sem segredo recusado, erro interno sem detalhe');
 
+  step('Recuperar senha');
+  {
+    const info = await http('GET', '/api/password/info');
+    assert.equal(info.mail, false);
+    await assert.rejects(http('POST', '/api/password/forgot', { email: 'cliente@b.com' }), /503/);
+    const [{ id: uidB }] = (await q("SELECT id FROM users WHERE email='cliente@b.com'")).rows;
+    const { link } = await as(adminJar, () => http('POST', `/api/admin/users/${uidB}/reset-link`));
+    const token = decodeURIComponent(link.split('#redefinir/')[1]);
+    const jarR = {};
+    await as(jarR, async () => {
+      await assert.rejects(http('POST', `/api/admin/users/${uidB}/reset-link`), /40[13]/);
+      assert.equal((await http('POST', '/api/password/check', { token })).email, 'cliente@b.com');
+      await assert.rejects(http('POST', '/api/password/check', { token: token.slice(0, -3) + 'abc' }), /400/);
+      await assert.rejects(http('POST', '/api/password/reset', { token, password: '123' }), /400/);
+      await http('POST', '/api/password/reset', { token, password: 'senha-pelo-link-9' });
+      assert.equal((await http('GET', '/api/me')).user.email, 'cliente@b.com');
+      await assert.rejects(http('POST', '/api/password/reset', { token, password: 'outra-senha-99' }), /400/);
+    });
+    await as({}, () => http('POST', '/api/login', { email: 'cliente@b.com', password: 'senha-pelo-link-9' }));
+  }
+  ok('link de nova senha: só o admin gera, vale uma vez, adulterado ou curto é recusado, entra com a senha nova; sem e-mail ligado o pedido diz para falar com o suporte');
+
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);
   ok('rotas do painel respondem');

@@ -81,7 +81,7 @@ const initials = (s) => String(s).replace(/@.*/, '').split(/[\s._-]+/).filter(Bo
 // Entrar / criar conta (7 dias grátis)
 function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'login') {
   const signup = mode === 'signup';
-  document.body.innerHTML = `<div class="login-wrap"><div class="login"><span class="logo" style="width:40px;height:40px;border-radius:11px"></span>
+  document.body.innerHTML = `<div class="login-wrap"><div class="login"><img src="/app/mark.svg" alt="Kardume" width="44" height="44" style="display:block;border-radius:12px">
   <h1>${signup ? 'Criar sua conta' : 'Entrar no console'}</h1><p>${signup ? '7 dias grátis com tudo do plano Pro. Sem cartão.' : 'Kardume · escale no TikTok Ads em todas as suas contas.'}</p>
   <div class="tabs auth-tabs"><button type="button" data-m="login" class="${signup ? '' : 'on'}">Entrar</button><button type="button" data-m="signup" class="${signup ? 'on' : ''}">Criar conta</button></div>
   <form id="lf" class="form" style="grid-template-columns:1fr;gap:14px">
@@ -89,10 +89,11 @@ function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'log
     <label>E-mail<input type="email" id="em" autocomplete="email" required ${signup ? '' : 'autofocus'}></label>
     <label>Senha${signup ? ' (8 ou mais caracteres)' : ''}<input type="password" id="pw" minlength="${signup ? 8 : 1}" required autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
     <button class="btn primary">${ic(signup ? 'sparkles' : 'lock')}${signup ? 'Começar teste grátis' : 'Entrar'}</button><p class="small err-t" id="lerr" style="margin:0"></p>
-    ${signup ? '<p class="small muted" style="margin:0">Ao criar a conta você aceita os <a href="/terms" target="_blank">termos</a> e a <a href="/privacy" target="_blank">política de privacidade</a>.</p>' : '<p class="small muted" style="margin:0">Esqueceu a senha? Fale com o suporte pelo e-mail do site.</p>'}
+    ${signup ? '<p class="small muted" style="margin:0">Ao criar a conta você aceita os <a href="/terms" target="_blank">termos</a> e a <a href="/privacy" target="_blank">política de privacidade</a>.</p>' : '<p class="small muted" style="margin:0"><a href="#esqueci" id="forgot">Esqueci a senha</a></p>'}
   </form><p class="small muted" style="margin:18px 0 0;text-align:center"><a href="/precos">Ver planos e preços</a></p></div></div>`;
   $$('[data-m]').forEach((b) => (b.onclick = () => { history.replaceState(null, '', b.dataset.m === 'signup' ? '#criar' : '#'); showLogin(b.dataset.m); }));
   if (signup) $('#nm').focus();
+  $('#forgot') && ($('#forgot').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#esqueci'); showForgot($('#em').value); });
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.submitter; btn.disabled = true;
@@ -102,6 +103,49 @@ function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'log
       if (/criar/.test(location.hash)) history.replaceState(null, '', '#painel');
       start();
     } catch (err) { $('#lerr').textContent = err.message; btn.disabled = false; }
+  };
+}
+
+// Esqueci a senha: pede o link por e-mail (ou mostra o contato do suporte, se o envio não estiver ligado)
+const authCard = (inner) => { document.body.innerHTML = `<div class="login-wrap"><div class="login"><img src="/app/mark.svg" alt="Kardume" width="44" height="44" style="display:block;border-radius:12px">${inner}<p class="small muted" style="margin:18px 0 0;text-align:center"><a href="#" id="toLogin">Voltar para entrar</a></p></div></div>`; $('#toLogin').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#'); showLogin('login'); }; };
+async function showForgot(email = '') {
+  const info = await api('GET', '/api/password/info').catch(() => ({ mail: false }));
+  if (!info.mail) {
+    authCard(`<h1>Esqueceu a senha?</h1><p>Fale com o suporte${info.contact ? ` em <a href="mailto:${esc(info.contact)}">${esc(info.contact)}</a>` : ''} pelo e-mail da sua conta. Mandamos um link para você criar uma senha nova.</p>`);
+    return;
+  }
+  authCard(`<h1>Esqueceu a senha?</h1><p>Digite o e-mail da conta. Mandamos um link para criar uma senha nova (vale 1 hora).</p>
+  <form id="ff" class="form" style="grid-template-columns:1fr;gap:14px"><label>E-mail<input type="email" id="em" autocomplete="email" required value="${esc(email)}"></label>
+  <button class="btn primary">${ic('external')}Enviar link</button><p class="small err-t" id="lerr" style="margin:0"></p></form>`);
+  $('#em').focus();
+  $('#ff').onsubmit = async (e) => {
+    e.preventDefault(); const btn = e.submitter; btn.disabled = true; const em = $('#em').value;
+    try {
+      await api('POST', '/api/password/forgot', { email: em });
+      authCard(`<h1>Confira seu e-mail</h1><p>Se existir uma conta com <b>${esc(em)}</b>, o link chega em alguns minutos. Olhe também o spam.</p>`);
+    } catch (err) { $('#lerr').textContent = err.message; btn.disabled = false; }
+  };
+}
+// Link do e-mail: #redefinir/<token>
+async function showReset(token) {
+  let who;
+  try { who = await api('POST', '/api/password/check', { token }); } catch (err) {
+    authCard(`<h1>Link vencido</h1><p>${esc(err.message)}</p><p><a href="#esqueci" id="again">Pedir outro link</a></p>`);
+    $('#again').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#esqueci'); showForgot(); };
+    return;
+  }
+  authCard(`<h1>Senha nova</h1><p>Para <b>${esc(who.email)}</b>. Depois de salvar, os outros aparelhos saem da conta.</p>
+  <form id="rf" class="form" style="grid-template-columns:1fr;gap:14px"><input type="email" autocomplete="username" value="${esc(who.email)}" hidden>
+  <label>Senha nova (8 ou mais caracteres)<input type="password" id="pw" minlength="8" required autocomplete="new-password"></label>
+  <label>Repita a senha<input type="password" id="pw2" minlength="8" required autocomplete="new-password"></label>
+  <button class="btn primary">${ic('lock')}Salvar e entrar</button><p class="small err-t" id="lerr" style="margin:0"></p></form>`);
+  $('#pw').focus();
+  $('#rf').onsubmit = async (e) => {
+    e.preventDefault(); const btn = e.submitter;
+    if ($('#pw').value !== $('#pw2').value) { $('#lerr').textContent = 'as senhas não são iguais'; return; }
+    btn.disabled = true;
+    try { await api('POST', '/api/password/reset', { token, password: $('#pw').value }); history.replaceState(null, '', '#painel'); start(); }
+    catch (err) { $('#lerr').textContent = err.message; btn.disabled = false; }
   };
 }
 
@@ -140,8 +184,10 @@ function countUp(el) {
 }
 
 async function start() {
+  const hm = location.hash.match(/^#redefinir\/(.+)$/);
+  if (hm) return showReset(decodeURIComponent(hm[1]));
   ME = await api('GET', '/api/me');
-  if (!ME.user) return showLogin();
+  if (!ME.user) return location.hash === '#esqueci' ? showForgot() : showLogin();
   shell();
   paintPlan();
   if (!ME.access.ok && !ME.user.is_admin) { location.hash = 'assinatura'; window.onhashchange = route; STATUS = {}; return route(); }
@@ -1302,7 +1348,7 @@ ROUTES.admin = async (arg) => {
           <button data-ext7="${w.id}">Somar 7 dias</button>
           <button data-end="${w.id}">Encerrar acesso agora</button>
           <button data-block="${w.id}" data-on="${w.status === 'blocked' ? 0 : 1}">${w.status === 'blocked' ? 'Desbloquear' : 'Bloquear'}</button>
-          ${u.id ? `<button data-pw="${u.id}" data-email="${esc(u.email)}">Gerar nova senha</button>` : ''}
+          ${u.id ? `<button data-rl="${u.id}" data-email="${esc(u.email)}">Link para nova senha</button><button data-pw="${u.id}" data-email="${esc(u.email)}">Gerar nova senha</button>` : ''}
         </div></details></div></td></tr>`; }).join('')}</tbody></table></div>`;
   const field = (p, k, l, type = 'text', hint = '') => `<label class="${k === 'pitch' ? 'full' : ''}">${l}${type === 'checkbox' ? '' : `<input data-pk="${k}" data-pid="${p.id}" type="${type}" value="${esc(p[k] ?? '')}" ${hint ? `placeholder="${esc(hint)}"` : ''}>`}</label>`;
   const planos = `<div class="banner info"><span>Para cobrar pela HubPay: crie na HubPay um produto (pagamento único) para cada plano e período, cole aqui o <b>link do checkout</b> e o <b>ID do produto ou da oferta</b>, e cadastre o webhook da aba Cobrança. Cada pagamento aprovado soma 30 dias (mensal) ou 365 dias (anual) ao cliente com o mesmo e-mail.</span></div>
@@ -1344,6 +1390,11 @@ ROUTES.admin = async (arg) => {
   $$('[data-end]').forEach((b) => (b.onclick = () => confirm('Encerrar o acesso deste cliente agora?') && run(null, () => patch(b.dataset.end, { end_now: true }, 'Acesso encerrado'))));
   $$('[data-block]').forEach((b) => (b.onclick = () => run(null, () => patch(b.dataset.block, { status: b.dataset.on === '1' ? 'blocked' : 'active' }, b.dataset.on === '1' ? 'Bloqueado' : 'Desbloqueado'))));
   $$('[data-enter]').forEach((b) => (b.onclick = () => run(b, async () => { await api('POST', `/api/admin/workspaces/${b.dataset.enter}/enter`); location.hash = 'painel'; location.reload(); })));
+  $$('[data-rl]').forEach((b) => (b.onclick = () => run(null, async () => {
+    const r = await api('POST', `/api/admin/users/${b.dataset.rl}/reset-link`);
+    modal('Link para nova senha', `<p>Envie ao cliente <b>${esc(b.dataset.email)}</b>. Ele cria a senha que quiser; o link vale ${r.minutes} minutos e só uma vez.</p><div class="copybox"><span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.link)}</span><button class="btn sm" id="crl">${ic('copy')}Copiar</button></div>`);
+    $('#crl').onclick = () => navigator.clipboard.writeText(r.link).then(() => toast('Link copiado'));
+  })));
   $$('[data-pw]').forEach((b) => (b.onclick = () => confirm(`Gerar uma senha nova para ${b.dataset.email}? A atual para de funcionar.`) && run(null, async () => {
     const r = await api('POST', `/api/admin/users/${b.dataset.pw}/password`);
     modal('Senha nova', `<p>Envie ao cliente <b>${esc(b.dataset.email)}</b>:</p><div class="copybox"><span class="mono">${esc(r.password)}</span><button class="btn sm" id="cpw">${ic('copy')}Copiar</button></div><p class="small muted">Ele pode trocar em Ajustes → Minha conta.</p>`, '', (d) => { $('#cpw', d).onclick = () => copy(r.password); });

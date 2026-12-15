@@ -16,6 +16,8 @@ export const config = {
     qps: Number(env('TIKTOK_QPS', '8')), // fique abaixo do aprovado (começa em 10)
   },
   cdn: { url: env('CDN_URL', 'https://cdn-videos-eight.vercel.app').replace(/\/$/, ''), password: env('CDN_PASSWORD') },
+  // e-mail transacional (recuperar senha). Sem chave, o painel diz para falar com o suporte.
+  mail: { resendKey: env('RESEND_API_KEY'), from: env('MAIL_FROM') },
   telegram: { token: env('TELEGRAM_BOT_TOKEN'), chatId: env('TELEGRAM_CHAT_ID') },
   company: {
     name: env('COMPANY_NAME', '[Razão social]'),

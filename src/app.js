@@ -115,6 +115,61 @@ r.on('POST', '/api/signup', async (req, res) => {
   send(res, 200, { ok: true });
 }, { public: true });
 
+// Recuperar senha: link assinado de 1 hora. Leva o fim do hash da senha atual,
+// então para de valer assim que a senha muda (uso único sem tabela nova).
+const RESET_MIN = 60;
+const resetToken = (u) => sign(`p:${u.id}:${Date.now() + RESET_MIN * 6e4}:${String(u.pass_hash).slice(-16)}`);
+const resetLink = (u) => `${config.publicUrl}/app#redefinir/${encodeURIComponent(resetToken(u))}`;
+const mailReady = () => Boolean(config.mail.resendKey && config.mail.from);
+async function sendResetMail(u) {
+  const link = resetLink(u);
+  const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;color:#14110F">
+<h2 style="margin:0 0 12px">Redefinir sua senha do Kardume</h2>
+<p>Recebemos um pedido para trocar a senha da conta <b>${u.email.replace(/[<>&"]/g, '')}</b>.</p>
+<p><a href="${link}" style="display:inline-block;background:#2B59FF;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Criar senha nova</a></p>
+<p style="color:#615B52;font-size:13px">O link vale por ${RESET_MIN} minutos e só funciona uma vez. Se não foi você, ignore este e-mail: a senha atual continua valendo.</p></div>`;
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { authorization: `Bearer ${config.mail.resendKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: config.mail.from, to: [u.email], subject: 'Redefinir sua senha do Kardume', html, text: `Crie uma senha nova (vale ${RESET_MIN} min): ${link}` }),
+  });
+  if (!r.ok) throw new Error(`envio de e-mail falhou (${r.status})`);
+}
+r.on('GET', '/api/password/info', (req, res) => send(res, 200, { mail: mailReady(), contact: config.company.email || '' }), { public: true });
+// Resposta igual exista ou não a conta (não revela quem é cliente)
+r.on('POST', '/api/password/forgot', async (req, res) => {
+  const { email } = await readBody(req);
+  if (!validEmail(email)) throw new HttpError(400, 'e-mail inválido');
+  if (!mailReady()) throw new HttpError(503, 'o envio por e-mail ainda não está ligado; fale com o suporte');
+  const t = await throttle(req, email);
+  await t.fail(); // conta como tentativa: segura quem dispara muitos pedidos
+  const u = await one('SELECT id, email, pass_hash FROM users WHERE email=$1', [normEmail(email)]);
+  if (u) await sendResetMail(u).catch((e) => logEvent('error', 'conta', `recuperar senha: ${e.message}`));
+  send(res, 200, { ok: true });
+}, { public: true });
+function readReset(token) {
+  const v = unsign(String(token || ''));
+  const [k, uid, exp, tail] = String(v || '').split(':');
+  if (k !== 'p' || !(Number(exp) > Date.now())) return null;
+  return { uid: Number(uid), tail };
+}
+r.on('POST', '/api/password/check', async (req, res) => {
+  const t = readReset((await readBody(req)).token);
+  const u = t && await one('SELECT email, pass_hash FROM users WHERE id=$1', [t.uid]);
+  if (!u || String(u.pass_hash).slice(-16) !== t.tail) throw new HttpError(400, 'link vencido ou já usado: peça outro');
+  send(res, 200, { email: u.email });
+}, { public: true });
+r.on('POST', '/api/password/reset', async (req, res) => {
+  const b = await readBody(req);
+  const t = readReset(b.token);
+  const u = t && await one('SELECT id, workspace_id, pass_hash FROM users WHERE id=$1', [t.uid]);
+  if (!u || String(u.pass_hash).slice(-16) !== t.tail) throw new HttpError(400, 'link vencido ou já usado: peça outro');
+  if (String(b.password || '').length < 8) throw new HttpError(400, 'a senha precisa ter 8 caracteres ou mais');
+  await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1, last_login_at=now() WHERE id=$1', [u.id, hashPassword(b.password)]);
+  await withWs(u.workspace_id, () => logEvent('info', 'conta', 'senha redefinida pelo link'));
+  await startSession(res, u.id, u.workspace_id);
+  send(res, 200, { ok: true });
+}, { public: true });
+
 r.on('POST', '/api/logout', (req, res) => { setCookie(res, 'sess', '', { maxAge: 0, secure: secure() }); send(res, 200, { ok: true }); }, { public: true });
 r.on('POST', '/api/logout-all', async (req, res) => {
   const c = await loadCtx(req);
@@ -245,6 +300,12 @@ r.on('POST', '/api/admin/users/:id/password', async (req, res, p) => {
   const r2 = await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1 WHERE id=$1', [p.id, hashPassword(pw)]);
   if (!r2.rowCount) throw new HttpError(404, 'usuário não encontrado');
   send(res, 200, { password: pw });
+}, { open: true });
+r.on('POST', '/api/admin/users/:id/reset-link', async (req, res, p) => {
+  await superAdmin(req);
+  const u = await one('SELECT id, email, pass_hash FROM users WHERE id=$1', [p.id]);
+  if (!u) throw new HttpError(404, 'usuário não encontrado');
+  send(res, 200, { link: resetLink(u), minutes: RESET_MIN });
 }, { open: true });
 r.on('PUT', '/api/admin/plans', async (req, res) => { await superAdmin(req); send(res, 200, await savePlans((await readBody(req)).plans)); }, { open: true });
 r.on('GET', '/api/admin/billing', async (req, res) => {
