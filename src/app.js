@@ -632,7 +632,7 @@ r.on('PUT', '/api/settings', async (req, res) => {
   }
   send(res, 200, { ok: true });
 });
-r.on('POST', '/api/telegram/test', async (req, res) => send(res, 200, { ok: await notify('✅ Teste do Console TikTok: alertas funcionando.') }));
+r.on('POST', '/api/telegram/test', async (req, res) => send(res, 200, { ok: await notify('✅ Teste do Kardume: alertas funcionando.') }));
 r.on('GET', '/api/events', async (req, res) => send(res, 200, await all('SELECT * FROM events_log WHERE workspace_id=$1 ORDER BY id DESC LIMIT 200', [ws()])));
 
 /* ---------------- Entrada ---------------- */

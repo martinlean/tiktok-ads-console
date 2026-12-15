@@ -106,10 +106,10 @@ export async function createCharge({ workspace, user, plan, period, document }) 
 
   const row = await one(`INSERT INTO billing_charges(workspace_id, user_id, plan, period, days, amount, status) VALUES ($1,$2,$3,$4,$5,$6,'creating') RETURNING *`,
     [workspace.id, user?.id || null, plan, period, PERIODS[period].days, amount]);
-  const company = process.env.COMPANY_TRADE_NAME || 'Traffic Analisys';
+  const company = 'Kardume';
   const body = {
     payment_method: 'pix',
-    item: { name: `${company} · Plano ${p.name} (${PERIODS[period].label})`, amount, description: `Console TikTok Ads · ${p.name} · ${PERIODS[period].days} dias de acesso` },
+    item: { name: `${company} · Plano ${p.name} (${PERIODS[period].label})`, amount, description: `Kardume · ${p.name} · ${PERIODS[period].days} dias de acesso` },
     customer: { name: user?.name || workspace.name || 'Cliente', email: user?.email, ...(doc ? { document: doc } : {}) },
     idempotency_key: `console-charge-${row.id}`,
     tracking: { external_id: `ws-${workspace.id}` },

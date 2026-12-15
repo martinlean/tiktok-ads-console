@@ -52,7 +52,7 @@ const NAV = [
 ];
 let ME = null;
 const navGroups = () => (ME?.user?.is_admin ? [...NAV, ['Administração', [['admin', 'shield', 'Clientes e planos']]]] : NAV);
-const BRAND = `<div class="brand"><span class="logo"></span><div>Traffic Analisys<small>Console TikTok Ads</small></div></div>`;
+const BRAND = `<div class="brand"><span class="logo"></span><div>Kardume<small>Escala no TikTok Ads</small></div></div>`;
 
 function shell() {
   document.body.innerHTML = `<div class="topbar">${BRAND}<button class="btn icon ghost" id="menuBtn" aria-label="Abrir menu">${ic('menu', 'lg')}</button></div>
@@ -76,7 +76,7 @@ const initials = (s) => String(s).replace(/@.*/, '').split(/[\s._-]+/).filter(Bo
 function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'login') {
   const signup = mode === 'signup';
   document.body.innerHTML = `<div class="login-wrap"><div class="login"><span class="logo" style="width:40px;height:40px;border-radius:11px"></span>
-  <h1>${signup ? 'Criar sua conta' : 'Entrar no console'}</h1><p>${signup ? '7 dias grátis com tudo do plano Pro. Sem cartão.' : 'Traffic Analisys · campanhas, catálogos e vendas do TikTok Ads.'}</p>
+  <h1>${signup ? 'Criar sua conta' : 'Entrar no console'}</h1><p>${signup ? '7 dias grátis com tudo do plano Pro. Sem cartão.' : 'Kardume · escale no TikTok Ads em todas as suas contas.'}</p>
   <div class="tabs auth-tabs"><button type="button" data-m="login" class="${signup ? '' : 'on'}">Entrar</button><button type="button" data-m="signup" class="${signup ? 'on' : ''}">Criar conta</button></div>
   <form id="lf" class="form" style="grid-template-columns:1fr;gap:14px">
     ${signup ? `<label>Seu nome<input id="nm" autocomplete="name" required></label><label>Empresa (opcional)<input id="co" autocomplete="organization"></label>` : ''}

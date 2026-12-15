@@ -227,7 +227,7 @@ Para listas grandes, mande em partes de até ~2000 produtos com mode=upsert.`,
 export const PROMPTS = [
   { name: 'subir_catalogo', title: 'Subir um catálogo', description: 'Passo a passo para subir um catálogo (planilha, link ou lista) e deixá-lo pronto no TikTok.',
     arguments: [{ name: 'fonte', description: 'arquivo, link ou descrição dos produtos', required: false }],
-    text: (a) => `Quero subir um catálogo no Console TikTok${a.fonte ? ` a partir de: ${a.fonte}` : ''}.
+    text: (a) => `Quero subir um catálogo no Kardume${a.fonte ? ` a partir de: ${a.fonte}` : ''}.
 1. Chame status e listar_catalogos. Se não houver catálogo adequado, crie com criar_catalogo (sem bc_id enquanto a API do TikTok não estiver ligada).
 2. Importe com importar_produtos (url para link, text para conteúdo de arquivo, products para lista; em partes de até 2000).
 3. Mostre o relatório: válidos, inválidos e os motivos. Corrija o que der com editar_produto e pergunte o que faltar.

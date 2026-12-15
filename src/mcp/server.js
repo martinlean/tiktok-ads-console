@@ -82,7 +82,7 @@ async function handleMessage(appHandler, m) {
         result = {
           protocolVersion: VERSIONS.includes(p.protocolVersion) ? p.protocolVersion : VERSIONS[0],
           capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, resources: {} },
-          serverInfo: { name: 'console-tiktok-ads', title: 'Console TikTok Ads', version: '1.0.0' },
+          serverInfo: { name: 'console-tiktok-ads', title: 'Kardume · TikTok Ads', version: '1.0.0' },
           instructions: INSTRUCTIONS,
         };
         break;
