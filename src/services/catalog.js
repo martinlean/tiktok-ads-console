@@ -43,7 +43,7 @@ export async function syncCatalogs(bcId) {
   const data = await get('catalog/get/', { bc_id: bcId, page_size: 100 }, { token });
   for (const c of data.list || []) {
     await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token) VALUES ($1,$2,$3,$4,$5,'tiktok',$6)
-             ON CONFLICT (catalog_id) DO UPDATE SET name=$3, region=$4, currency=$5, bc_id=$2, updated_at=now()`,
+             ON CONFLICT (catalog_id) DO UPDATE SET name=$3, region=COALESCE($4, catalogs.region), currency=COALESCE($5, catalogs.currency), bc_id=$2, updated_at=now()`,
     [String(c.catalog_id), bcId, c.catalog_name || c.name, c.catalog_conf?.region_code || null, c.catalog_conf?.currency || null, randomId(18)]);
   }
   return listCatalogs(bcId);
