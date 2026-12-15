@@ -101,7 +101,7 @@ export function landingPage(plans) {
 <meta name="description" content="Conecte todas as suas BCs e contas de anúncio, suba criativos em massa e veja a venda real de cada anúncio. 7 dias grátis.">
 <meta name="theme-color" content="#07080C"><link rel="icon" href="/app/favicon.svg">
 <link rel="preload" href="/app/bricolage.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/app/dmsans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/app/lp.css"><script src="/app/lp.js" defer></script></head><body>
+<link rel="stylesheet" href="/app/lp.css"><script src="/app/lp.js" defer></script><script src="/app/globe.js" defer></script></head><body>
 <header class="top"><div class="wrap"><a class="logo" href="/" aria-label="Kardume"><img src="/app/mark.svg" alt="" width="30" height="30">kardume</a>
 <nav aria-label="Seções"><a href="#funcoes">Funções</a><a href="#escala">Como funciona</a><a href="#planos">Planos</a><a href="#duvidas">Dúvidas</a></nav>
 <div class="acts"><a class="enter" href="/app">Entrar</a><a class="btn sm primary" href="/app#criar">Testar 7 dias</a></div></div></header>
@@ -112,7 +112,7 @@ export function landingPage(plans) {
 <p class="lead">Coloque a verba só no que vende, corte o prejuízo na hora e multiplique o que funciona em todas as suas BCs e contas de anúncio.</p>
 <div class="ctas"><a class="btn primary" href="/app#criar">Testar 7 dias grátis</a><a class="btn" href="#planos">Ver os planos</a></div>
 <small class="muted">Sem cartão. Cancele quando quiser.</small></div>
-<div class="hero-vis" aria-hidden="true"><img src="/app/globe.svg" alt="" width="520" height="520">
+<div class="hero-vis" aria-hidden="true"><img class="globe-fb" src="/app/globe.svg" alt="" width="520" height="520"><canvas class="globe" data-globe width="620" height="620"></canvas>
 <div class="float f1"><span class="rs">R$</span><span>Venda aprovada · <b>R$ 197</b><small>São Paulo · agora</small></span></div>
 <div class="float f2"><span><b>Lote publicado</b><small>72 campanhas · 12 contas · 3 BCs</small></span></div>
 <div class="float f3"><span class="dot"></span><span>Regra pausou Fone ANC<small>ROI 0,47 · há 2 min</small></span></div></div>

@@ -83,7 +83,7 @@ try {
     assert.ok(rootHtml.includes(t), `/ (LP) sem ${t}`);
   assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(rootHtml), 'LP com script embutido (a CSP bloquearia)');
   assert.ok(!/\son[a-z]+=/i.test(rootHtml), 'LP com handler embutido (a CSP bloquearia)');
-  for (const f of ['/app/lp.css', '/app/lp.js', '/app/globe.svg', '/app/bricolage.woff2', '/app/dmsans.woff2']) {
+  for (const f of ['/app/lp.css', '/app/lp.js', '/app/globe.svg', '/app/globe.js', '/app/bricolage.woff2', '/app/dmsans.woff2']) {
     const r = await http('GET', f, null, { raw: true }); assert.equal(r.status, 200, f);
   }
   ok('LP nova em / (pt-BR, planos do banco, sem script embutido); empresa em /empresa; /precos leva aos planos; arquivos da LP respondem');

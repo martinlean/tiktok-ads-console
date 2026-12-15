@@ -56,11 +56,15 @@ section { padding:56px 0; }
 .ctas { display:flex; gap:12px; flex-wrap:wrap; }
 .hero-vis { position:relative; height:540px; align-self:end; }
 .hero-vis img { position:absolute; left:10px; top:10px; width:520px; height:520px; }
+.hero-vis canvas.globe { position:absolute; left:-20px; top:-6px; width:600px; height:600px; opacity:0; transition:opacity 1.2s ease; cursor:grab; touch-action:pan-y; }
+.hero-vis canvas.globe:active { cursor:grabbing; }
+.hero-vis canvas.globe.on { opacity:1; } .hero-vis canvas.globe.on ~ .float { pointer-events:none; }
+.hero-vis:has(canvas.globe.on) .globe-fb { display:none; }
 .float { position:absolute; padding:12px 14px; border-radius:10px; background:var(--card); border:1px solid var(--line); box-shadow:0 12px 30px rgba(0,0,0,.45); font-size:13px; display:flex; gap:10px; align-items:center; animation:rise .8s var(--ease) both; }
 .float small { color:var(--muted); font-size:12px; display:block; }
 .float .rs { width:30px; height:30px; border-radius:8px; background:var(--profit); color:var(--bg); display:flex; align-items:center; justify-content:center; font-weight:700; flex:none; }
 .float .dot { width:8px; height:8px; border-radius:50%; background:var(--loss); flex:none; }
-.f1 { right:0; top:70px; width:230px; } .f2 { left:-10px; top:200px; width:220px; animation-delay:.15s; } .f3 { right:30px; bottom:70px; width:220px; animation-delay:.3s; }
+.f1 { right:-6px; top:46px; width:230px; } .f2 { left:-30px; top:120px; width:220px; animation-delay:.15s; } .f3 { right:-16px; bottom:120px; width:220px; animation-delay:.3s; }
 @keyframes rise { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
 
 /* problema */
@@ -204,7 +208,7 @@ footer.site nav { display:flex; gap:22px; flex-wrap:wrap; } footer.site a { text
   section { padding:40px 0; }
   .hero { padding-top:24px; } .hero-box { padding:28px 20px 0; } .hero h1 { font-size:clamp(36px,10.5vw,48px); }
   .bk-bc .bk-acc:nth-of-type(n+3) { display:none; }
-  .hero-vis { height:360px; } .hero-vis img { width:340px; height:340px; left:50%; transform:translateX(-50%); top:6px; }
+  .hero-vis { height:360px; } .hero-vis img { width:340px; height:340px; left:50%; transform:translateX(-50%); top:6px; } .hero-vis canvas.globe { width:420px; height:420px; left:50%; margin-left:-210px; top:-14px; }
   .f2 { display:none; } .f1 { top:12px; right:-6px; } .f3 { bottom:22px; right:auto; left:-6px; }
   .tbl .tr { font-size:13px; padding:12px; } .tbl .th { padding:10px 12px; }
   .tbl .hide-sm { display:none; }
