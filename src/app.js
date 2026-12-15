@@ -27,6 +27,8 @@ import { evaluate, RULE_DEFAULTS } from './services/rules.js';
 import { notify } from './services/telegram.js';
 import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
 import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
+import { createCharge, getCharge, refreshPending, chargeFromWebhook, chargesOf, hubpayStatus, saveHubpayKey, testHubpay } from './services/hubpay.js';
+import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const secure = () => config.publicUrl.startsWith('https');
@@ -99,6 +101,7 @@ r.on('POST', '/api/logout', (req, res) => { setCookie(res, 'sess', '', { maxAge:
 r.on('GET', '/api/me', async (req, res) => {
   const c = await loadCtx(req);
   if (!c?.user) return send(res, 200, { admin: false, user: null });
+  if (c.access?.state !== 'internal' && await refreshPending(c.workspace.id, 3).catch(() => 0)) { c.workspace = await one('SELECT * FROM workspaces WHERE id=$1', [c.workspace.id]); c.access = accessOf(c.workspace); }
   const plan = await withWs(c.workspace.id, () => planOf(c.workspace));
   send(res, 200, {
     admin: true, // compatível: "entrou no painel"
@@ -128,13 +131,28 @@ r.on('PUT', '/api/account', async (req, res) => {
 /* ---------------- Assinatura do cliente ---------------- */
 r.on('GET', '/api/billing', async (req, res) => {
   const c = await loadCtx(req);
+  if (await refreshPending(c.workspace.id, 5).catch(() => 0)) { c.workspace = await one('SELECT * FROM workspaces WHERE id=$1', [c.workspace.id]); c.access = accessOf(c.workspace); }
   const plans = await getPlans();
   send(res, 200, {
     workspace: { name: c.workspace.name, plan: c.workspace.plan, trial_ends_at: c.workspace.trial_ends_at, paid_until: c.workspace.paid_until },
     access: c.access, current: await planOf(c.workspace), usage: await usage(), email: c.user?.email || null,
     plans: plans.map(({ hubpay_ids, hubpay_ids_year, ...p }) => p),
     history: await all(`SELECT received_at, status, amount, plan, days, applied FROM billing_events WHERE workspace_id=$1 ORDER BY id DESC LIMIT 50`, [c.workspace.id]),
+    charges: await chargesOf(c.workspace.id),
+    pix: (await hubpayStatus()).configured,
   });
+}, { open: true });
+// Pix do plano pela API da HubPay (o QR aparece no próprio console)
+r.on('POST', '/api/billing/charge', async (req, res) => {
+  const c = await loadCtx(req);
+  if (c.workspace.plan === 'interno') throw new HttpError(400, 'este espaço é interno e não paga plano');
+  const b = await readBody(req);
+  send(res, 200, await createCharge({ workspace: c.workspace, user: c.user, plan: b.plan, period: b.period === 'year' ? 'year' : 'month', document: b.document }));
+}, { open: true });
+r.on('GET', '/api/billing/charge/:id', async (req, res, p) => {
+  const c = await loadCtx(req);
+  const ch = await getCharge(c.workspace.id, Number(p.id) || 0);
+  send(res, 200, { ...ch, access: ch.status === 'paid' ? accessOf(await one('SELECT * FROM workspaces WHERE id=$1', [c.workspace.id])) : undefined });
 }, { open: true });
 r.on('GET', '/api/plans', async (req, res) => send(res, 200, (await getPlans()).map(({ hubpay_ids, hubpay_ids_year, ...p }) => p)), { public: true });
 
@@ -142,7 +160,11 @@ r.on('GET', '/api/plans', async (req, res) => send(res, 200, (await getPlans()).
 r.on('POST', '/webhooks/hubpay/:secret', async (req, res, p) => {
   const b = await billingConfig();
   if (!safeEqual(p.secret, b.webhook_secret)) throw new HttpError(401, 'segredo inválido');
-  send(res, 200, await recordBilling(await readBody(req)));
+  const body = await readBody(req);
+  // Pix gerado pelo console: confirma perguntando à HubPay (o corpo do aviso não basta)
+  const fromApi = await chargeFromWebhook(body);
+  if (fromApi) return send(res, 200, fromApi);
+  send(res, 200, await recordBilling(body));
 }, { public: true });
 
 /* ---------------- Área do administrador do SaaS ---------------- */
@@ -202,12 +224,18 @@ r.on('PUT', '/api/admin/plans', async (req, res) => { await superAdmin(req); sen
 r.on('GET', '/api/admin/billing', async (req, res) => {
   await superAdmin(req);
   const b = await billingConfig();
+  await refreshPending(null, 20).catch(() => 0);
   send(res, 200, {
+    hubpay: await hubpayStatus(),
+    charges: await all(`SELECT c.id, c.created_at, c.paid_at, c.status, c.plan, c.period, c.amount, c.hubpay_id, c.error, w.name AS workspace
+      FROM billing_charges c JOIN workspaces w ON w.id=c.workspace_id ORDER BY c.id DESC LIMIT 100`),
     webhook_url: `${config.publicUrl}/webhooks/hubpay/${b.webhook_secret}`,
     events: await all(`SELECT e.id, e.received_at, e.email, e.status, e.amount, e.plan, e.days, e.applied, e.note, e.workspace_id, w.name AS workspace
       FROM billing_events e LEFT JOIN workspaces w ON w.id=e.workspace_id ORDER BY e.id DESC LIMIT 200`),
   });
 }, { open: true });
+r.on('PUT', '/api/admin/hubpay', async (req, res) => { await superAdmin(req); send(res, 200, await saveHubpayKey((await readBody(req)).api_key)); }, { open: true });
+r.on('POST', '/api/admin/hubpay/test', async (req, res) => { await superAdmin(req); send(res, 200, await testHubpay()); }, { open: true });
 r.on('GET', '/api/admin/billing/:id', async (req, res, p) => { await superAdmin(req); send(res, 200, await one('SELECT * FROM billing_events WHERE id=$1', [p.id])); }, { open: true });
 
 /* ---------------- Site público ---------------- */
@@ -417,6 +445,23 @@ r.on('GET', '/api/catalogs/:id/products', async (req, res, p) => {
   send(res, 200, await listProducts(p.id, { status: u.get('status'), review: u.get('review'), search: u.get('q'), limit: u.get('limit'), offset: u.get('offset') }));
 });
 // Importa: { csv | text (CSV, TSV, XML) | products[] | url, mode: upsert|replace, send: true envia ao TikTok se o catálogo estiver ligado }
+// Vídeo do produto: o navegador envia direto ao Vercel Blob (sem o limite de 4,5 MB da função)
+export const VIDEO_MAX_MB = 500;
+r.on('POST', '/api/uploads/video', async (req, res) => {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new HttpError(503, 'envio de vídeo indisponível: armazenamento não configurado');
+  const b = await readBody(req);
+  const size = Number(b.size) || 0;
+  if (size > VIDEO_MAX_MB * 1024 * 1024) throw new HttpError(400, `vídeo grande demais (máximo ${VIDEO_MAX_MB} MB)`);
+  if (b.type && !/^video\//.test(String(b.type))) throw new HttpError(400, 'escolha um arquivo de vídeo (MP4 ou MOV)');
+  const base = String(b.name || 'video.mp4').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(-80) || 'video.mp4';
+  const pathname = `console/ws-${ws()}/produtos/${/\.(mp4|mov|webm|m4v)$/i.test(base) ? base : `${base}.mp4`}`;
+  const token = await generateClientTokenFromReadWriteToken({
+    token: process.env.BLOB_READ_WRITE_TOKEN, pathname, addRandomSuffix: true,
+    allowedContentTypes: ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'],
+    maximumSizeInBytes: VIDEO_MAX_MB * 1024 * 1024, validUntil: Date.now() + 60 * 60 * 1000,
+  });
+  send(res, 200, { token, pathname, max_mb: VIDEO_MAX_MB });
+});
 r.on('POST', '/api/catalogs/:id/products', async (req, res, p) => {
   const b = await readBody(req, 20 * 1024 * 1024);
   const report = b.url ? await importFromUrl(p.id, b) : await importProducts(p.id, b);

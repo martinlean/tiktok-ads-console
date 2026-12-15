@@ -861,6 +861,7 @@ async function catalogPage(id) {
     const inGroups = new Set(groups.flatMap((g) => g[1]));
     groups.push(['Detalhes', shown.map((f) => f.key).filter((k) => !inGroups.has(k))]);
     const fld = (k) => { const f = shown.find((x) => x.key === k); if (!f) return '';
+      if (k === 'video_link') return videoField(data.video_link || '');
       const val = k === 'sku_id' ? p?.sku_id || '' : data[k] ?? '';
       const input = k === 'description' ? `<textarea data-k="${k}" style="font-family:inherit;min-height:84px">${esc(val)}</textarea>`
         : `<input data-k="${k}" value="${esc(val)}" ${k === 'sku_id' && p ? 'readonly' : ''} ${k === 'google_product_category' ? `list="gcats" placeholder="${esc(cat.google_category ? `herda: ${cat.google_category}` : 'ex.: 201 ou Relógios')}"` : ''}>`;
@@ -870,20 +871,63 @@ async function catalogPage(id) {
       ${p && why(p).length ? `<div class="banner info">${why(p).map(esc).join('<br>')}</div>` : ''}
       <datalist id="gcats">${cats.map((c) => `<option value="${c.id}">${esc(c.label)} — ${esc(c.path)}</option>`).join('')}</datalist>
       ${groups.map(([g, keys]) => `<h3>${g}</h3><div class="form" style="grid-template-columns:1fr 1fr">${keys.map(fld).join('')}</div>`).join('')}`,
-    `<button class="btn primary" id="esave">${ic('check')}Salvar</button>`, (dr) => {
+    `${cat.source === 'tiktok' ? '<label class="inline small" style="margin-right:auto"><input type="checkbox" id="epush" checked>Enviar ao TikTok ao salvar</label>' : ''}<button class="btn primary" id="esave">${ic('check')}Salvar</button>`, (dr) => {
+      bindVideoField(dr, () => $('[data-k=title]', dr)?.value || p?.sku_id || '');
       $('#esave', dr).onclick = (e) => run(e.target, async () => {
         const body = {};
         $$('[data-k]', dr).forEach((el) => { if (el.dataset.k !== 'sku_id') body[el.dataset.k] = el.value.trim(); });
         const sku = p?.sku_id || $('[data-k=sku_id]', dr).value.trim();
         if (!sku) throw new Error('informe o SKU');
         for (const k of Object.keys(body)) if (body[k] === '' && (data[k] === undefined || data[k] === '')) delete body[k];
+        if ($('.vup', dr)?.dataset.busy) throw new Error('espere o vídeo terminar de enviar');
         const r = await api('PUT', `/api/catalogs/${enc}/products/${encodeURIComponent(sku)}`, body);
-        toast(r.valid ? 'Produto salvo e válido' : `Salvo com erro: ${r.errors[0]}`, 5000); dr.close(); again();
+        let msg = r.valid ? 'Produto salvo e válido' : `Salvo com erro: ${r.errors[0]}`;
+        if (r.valid && $('#epush', dr)?.checked) {
+          try { const pr = await api('POST', `/api/catalogs/${enc}/push`, {}); msg = `Produto salvo e enviado ao TikTok (${pr.sent} na fila de aprovação)`; }
+          catch (err) { msg = `Produto salvo, mas o envio ao TikTok falhou: ${err.message}`; }
+        }
+        toast(msg, 6000); dr.close(); again();
       });
     });
   }
 }
 const FIELDS_CACHE = {};
+// Vídeo do produto: arquivo enviado pelo próprio console (vai direto ao armazenamento) ou link
+function videoField(url) {
+  return `<div class="full vup"><span class="lbl">video_link <span class="muted small">· vídeo do produto no catálogo (MP4 ou MOV, vertical 9:16 de preferência)</span></span>
+    <div class="vup-box">
+      <video class="vup-prev" ${url ? `src="${esc(url)}"` : 'hidden'} muted playsinline controls preload="metadata"></video>
+      <div class="vup-side">
+        <input data-k="video_link" value="${esc(url)}" placeholder="https://… ou envie um arquivo">
+        <div class="row" style="gap:8px;flex-wrap:wrap"><label class="btn sm">${ic('upload')}Enviar vídeo<input type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v" hidden></label>
+          <button type="button" class="btn sm ghost vup-clear" ${url ? '' : 'hidden'}>Remover vídeo</button></div>
+        <div class="vup-bar" hidden><i></i></div><span class="vup-msg muted small"></span>
+      </div></div></div>`;
+}
+let blobPut = null;
+function bindVideoField(root, titleOf) {
+  const box = $('.vup', root); if (!box) return;
+  const input = $('[data-k=video_link]', box), prev = $('.vup-prev', box), file = $('input[type=file]', box);
+  const bar = $('.vup-bar', box), fill = $('.vup-bar i', box), msg = $('.vup-msg', box), clear = $('.vup-clear', box);
+  const show = (u) => { if (u) { prev.src = u; prev.hidden = false; clear.hidden = false; } else { prev.removeAttribute('src'); prev.hidden = true; clear.hidden = true; } };
+  input.onchange = () => show(/^https:\/\//.test(input.value.trim()) ? input.value.trim() : '');
+  clear.onclick = () => { input.value = ''; show(''); msg.textContent = ''; };
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = '';
+    if (!f) return;
+    box.dataset.busy = '1'; bar.hidden = false; fill.style.width = '2%'; msg.textContent = `Enviando ${f.name} (${(f.size / 1048576).toFixed(1)} MB)…`;
+    try {
+      const t = await api('POST', '/api/uploads/video', { name: f.name, size: f.size, type: f.type });
+      blobPut ||= (await import('https://esm.sh/@vercel/blob@2.9.0/client')).put;
+      const blob = await blobPut(t.pathname, f, { access: 'public', token: t.token, contentType: f.type || 'video/mp4', multipart: f.size > 20 * 1048576,
+        onUploadProgress: (e) => { fill.style.width = `${Math.max(2, Math.round(e.percentage))}%`; } });
+      input.value = blob.url; show(blob.url); fill.style.width = '100%';
+      msg.textContent = 'Vídeo enviado. Salve o produto para ele ir ao catálogo.';
+      api('POST', '/api/videos', { url: blob.url, name: `Produto · ${titleOf() || f.name}` }).catch(() => {});
+    } catch (e) { msg.textContent = `Não enviou: ${e.message}`; bar.hidden = true; }
+    finally { delete box.dataset.busy; }
+  };
+}
 // Arquivo grande: manda em partes (o servidor aceita ~4 MB por envio). Repete o cabeçalho em cada parte.
 function splitCsv(text, name) {
   if (text.length < 3_000_000 || /\.xml$/i.test(name) || text.trimStart().startsWith('<')) return [text];
@@ -1019,7 +1063,8 @@ ROUTES.assinatura = async () => {
       <div class="price"><small>R$</small>${num(period === 'year' ? price / 12 : price, period === 'year' ? 2 : 0)}<span>/mês</span></div>
       <div class="small muted">${period === 'year' ? `R$ ${num(price, 2)} por ano (2 meses grátis)` : 'cobrança mensal'}</div>
       <ul>${FEATURES(p).map((f) => (Array.isArray(f) ? `<li class="${f[0] ? '' : 'off'}">${ic(f[0] ? 'check' : 'x')}${f[1]}</li>` : `<li>${ic('check')}${f}</li>`)).join('')}</ul>
-      ${isCur ? `<a class="btn" ${url ? `href="${esc(url)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${ic('refresh')}Renovar</a>`
+      ${b.pix ? `<button class="btn ${p.highlight || isCur ? 'primary' : ''}" data-buy="${esc(p.id)}">${ic(isCur ? 'refresh' : 'wallet')}${isCur ? 'Renovar' : `Assinar ${esc(p.name)}`} · Pix</button>`
+        : isCur ? `<a class="btn" ${url ? `href="${esc(url)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${ic('refresh')}Renovar</a>`
         : url ? `<a class="btn ${p.highlight ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">${ic('wallet')}Assinar ${esc(p.name)}</a>`
         : `<button class="btn" disabled>Em breve</button>`}</div>`;
   };
@@ -1028,10 +1073,48 @@ ROUTES.assinatura = async () => {
   ${a.state === 'internal' ? '' : `<div class="card"><div class="chart-head"><h2>Uso do plano ${esc(cur.name)}</h2></div><div class="uses">${meter('accounts', 'Contas de anúncio ativas')}${meter('catalogs', 'Catálogos')}${meter('products', 'Produtos')}</div></div>
   <div class="plans-head"><h2>Planos</h2><div class="seg"><button class="btn sm ${period === 'month' ? 'primary' : ''}" data-p="month">Mensal</button><button class="btn sm ${period === 'year' ? 'primary' : ''}" data-p="year">Anual · 2 meses grátis</button></div></div>
   <div class="plans">${b.plans.map(card).join('')}</div>
-  <div class="banner info"><span>O pagamento é feito pela <b>HubPay</b> (Pix ou cartão). Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.</span></div>
+  ${(b.charges || []).filter((c) => c.status === 'pending').map((c) => `<div class="banner warn"><span>Pix em aberto: plano ${esc(b.plans.find((p) => p.id === c.plan)?.name || c.plan)} (${c.period === 'year' ? 'anual' : 'mensal'}) · ${money(c.amount)}</span><button class="btn sm" data-open="${c.id}">Ver Pix</button></div>`).join('')}
+  <div class="banner info"><span>${b.pix ? `Pagamento por <b>Pix</b> aqui mesmo, processado pela <b>HubPay</b>. O acesso é liberado sozinho em segundos depois do pagamento. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias, sem renovação automática.`
+    : `O pagamento é feito pela <b>HubPay</b>. Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.`}</span></div>
   <div class="card"><h2>Pagamentos</h2>${b.history.length ? `<table><thead><tr><th>Data</th><th>Plano</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>${b.history.map((h) => `<tr><td>${when(h.received_at)}</td><td>${esc(h.plan || '—')}${h.days ? ` · ${h.days} dias` : ''}</td><td><span class="tag ${h.status === 'approved' ? 'ok' : h.status === 'refunded' ? 'err' : ''}">${esc({ approved: 'aprovado', refunded: 'reembolsado', pending: 'pendente', canceled: 'cancelado' }[h.status] || h.status)}</span></td><td class="n">${h.amount ? money(h.amount) : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum pagamento ainda.</div>'}</div>`}`;
   $$('[data-p]').forEach((x) => (x.onclick = () => { ROUTES.assinatura.period = x.dataset.p; route(); }));
+  $$('[data-buy]').forEach((x) => (x.onclick = () => run(x, async () => pixDrawer(await api('POST', '/api/billing/charge', { plan: x.dataset.buy, period }), b.plans))));
+  $$('[data-open]').forEach((x) => (x.onclick = () => run(x, async () => pixDrawer(await api('GET', `/api/billing/charge/${x.dataset.open}`), b.plans))));
 };
+// Pix do plano: QR, copia e cola e a confirmação sozinha
+function pixDrawer(c, plans) {
+  const plan = plans.find((p) => p.id === c.plan);
+  let timer = null, done = false;
+  const img = c.qr_base64 ? (c.qr_base64.startsWith('data:') ? c.qr_base64 : `data:image/png;base64,${c.qr_base64}`) : '';
+  drawer(`Pagar com Pix · ${esc(plan?.name || c.plan)}`, `<div class="pix">
+      <div class="pix-amount"><small>${c.period === 'year' ? 'Plano anual · 365 dias' : 'Plano mensal · 30 dias'}</small><b>${money(c.amount)}</b></div>
+      ${img ? `<img class="pix-qr" src="${img}" alt="QR Code do Pix">` : ''}
+      <ol class="pix-steps small muted"><li>Abra o app do seu banco e escolha <b>Pix › Ler QR Code</b> ou <b>Pix copia e cola</b>.</li><li>Confira o valor e pague.</li><li>Esta tela confirma sozinha e libera o acesso.</li></ol>
+      <label class="small muted">Pix copia e cola<div class="pix-code mono">${esc(c.qr_code || '')}</div></label>
+      <button class="btn primary" id="pixcopy">${ic('copy')}Copiar código Pix</button>
+      <div class="statusline warn" id="pixst"><span class="dot warn"></span><div><b>Aguardando pagamento</b><span>${c.expires_at ? `vale até ${new Date(c.expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'confirmação automática'}</span></div></div>
+    </div>`, '', (dr) => {
+    $('#pixcopy', dr).onclick = () => copy(c.qr_code || '');
+    const st = $('#pixst', dr);
+    const tick = async () => {
+      if (done || !dr.isConnected) return clearInterval(timer);
+      try {
+        const r = await api('GET', `/api/billing/charge/${c.id}`);
+        if (r.status === 'paid') {
+          done = true; clearInterval(timer);
+          st.className = 'statusline ok'; st.innerHTML = `<span class="dot ok"></span><div><b>Pagamento confirmado</b><span>plano ${esc(plan?.name || c.plan)} liberado${r.access?.until ? ` até ${new Date(r.access.until).toLocaleDateString('pt-BR')}` : ''}</span></div>`;
+          toast('Pagamento confirmado. Obrigado!', 6000);
+          ME = await api('GET', '/api/me'); if (typeof paintPlan === 'function') paintPlan();
+          setTimeout(() => { if (dr.close) dr.close(); route(); }, 2500);
+        } else if (r.status === 'expired') {
+          done = true; clearInterval(timer);
+          st.className = 'statusline err'; st.innerHTML = '<span class="dot err"></span><div><b>Este Pix venceu</b><span>feche e gere outro</span></div>';
+        }
+      } catch { /* tenta de novo */ }
+    };
+    timer = setInterval(tick, 4000);
+  });
+}
 
 /* ---------------- Administração do SaaS ---------------- */
 ROUTES.admin = async (arg) => {
@@ -1070,7 +1153,15 @@ ROUTES.admin = async (arg) => {
       <div class="form" style="grid-template-columns:1fr">${field(p, 'checkout_url', 'Checkout mensal (link da HubPay)', 'url', 'https://www.hubpay.tech/c/...')}${field(p, 'hubpay_ids', 'IDs do produto/oferta mensal', 'text', 'separe por vírgula')}
       ${field(p, 'checkout_url_year', 'Checkout anual (link da HubPay)', 'url', 'https://www.hubpay.tech/c/...')}${field(p, 'hubpay_ids_year', 'IDs do produto/oferta anual', 'text', 'separe por vírgula')}</div></div>`).join('')}</div>
     <div class="row end"><button class="btn primary" id="savePlans">${ic('check')}Salvar planos</button></div>`;
-  const cobranca = `<div class="card"><h2>Webhook da HubPay</h2><p class="muted small">Na HubPay, em Integrações/Webhooks, cadastre este link para os eventos de venda aprovada e reembolso. Não altere os webhooks de outros funis.</p>
+  const hp = bill.hubpay || {};
+  const chTag = (st) => ({ paid: '<span class="tag ok">pago</span>', pending: '<span class="tag warn">aguardando</span>', expired: '<span class="tag">venceu</span>', refunded: '<span class="tag err">reembolsado</span>', failed: '<span class="tag err">falhou</span>', creating: '<span class="tag">criando</span>' }[st] || esc(st));
+  const cobranca = `<div class="card"><div class="chart-head"><h2>API da HubPay</h2>${hp.configured ? '<span class="tag ok">ligada</span>' : '<span class="tag warn">falta a chave</span>'}</div>
+    <p class="muted small">O cliente paga o plano por Pix na própria tela de Assinatura: o console cria a cobrança pela API da HubPay (sem checkout e sem produto cadastrado lá) e confere o pagamento sozinho. Crie a chave na HubPay em <b>API e chaves › Nova chave</b>, com a permissão <b>Ler e criar cobranças</b>, e cole aqui. A chave é testada antes de salvar e fica guardada criptografada.</p>
+    ${hp.configured ? `<div class="copybox"><span class="mono">${esc(hp.key || '')}</span><span class="muted small">${hp.from_env ? 'variável da Vercel' : hp.checked_at ? `conferida ${ago(hp.checked_at)}` : ''}</span><button class="btn sm" id="hptest">${ic('refresh')}Testar</button></div>` : ''}
+    <div class="form" style="margin-top:10px"><label class="full">${hp.configured ? 'Trocar a chave' : 'Chave secreta (hp_live_…)'}<input id="hpkey" type="password" autocomplete="off" placeholder="hp_live_..."></label>
+      <label>&nbsp;<button class="btn primary" id="hpsave">${ic('check')}Testar e salvar</button></label>${hp.configured && !hp.from_env ? `<label>&nbsp;<button class="btn ghost" id="hpdel">Remover chave</button></label>` : ''}</div></div>
+    <div class="card"><h2>Pix gerados pelo console</h2>${(bill.charges || []).length ? `<table><thead><tr><th>Criado</th><th>Cliente</th><th>Plano</th><th>Situação</th><th class="n">Valor</th><th>ID na HubPay</th></tr></thead><tbody>${bill.charges.map((c) => `<tr><td class="small">${when(c.created_at)}</td><td class="small">${esc(c.workspace)}</td><td>${esc(c.plan)} · ${c.period === 'year' ? 'anual' : 'mensal'}</td><td>${chTag(c.status)}${c.error ? `<div class="small err-t">${esc(c.error)}</div>` : ''}</td><td class="n">${money(c.amount)}</td><td class="mono small">${esc(c.hubpay_id || '—')}</td></tr>`).join('')}</tbody></table>` : emptyState('coins', 'Nenhum Pix ainda', 'Quando um cliente escolher um plano, a cobrança aparece aqui.')}</div>
+    <div class="card"><h2>Aviso da HubPay (opcional)</h2><p class="muted small">Não é preciso: o console confere o Pix sozinho. Se quiser a confirmação instantânea mesmo com a tela fechada, cadastre este link num webhook da HubPay só com o evento <b>purchase.completed</b>. O aviso só faz o console perguntar à HubPay; nada é liberado pelo conteúdo do aviso. Não altere os webhooks de outros funis.</p>
     <div class="copybox"><span class="mono">${esc(bill.webhook_url)}</span><button class="btn sm" data-copy="${esc(bill.webhook_url)}">${ic('copy')}Copiar</button></div></div>
     <div class="card"><h2>Eventos recebidos</h2>${bill.events.length ? `<table><thead><tr><th>Quando</th><th>E-mail</th><th>Situação</th><th>Plano</th><th>Cliente</th><th>Resultado</th><th></th></tr></thead><tbody>${bill.events.map((e) => `<tr><td class="small">${when(e.received_at)}</td><td class="small">${esc(e.email || '—')}</td><td><span class="tag ${e.status === 'approved' ? 'ok' : e.status === 'refunded' ? 'err' : ''}">${esc(e.status)}</span></td><td>${esc(e.plan || '—')}${e.days ? ` · ${e.days}d` : ''}</td><td class="small">${esc(e.workspace || '—')}</td><td class="small ${e.applied ? 'ok-t' : 'muted'}">${esc(e.note || '')}</td><td><button class="btn sm ghost" data-raw="${e.id}">Ver</button></td></tr>`).join('')}</tbody></table>` : emptyState('wallet', 'Nenhum evento ainda', 'Quando a HubPay mandar a primeira venda, ela aparece aqui com o que o console fez.')}</div>`;
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('shield')}Administração</div><h1>Clientes e planos</h1><span class="sub">só você vê esta área</span></div>
@@ -1094,6 +1185,9 @@ ROUTES.admin = async (arg) => {
     const r = await api('POST', `/api/admin/users/${b.dataset.pw}/password`);
     modal('Senha nova', `<p>Envie ao cliente <b>${esc(b.dataset.email)}</b>:</p><div class="copybox"><span class="mono">${esc(r.password)}</span><button class="btn sm" id="cpw">${ic('copy')}Copiar</button></div><p class="small muted">Ele pode trocar em Ajustes → Minha conta.</p>`, '', (d) => { $('#cpw', d).onclick = () => copy(r.password); });
   })));
+  $('#hpsave') && ($('#hpsave').onclick = (e) => run(e.target, async () => { const k = $('#hpkey').value.trim(); if (!k) throw new Error('cole a chave'); await api('PUT', '/api/admin/hubpay', { api_key: k }); toast('Chave da HubPay conferida e salva'); route(); }));
+  $('#hptest') && ($('#hptest').onclick = (e) => run(e.target, async () => { await api('POST', '/api/admin/hubpay/test'); toast('HubPay respondeu: chave ok'); route(); }));
+  $('#hpdel') && ($('#hpdel').onclick = (e) => confirm('Remover a chave? Os clientes não conseguirão pagar até cadastrar outra.') && run(e.target, async () => { await api('PUT', '/api/admin/hubpay', { api_key: '' }); route(); }));
   $$('[data-raw]').forEach((b) => (b.onclick = () => run(null, async () => { const e = await api('GET', `/api/admin/billing/${b.dataset.raw}`); drawer('Evento da HubPay', `<pre class="raw">${esc(JSON.stringify(e.raw, null, 2))}</pre>`); })));
   if ($('#cq')) {
     const rows = $$('tr[data-w]');

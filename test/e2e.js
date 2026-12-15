@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123',
 };
 Object.assign(process.env, env);
 const procs = [];
@@ -197,6 +197,10 @@ try {
   assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 0, 'só os não enviados');
   await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { price: 79.9 });
   assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1, 'editado volta a ser enviado');
+  const vurl = 'https://lojateste.public.blob.vercel-storage.com/console/ws-1/produtos/x9-AbC.mp4';
+  await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { video_link: vurl });
+  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1);
+  assert.equal((await mock()).products.find((x) => x.catalog_id === pushed.catalog_id && x.sku_id === 'X9').video_url, vurl, 'vídeo do produto vai ao TikTok');
   await http('POST', `/api/catalogs/${pushed.catalog_id}/feed`, {});
   ok(`catálogo local ligado ao BC (${pushed.catalog_id}): 3 válidos enviados, inválido fica de fora, feed mantido, reenvio só do que mudou`);
   const catCfg = { ...base, catalog: { catalog_id, bc_id: bc, product_set_id } };
@@ -528,6 +532,67 @@ try {
   const ov2 = await http('GET', '/api/admin/overview');
   assert.equal(ov2.totals.paying, 1); assert.equal(ov2.totals.mrr, 197);
   ok('HubPay: pagamento aprovado libera 30 dias do plano certo, repetido não soma, pagamento antes do cadastro vale quando a conta nasce (anual = 365 dias), reembolso corta, produto desconhecido fica para o admin; MRR no admin');
+
+  // Pix pela API da HubPay (sem checkout): chave no admin, QR no console, confirmação pela consulta
+  await as(jarB, async () => {
+    assert.equal((await http('GET', '/api/billing')).pix, false);
+    await assert.rejects(http('POST', '/api/billing/charge', { plan: 'pro', period: 'month' }), /503/);
+  });
+  await assert.rejects(http('PUT', '/api/admin/hubpay', { api_key: 'qualquer' }), /400/);
+  await assert.rejects(http('PUT', '/api/admin/hubpay', { api_key: 'hp_live_chave_errada_0000' }), /502.*API key/);
+  await as(jarB, async () => assert.rejects(http('PUT', '/api/admin/hubpay', { api_key: 'hp_live_x' }), /403|401/));
+  const hps = await http('PUT', '/api/admin/hubpay', { api_key: 'hp_live_chave_de_teste_9f3a' });
+  assert.equal(hps.configured, true); assert.equal(hps.key, 'hp_live_••••9f3a');
+  assert.ok(!JSON.stringify(await http('GET', '/api/admin/billing')).includes('chave_de_teste'), 'a chave nunca volta inteira');
+  const hpPay = (id) => fetch(`http://localhost:${MOCK}/__hubpay/pay/${id}`, { method: 'POST' });
+  let chB;
+  await as(jarB, async () => {
+    const bill = await http('GET', '/api/billing');
+    assert.equal(bill.pix, true);
+    await assert.rejects(http('POST', '/api/billing/charge', { plan: 'nao-existe', period: 'month' }), /400/);
+    chB = await http('POST', '/api/billing/charge', { plan: 'pro', period: 'month' });
+    assert.equal(chB.status, 'pending'); assert.equal(chB.amount, 197); assert.ok(chB.qr_code.startsWith('000201')); assert.ok(chB.qr_base64);
+    assert.equal((await http('POST', '/api/billing/charge', { plan: 'pro', period: 'month' })).id, chB.id, 'Pix em aberto é reaproveitado');
+    assert.equal((await http('GET', `/api/billing/charge/${chB.id}`)).status, 'pending');
+    assert.equal((await http('GET', '/api/me')).access.ok, false);
+  });
+  await as(jarC, async () => assert.rejects(http('GET', `/api/billing/charge/${chB.id}`), /404/));
+  const hpId = (await http('GET', '/api/admin/billing')).charges.find((c) => c.id === chB.id).hubpay_id;
+  // aviso falso antes de pagar não libera nada
+  await http('POST', hook, { event: 'purchase.completed', data: { transaction_id: hpId, status: 'paid' } });
+  await as(jarB, async () => assert.equal((await http('GET', '/api/me')).access.ok, false));
+  await hpPay(hpId);
+  await as(jarB, async () => {
+    const r = await http('GET', `/api/billing/charge/${chB.id}`);
+    assert.equal(r.status, 'paid'); assert.equal(r.access.state, 'paid');
+    const me = await http('GET', '/api/me');
+    assert.equal(me.workspace.plan, 'pro'); assert.ok(me.access.days_left >= 29 && me.access.days_left <= 31);
+    await http('GET', `/api/billing/charge/${chB.id}`); await http('GET', '/api/billing');
+    assert.ok((await http('GET', '/api/me')).access.days_left <= 31, 'conferir de novo não soma dias');
+    const bill = await http('GET', '/api/billing');
+    assert.ok(bill.history.some((x) => x.status === 'approved' && x.plan === 'pro' && x.days === 30));
+    // anual, confirmado pelo aviso da HubPay (com a tela fechada)
+    const chY = await http('POST', '/api/billing/charge', { plan: 'pro', period: 'year' });
+    assert.equal(chY.amount, 1970);
+    const idY = (await as(adminJar, () => http('GET', '/api/admin/billing'))).charges.find((c) => c.id === chY.id).hubpay_id;
+    await hpPay(idY);
+    const wh = await http('POST', hook, { event: 'purchase.completed', data: { transaction_id: idY, status: 'paid' } });
+    assert.equal(wh.status, 'paid');
+    await http('POST', hook, { event: 'purchase.completed', data: { transaction_id: idY, status: 'paid' } });
+    const me2 = await http('GET', '/api/me');
+    assert.ok(me2.access.days_left >= 393 && me2.access.days_left <= 396, `30 + 365 dias (${me2.access.days_left})`);
+  });
+  const hb = await http('GET', '/api/admin/billing');
+  assert.equal(hb.charges.filter((c) => c.status === 'paid').length, 2);
+  ok('Pix pela API da HubPay: chave testada e guardada sem aparecer, QR no console, Pix em aberto reaproveitado, cliente não vê Pix de outro, aviso falso não libera, pago = plano e +30 dias uma vez só, anual +365 pelo aviso');
+
+  step('Vídeo do produto');
+  const vt = await http('POST', '/api/uploads/video', { name: 'Relógio Ação 01.MOV', size: 30 * 1048576, type: 'video/quicktime' });
+  assert.ok(vt.token.startsWith('vercel_blob_client_')); assert.match(vt.pathname, /^console\/ws-1\/produtos\/Relogio-Acao-01\.MOV$/);
+  await assert.rejects(http('POST', '/api/uploads/video', { name: 'x.mp4', size: 900 * 1048576, type: 'video/mp4' }), /400.*500 MB/);
+  await assert.rejects(http('POST', '/api/uploads/video', { name: 'x.pdf', size: 1000, type: 'application/pdf' }), /400/);
+  await as(jarB, async () => assert.match((await http('POST', '/api/uploads/video', { name: 'b.mp4', size: 1000, type: 'video/mp4' })).pathname, new RegExp(`^console/ws-${wB.id}/`)));
+  ok('vídeo do produto: envio direto liberado só para vídeo de até 500 MB, na pasta do próprio cliente; o link vai ao TikTok como video_url');
 
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);

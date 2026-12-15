@@ -255,6 +255,31 @@ for (const level of ['campaign', 'adgroup', 'ad']) {
   };
 }
 
+const HP = { charges: {}, keys: {}, n: 0 };
+const HP_KEY = 'hp_live_chave_de_teste_9f3a';
+async function hubpay(req, res, u) {
+  const out = (st, body) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+  const m = u.pathname.match(/^\/__hubpay\/(pay|refund)\/(.+)$/);
+  if (m) { const c = HP.charges[m[2]]; if (!c) return out(404, {}); c.status = m[1] === 'pay' ? 'paid' : 'refunded'; if (m[1] === 'pay') c.paid_at = new Date().toISOString(); return out(200, c); }
+  if (req.headers['x-api-key'] !== HP_KEY) return out(401, { error: 'API key inválida' });
+  const path = u.pathname.replace('/hubpay/api/v1', '');
+  if (req.method === 'GET' && path === '/transactions') return out(200, { data: [], pagination: { total: 0 } });
+  if (req.method === 'POST' && path === '/charges') {
+    let raw = ''; for await (const ch of req) raw += ch;
+    const b = JSON.parse(raw || '{}');
+    if (b.payment_method !== 'pix' || !b.item?.name || !(b.item?.amount > 0) || !b.customer?.email || !b.customer?.name) return out(400, { error: 'campos inválidos' });
+    if (b.idempotency_key && HP.keys[b.idempotency_key]) return out(200, { data: HP.charges[HP.keys[b.idempotency_key]], idempotent_replay: true });
+    const id = `hpc_${++HP.n}`;
+    HP.charges[id] = { id, status: 'pending', payment_method: 'pix', amount: b.item.amount, created_at: new Date().toISOString(), item: b.item, customer: b.customer,
+      pix: { qr_code: `00020101021226850014br.gov.bcb.pix${id}`, qr_code_base64: 'data:image/png;base64,iVBORw0KGgo=', expires_at: new Date(Date.now() + 3600e3).toISOString() } };
+    if (b.idempotency_key) HP.keys[b.idempotency_key] = id;
+    return out(201, { data: HP.charges[id] });
+  }
+  const g = path.match(/^\/charges\/(.+)$/);
+  if (req.method === 'GET' && g) return HP.charges[g[1]] ? out(200, { data: HP.charges[g[1]] }) : out(404, { error: 'Cobrança não encontrada' });
+  return out(404, { error: 'rota' });
+}
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${port}`);
   // Página de autorização simulada: aprova na hora e volta ao redirect_uri
@@ -264,6 +289,8 @@ const server = http.createServer(async (req, res) => {
     back.searchParams.set('state', u.searchParams.get('state'));
     res.writeHead(302, { Location: back.toString() }); return res.end();
   }
+  // HubPay simulada (API v1 de cobranças)
+  if (u.pathname.startsWith('/hubpay/') || u.pathname.startsWith('/__hubpay/')) return hubpay(req, res, u);
   if (u.pathname === '/__state') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ...S, videos: Object.keys(S.videos).length })); }
   if (u.pathname === '/__sell') { // simula consumo: ativa contagem de gasto
     res.writeHead(200); return res.end('ok');

@@ -65,6 +65,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS videos_ws_url ON videos(workspace_id, url);
 ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_pkey;
 ALTER TABLE sales ADD PRIMARY KEY (workspace_id, id);`,
   },
+  {
+    v: 2,
+    sql: `
+CREATE TABLE IF NOT EXISTS billing_charges (
+  id serial PRIMARY KEY,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id int REFERENCES users(id) ON DELETE SET NULL,
+  plan text NOT NULL, period text NOT NULL, days int NOT NULL, amount numeric(12,2) NOT NULL,
+  status text NOT NULL DEFAULT 'creating',
+  hubpay_id text UNIQUE, qr_code text, qr_base64 text, expires_at timestamptz,
+  error text, raw jsonb, created_at timestamptz NOT NULL DEFAULT now(), paid_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS billing_charges_ws ON billing_charges(workspace_id, id);
+CREATE INDEX IF NOT EXISTS billing_charges_pending ON billing_charges(status, created_at) WHERE status='pending';`,
+  },
 ];
 
 let done = null;

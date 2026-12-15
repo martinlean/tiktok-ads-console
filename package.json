@@ -13,6 +13,7 @@
     "test": "node test/e2e.js"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "pg": "^8.23.1"
   },
   "type": "module",
