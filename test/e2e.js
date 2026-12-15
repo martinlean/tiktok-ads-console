@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
 };
 Object.assign(process.env, env);
 const procs = [];
@@ -588,11 +588,39 @@ try {
 
   step('Vídeo do produto');
   const vt = await http('POST', '/api/uploads/video', { name: 'Relógio Ação 01.MOV', size: 30 * 1048576, type: 'video/quicktime' });
-  assert.ok(vt.token.startsWith('vercel_blob_client_')); assert.match(vt.pathname, /^console\/ws-1\/produtos\/Relogio-Acao-01\.MOV$/);
+  assert.ok(vt.token.startsWith('vercel_blob_client_')); assert.match(vt.pathname, /^console\/ws-1\/videos\/Relogio-Acao-01\.MOV$/);
   await assert.rejects(http('POST', '/api/uploads/video', { name: 'x.mp4', size: 900 * 1048576, type: 'video/mp4' }), /400.*500 MB/);
   await assert.rejects(http('POST', '/api/uploads/video', { name: 'x.pdf', size: 1000, type: 'application/pdf' }), /400/);
   await as(jarB, async () => assert.match((await http('POST', '/api/uploads/video', { name: 'b.mp4', size: 1000, type: 'video/mp4' })).pathname, new RegExp(`^console/ws-${wB.id}/`)));
   ok('vídeo do produto: envio direto liberado só para vídeo de até 500 MB, na pasta do próprio cliente; o link vai ao TikTok como video_url');
+  const ft = await http('POST', '/api/media/upload', { kind: 'image', name: 'foto.png', size: 2 * 1048576, type: 'image/png' });
+  assert.match(ft.pathname, /^console\/ws-1\/fotos\/foto\.png$/);
+  await assert.rejects(http('POST', '/api/media/upload', { kind: 'image', name: 'x.gif', size: 1000, type: 'image/gif' }), /400/);
+  await assert.rejects(http('POST', '/api/media/upload', { kind: 'doc', name: 'x', size: 1 }), /400/);
+  const BL = 'https://lojateste.public.blob.vercel-storage.com/';
+  const mv = await http('POST', '/api/media', { kind: 'video', url: `${BL}console/ws-1/videos/Relogio-AbC.mp4`, name: 'Relógio.mp4', size: 3 * 1048576, width: 1080, height: 1920, duration: 14.2, poster_url: `${BL}console/ws-1/capas/Relogio-capa-x.jpg` });
+  assert.equal(mv.kind, 'video'); assert.equal(mv.width, 1080);
+  await http('POST', '/api/media', { kind: 'image', url: `${BL}console/ws-1/fotos/foto-Zz.jpg`, size: 400000, width: 800, height: 800 });
+  await assert.rejects(http('POST', '/api/media', { kind: 'image', url: 'https://outro-site.com/foto.jpg', size: 1 }), /400/);
+  const lib = await http('GET', '/api/media');
+  assert.equal(lib.items.length, 2); assert.ok(lib.used_bytes >= 3 * 1048576);
+  assert.equal((await http('GET', '/api/media?kind=image')).items.length, 1);
+  assert.ok((await http('GET', '/api/videos')).some((v) => v.url === mv.url), 'vídeo enviado vira criativo');
+  await as(jarB, async () => {
+    await assert.rejects(http('POST', '/api/media', { kind: 'image', url: `${BL}console/ws-1/fotos/foto-Zz.jpg`, size: 1 }), /403/);
+    assert.equal((await http('GET', '/api/media')).items.length, 0, 'cliente não vê mídia de outro');
+    await assert.rejects(http('DELETE', `/api/media/${mv.id}`), /404/);
+    await assert.rejects(http('POST', '/api/media/upload', { kind: 'video', name: 'g.mp4', size: 40 * 1024 ** 3, type: 'video/mp4' }), /400/);
+  });
+  // cota do plano: Start guarda 5 GB
+  await http('PATCH', `/api/admin/workspaces/${wB.id}`, { plan: 'start' });
+  await as(jarB, async () => {
+    await http('POST', '/api/media', { kind: 'video', url: `${BL}console/ws-${wB.id}/videos/grande-Q.mp4`, size: 4.9 * 1024 ** 3 });
+    await assert.rejects(http('POST', '/api/media/upload', { kind: 'video', name: 'mais.mp4', size: 400 * 1048576, type: 'video/mp4' }), /403.*5 GB/);
+  });
+  assert.equal((await http('DELETE', `/api/media/${mv.id}`)).ok, true);
+  assert.ok(!(await http('GET', '/api/videos')).some((v) => v.url === mv.url));
+  ok('mídia: foto e vídeo vão para a pasta do cliente, link de fora recusado, cliente não vê nem apaga a mídia de outro nem registra arquivo na pasta alheia, cota do plano (Start 5 GB), apagar tira do criativo');
 
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);

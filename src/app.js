@@ -28,7 +28,7 @@ import { notify } from './services/telegram.js';
 import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
 import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
 import { createCharge, getCharge, refreshPending, chargeFromWebhook, chargesOf, hubpayStatus, saveHubpayKey, testHubpay } from './services/hubpay.js';
-import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
+import { uploadToken, registerMedia, listMedia, deleteMedia } from './services/media.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const secure = () => config.publicUrl.startsWith('https');
@@ -445,23 +445,19 @@ r.on('GET', '/api/catalogs/:id/products', async (req, res, p) => {
   send(res, 200, await listProducts(p.id, { status: u.get('status'), review: u.get('review'), search: u.get('q'), limit: u.get('limit'), offset: u.get('offset') }));
 });
 // Importa: { csv | text (CSV, TSV, XML) | products[] | url, mode: upsert|replace, send: true envia ao TikTok se o catálogo estiver ligado }
-// Vídeo do produto: o navegador envia direto ao Vercel Blob (sem o limite de 4,5 MB da função)
-export const VIDEO_MAX_MB = 500;
-r.on('POST', '/api/uploads/video', async (req, res) => {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new HttpError(503, 'envio de vídeo indisponível: armazenamento não configurado');
-  const b = await readBody(req);
-  const size = Number(b.size) || 0;
-  if (size > VIDEO_MAX_MB * 1024 * 1024) throw new HttpError(400, `vídeo grande demais (máximo ${VIDEO_MAX_MB} MB)`);
-  if (b.type && !/^video\//.test(String(b.type))) throw new HttpError(400, 'escolha um arquivo de vídeo (MP4 ou MOV)');
-  const base = String(b.name || 'video.mp4').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(-80) || 'video.mp4';
-  const pathname = `console/ws-${ws()}/produtos/${/\.(mp4|mov|webm|m4v)$/i.test(base) ? base : `${base}.mp4`}`;
-  const token = await generateClientTokenFromReadWriteToken({
-    token: process.env.BLOB_READ_WRITE_TOKEN, pathname, addRandomSuffix: true,
-    allowedContentTypes: ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'],
-    maximumSizeInBytes: VIDEO_MAX_MB * 1024 * 1024, validUntil: Date.now() + 60 * 60 * 1000,
-  });
-  send(res, 200, { token, pathname, max_mb: VIDEO_MAX_MB });
+// Mídia do cliente: o navegador envia direto ao armazenamento do console (sem o limite de 4,5 MB da função)
+r.on('POST', '/api/media/upload', async (req, res) => send(res, 200, await uploadToken(await readBody(req))));
+r.on('POST', '/api/uploads/video', async (req, res) => send(res, 200, await uploadToken({ ...(await readBody(req)), kind: 'video' }))); // compatível
+r.on('POST', '/api/media', async (req, res) => {
+  const m = await registerMedia(await readBody(req));
+  if (m.kind === 'video') await addVideoUrl(m.url, m.name).catch(() => {}); // também vira criativo para campanhas
+  send(res, 200, m);
 });
+r.on('GET', '/api/media', async (req, res) => {
+  const u = new URL(req.url, 'http://x');
+  send(res, 200, await listMedia({ kind: ['image', 'video'].includes(u.searchParams.get('kind')) ? u.searchParams.get('kind') : null, q: u.searchParams.get('q') || '' }));
+});
+r.on('DELETE', '/api/media/:id', async (req, res, p) => send(res, 200, await deleteMedia(Number(p.id) || 0)));
 r.on('POST', '/api/catalogs/:id/products', async (req, res, p) => {
   const b = await readBody(req, 20 * 1024 * 1024);
   const report = b.url ? await importFromUrl(p.id, b) : await importProducts(p.id, b);

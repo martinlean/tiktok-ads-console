@@ -80,6 +80,20 @@ CREATE TABLE IF NOT EXISTS billing_charges (
 CREATE INDEX IF NOT EXISTS billing_charges_ws ON billing_charges(workspace_id, id);
 CREATE INDEX IF NOT EXISTS billing_charges_pending ON billing_charges(status, created_at) WHERE status='pending';`,
   },
+  {
+    v: 3,
+    sql: `
+CREATE TABLE IF NOT EXISTS media (
+  id serial PRIMARY KEY,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('image','video')),
+  url text NOT NULL, pathname text NOT NULL, name text, content_type text,
+  size bigint NOT NULL DEFAULT 0, width int, height int, duration numeric(8,2),
+  poster_url text, poster_pathname text, created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (workspace_id, url)
+);
+CREATE INDEX IF NOT EXISTS media_ws ON media(workspace_id, id DESC);`,
+  },
 ];
 
 let done = null;

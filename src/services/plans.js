@@ -6,14 +6,14 @@ import { deepFind, firstOf, statusOf } from './sales.js';
 
 export const TRIAL_DAYS = 7;
 export const DEFAULT_PLANS = [
-  { id: 'start', name: 'Start', price: 97, price_year: 970, accounts: 3, catalogs: 3, products: 2000, rules: false, mcp: false,
+  { id: 'start', name: 'Start', price: 97, price_year: 970, accounts: 3, catalogs: 3, products: 2000, storage_gb: 5, rules: false, mcp: false,
     pitch: 'Para quem está começando no TikTok Ads.', checkout_url: '', checkout_url_year: '', hubpay_ids: '', hubpay_ids_year: '' },
-  { id: 'pro', name: 'Pro', price: 197, price_year: 1970, accounts: 15, catalogs: 15, products: 20000, rules: true, mcp: true, highlight: true,
+  { id: 'pro', name: 'Pro', price: 197, price_year: 1970, accounts: 15, catalogs: 15, products: 20000, storage_gb: 30, rules: true, mcp: true, highlight: true,
     pitch: 'Para quem escala várias contas e catálogos.', checkout_url: '', checkout_url_year: '', hubpay_ids: '', hubpay_ids_year: '' },
-  { id: 'escala', name: 'Escala', price: 397, price_year: 3970, accounts: 100, catalogs: 100, products: 100000, rules: true, mcp: true,
+  { id: 'escala', name: 'Escala', price: 397, price_year: 3970, accounts: 100, catalogs: 100, products: 100000, storage_gb: 150, rules: true, mcp: true,
     pitch: 'Para agências e operações grandes.', checkout_url: '', checkout_url_year: '', hubpay_ids: '', hubpay_ids_year: '' },
 ];
-const UNLIMITED = { id: 'interno', name: 'Interno', price: 0, accounts: 1e9, catalogs: 1e9, products: 1e9, rules: true, mcp: true };
+const UNLIMITED = { id: 'interno', name: 'Interno', price: 0, accounts: 1e9, catalogs: 1e9, products: 1e9, storage_gb: 1e9, rules: true, mcp: true };
 const PLAN_KEYS = Object.keys(DEFAULT_PLANS[0]).concat('highlight');
 
 export async function getPlans() {
@@ -60,7 +60,8 @@ export const currentWorkspace = () => one('SELECT * FROM workspaces WHERE id = $
 export async function usage(id = ws()) {
   return one(`SELECT (SELECT count(*) FROM accounts WHERE workspace_id=$1 AND enabled)::int AS accounts,
     (SELECT count(*) FROM catalogs WHERE workspace_id=$1)::int AS catalogs,
-    (SELECT count(*) FROM catalog_products p JOIN catalogs c ON c.catalog_id=p.catalog_id WHERE c.workspace_id=$1)::int AS products`, [id]);
+    (SELECT count(*) FROM catalog_products p JOIN catalogs c ON c.catalog_id=p.catalog_id WHERE c.workspace_id=$1)::int AS products,
+    (SELECT COALESCE(sum(size),0) FROM media WHERE workspace_id=$1)::bigint AS storage_bytes`, [id]);
 }
 
 const LABEL = { accounts: 'contas de anúncio ativas', catalogs: 'catálogos', products: 'produtos' };
@@ -68,6 +69,11 @@ const LABEL = { accounts: 'contas de anúncio ativas', catalogs: 'catálogos', p
 export async function checkLimit(kind, adding = 1) {
   const w = await currentWorkspace();
   const plan = await planOf(w);
+  if (kind === 'storage') { // adding em bytes
+    const used = Number((await usage()).storage_bytes) || 0, max = (plan.storage_gb || 0) * 1024 ** 3;
+    if (used + adding > max) throw Object.assign(new Error(`Seu plano ${plan.name} guarda até ${plan.storage_gb} GB de mídia (em uso: ${(used / 1024 ** 3).toFixed(2)} GB). Apague arquivos em Mídia ou mude de plano em Assinatura.`), { status: 403 });
+    return;
+  }
   const used = (await usage())[kind];
   if (used + adding > plan[kind]) {
     throw Object.assign(new Error(`Seu plano ${plan.name} permite até ${plan[kind].toLocaleString('pt-BR')} ${LABEL[kind]} (em uso: ${used.toLocaleString('pt-BR')}). Mude de plano em Assinatura.`), { status: 403 });
