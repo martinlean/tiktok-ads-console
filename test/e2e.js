@@ -532,6 +532,7 @@ try {
     await assert.rejects(http('GET', '/api/catalogs'), /402/);
     const bill = await http('GET', '/api/billing');
     assert.equal(bill.access.ok, false); assert.equal(bill.plans.length, 3); assert.ok(!('hubpay_ids' in bill.plans[0]));
+    assert.equal(typeof bill.contact, 'string', 'assinatura traz o contato do suporte');
   });
   // admin entra no espaço do cliente (suporte) e volta
   const adminJar2 = { ...adminJar };

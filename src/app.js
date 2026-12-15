@@ -221,6 +221,7 @@ r.on('GET', '/api/billing', async (req, res) => {
     history: await all(`SELECT received_at, status, amount, plan, days, applied FROM billing_events WHERE workspace_id=$1 ORDER BY id DESC LIMIT 50`, [c.workspace.id]),
     charges: await chargesOf(c.workspace.id),
     pix: (await hubpayStatus()).configured,
+    contact: config.company.email || '',
   });
 }, { open: true });
 // Pix do plano pela API da HubPay (o QR aparece no próprio console)

@@ -155,6 +155,11 @@ async function showReset(token) {
 }
 
 const ROUTES = {};
+// tabela larga rola dentro do cartão (no celular) em vez de empurrar a página
+function wrapTables(root = document) {
+  $$('.card table', root).forEach((t) => { if (t.parentElement.classList.contains('tbl')) return; const w = document.createElement('div'); w.className = 'tbl'; t.before(w); w.append(t); });
+}
+new MutationObserver(() => wrapTables()).observe(document.documentElement, { childList: true, subtree: true });
 async function route() {
   ROUTE_GEN++;
   const [name, arg] = (location.hash.slice(1) || 'painel').split(/[/?]/);
@@ -166,7 +171,24 @@ async function route() {
   document.body.classList.add('loading-route');
   try { await (ROUTES[name] || ROUTES.painel)(arg); } catch (e) { view().innerHTML = `<div class="card err-t">Erro: ${esc(e.message)}</div>`; }
   document.body.classList.remove('loading-route');
+  planNotice(name);
   if (changed) { window.scrollTo(0, 0); animateIn(); }
+}
+
+// Aviso antes de acabar: teste grátis nos 3 últimos dias, plano pago nos 5 últimos
+function planNotice(name) {
+  const a = ME?.access; $('#planNotice')?.remove();
+  if (!a || !a.ok || name === 'assinatura' || ME.user?.is_admin && ME.workspace?.id !== ME.user?.own_workspace) return;
+  const soon = a.state === 'trial' ? a.days_left <= 3 : a.state === 'paid' ? a.days_left <= 5 : false;
+  const key = `kardume-aviso-${new Date().toISOString().slice(0, 10)}`;
+  if (!soon || localStorage.getItem(key)) return;
+  const d = a.days_left, when = d <= 0 ? 'hoje' : d === 1 ? 'amanhã' : `em ${d} dias`;
+  const el = document.createElement('div'); el.id = 'planNotice'; el.className = 'plan-notice';
+  el.innerHTML = `<span class="pn-ico">${ic('clock')}</span><div><b>${a.state === 'trial' ? `Seu teste grátis termina ${when}` : `Seu plano vence ${when}`}</b>
+    <span>${a.state === 'trial' ? 'Escolha um plano para não parar as subidas e a regra automática. Suas contas, catálogos e lotes continuam guardados.' : 'Renove para manter a regra automática e o painel funcionando sem pausa.'}</span></div>
+    <a class="btn sm primary" href="#assinatura">${ic('wallet')}${a.state === 'trial' ? 'Ver planos' : 'Renovar'}</a><button class="btn sm ghost icon" aria-label="Fechar aviso">${ic('x')}</button>`;
+  el.querySelector('button').onclick = () => { localStorage.setItem(key, '1'); el.remove(); };
+  view().prepend(el);
 }
 const SKELETON = '<div class="skeleton" aria-busy="true"><div class="sk h"></div><div class="row4"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div></div>';
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -207,7 +229,7 @@ async function start() {
 // Plano no rodapé do menu e aviso quando o admin está no espaço de um cliente
 function paintPlan() {
   const a = ME.access, el = $('#planInfo');
-  const label = a.state === 'internal' ? 'Plano interno' : a.state === 'trial' ? `Teste · ${a.days_left} dia${a.days_left === 1 ? '' : 's'}` : a.state === 'paid' ? `Plano ${ME.plan.name} · ${a.days_left} dias` : a.state === 'blocked' ? 'Acesso bloqueado' : 'Assinatura vencida';
+  const label = a.state === 'internal' ? 'Plano interno' : a.state === 'trial' ? `Teste · ${a.days_left} dia${a.days_left === 1 ? '' : 's'}` : a.state === 'paid' ? `Plano ${ME.plan.name} · ${a.days_left} dias` : a.state === 'blocked' ? 'Acesso bloqueado' : a.reason === 'teste grátis terminou' ? 'Teste encerrado' : 'Assinatura vencida';
   const tone = a.ok ? (a.state === 'trial' || a.days_left <= 5 ? 'warn' : 'ok') : 'err';
   el.innerHTML = `<span class="dot ${tone}"></span><div><b>${esc(ME.workspace.name)}</b>${label}</div>${a.state === 'internal' ? '' : `<span class="tag ${a.ok && a.state === 'paid' ? '' : 'accent'}">${a.ok && a.state === 'paid' ? 'Plano' : 'Assinar'}</span>`}`;
   $('#wsbar')?.remove();
@@ -347,7 +369,7 @@ ROUTES.painel = async () => {
   ];
   const done = steps.filter((x) => x[0]).length;
   const SRC = { catalogo: 'catalogos', conexoes: 'conexoes', regra: 'regras', regras: 'regras', lote: 'massa', vendas: 'vendas', mcp: 'shield', webhook: 'vendas' };
-  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('sparkles')}${hello}</div><h1>Painel</h1><span class="sub">Gasto e vendas atribuídas por UTM · gasto lido ${ago(t.last_read)}</span>
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('sparkles')}${hello}</div><h1>Painel</h1><span class="sub">Gasto e vendas atribuídas por UTM · ${t.last_read ? `gasto lido ${ago(t.last_read)}` : 'gasto ainda não lido'}</span>
     <div class="push"><div class="seg">${RANGES.map(([n, l]) => `<button class="btn sm ${curRange === n ? 'primary' : ''}" data-r="${n}">${l}</button>`).join('')}</div>
     <div class="dates">${ic('calendar')}<input type="date" id="from" value="${state.from}"><span>→</span><input type="date" id="to" value="${state.to}"></div></div></div>
   ${scopeBar(conns, state)}
@@ -370,12 +392,12 @@ ROUTES.painel = async () => {
   <div class="grid2 rev">
     <div class="card"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Por ${{ bc: 'BC', account: 'conta', campaign: 'campanha', adgroup: 'conjunto' }[state.level]}</h2>
       <div class="push"><div class="seg">${[['bc', 'BC'], ['account', 'Conta'], ['campaign', 'Campanha'], ['adgroup', 'Conjunto']].map(([k, l]) => `<button class="btn sm ${state.level === k ? 'primary' : ''}" data-l="${k}">${l}</button>`).join('')}</div></div></div>
-    ${d.rows.length ? `<table><thead><tr><th>Nome</th>${state.level === 'bc' ? '<th class="n">Contas</th>' : state.level !== 'account' && !state.acc ? '<th>Conta</th>' : ''}<th class="n">Gasto</th><th class="n">Vendas</th><th class="n">Receita</th><th class="n">ROI</th><th class="n">Lucro</th><th class="n">Cliques</th>${state.level === 'bc' ? '' : '<th>Status</th>'}</tr></thead><tbody>
+    ${d.rows.length ? `<div class="tbl"><table><thead><tr><th>Nome</th>${state.level === 'bc' ? '<th class="n">Contas</th>' : state.level !== 'account' && !state.acc ? '<th>Conta</th>' : ''}<th class="n">Gasto</th><th class="n">Vendas</th><th class="n">Receita</th><th class="n">ROI</th><th class="n">Lucro</th><th class="n">Cliques</th>${state.level === 'bc' ? '' : '<th>Status</th>'}</tr></thead><tbody>
     ${d.rows.map((r) => { const rr = r.spend > 0 ? r.revenue / r.spend : null; return `<tr><td><b>${esc(r.name || r.id)}</b>${r.id ? `<div class="small mono faint">${esc(r.id)}</div>` : ''}</td>${state.level === 'bc' ? `<td class="n">${num(r.accounts)}</td>` : state.level !== 'account' && !state.acc ? `<td class="muted">${esc(r.account || '')}</td>` : ''}
       <td class="n">${money(r.spend, r.currency)}</td><td class="n">${r.sales}${r.refunds ? ` <span class="muted">(-${r.refunds})</span>` : ''}</td><td class="n">${money(r.revenue)}</td>
       <td class="n"><span class="roi ${rr === null ? '' : rr >= 2 ? 'ok' : 'err'}">${rr === null ? '—' : `${num(rr, 2)}×`}</span></td><td class="n ${r.revenue - r.spend >= 0 ? 'ok-t' : 'err-t'}">${money(r.revenue - r.spend)}</td><td class="n">${num(r.clicks)}</td>
       ${state.level === 'bc' ? '' : `<td>${r.active === true ? '<span class="tag ok">ativo</span>' : r.active === false ? '<span class="tag">pausado</span>' : ''}${r.paused_by_rule ? ' <span class="tag warn">pela regra</span>' : ''}</td>`}</tr>`; }).join('')}
-    </tbody></table>` : emptyState('activity', 'Sem gasto nem vendas no período', 'Quando as campanhas rodarem, cada uma aparece aqui com gasto, vendas, ROI e lucro.')}</div>
+    </tbody></table></div>` : emptyState('activity', 'Sem gasto nem vendas no período', 'Quando as campanhas rodarem, cada uma aparece aqui com gasto, vendas, ROI e lucro.')}</div>
     <div class="card"><div class="chart-head"><h2>Atividade</h2><a class="small faint push" href="#ajustes">ver tudo</a></div>
       ${events.length ? `<ol class="timeline">${events.slice(0, 7).map((e) => `<li class="${e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : ''}"><span class="tl-ico">${ic(SRC[e.source] || 'activity')}</span>
         <div><span class="tl-msg">${esc(e.message)}</span><span class="small faint">${ago(e.at)} · ${esc(e.source)}</span></div></li>`).join('')}</ol>` : '<p class="small muted">Nada ainda.</p>'}</div>
@@ -694,7 +716,7 @@ ROUTES.lote = async (id) => {
     <div class="kpi"><div class="l">Erros</div><div class="v ${err ? 'err' : ''}">${err}</div></div><div class="kpi"><div class="l">Anúncios reprovados</div><div class="v ${rejected.length ? 'err' : ''}">${rejected.length}</div></div>
     <div class="kpi"><div class="l">Ativado</div><div class="v" style="font-size:16px">${b.activated_at ? when(b.activated_at) : 'ainda não'}</div></div></div>
   ${lotByAccount(d.items, b)}
-  ${rejected.length ? `<div class="card"><h2>Reprovados pelo TikTok</h2><table><tbody>${rejected.map((a) => `<tr><td class="mono small">${esc(a.campaign)}</td><td class="mono small">${a.ad_id}</td><td class="err-t">${esc(a.reason || a.status)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${rejected.length ? `<div class="card"><h2>Reprovados pelo TikTok</h2><ul class="rej">${rejected.map((a) => `<li><span class="err-t">${esc(a.reason || a.status)}</span><span class="small mono faint">${esc(a.campaign)} · anúncio ${esc(a.ad_id)}</span></li>`).join('')}</ul></div>` : ''}
   <div class="card"><table><thead><tr><th>#</th><th>Conta</th><th>Campanha</th><th>Etapa</th><th>Revisão</th><th>Situação</th></tr></thead><tbody>
   ${d.items.map((i) => { const ads = i.review?.ads || []; const ok = ads.filter((a) => /DELIVERY_OK|APPROV|DISABLE|NOT_DELIVER/i.test(a.status) && !/REJECT|REVIEW/i.test(a.status)).length; return `<tr><td>${i.seq}</td><td>${esc(i.account || i.advertiser_id)}</td>
     <td class="mono small">${esc(i.campaign_name)}${i.campaign_id ? `<div class="muted">${i.campaign_id}</div>` : ''}</td><td class="small">${esc(i.state === 'done' && b.activated_at ? 'criado e ativado' : i.step || '')}</td>
@@ -1356,9 +1378,10 @@ ROUTES.assinatura = async () => {
   ${a.state === 'internal' ? '' : `<div class="card"><div class="chart-head"><h2>Uso do plano ${esc(cur.name)}</h2></div><div class="uses">${meter('accounts', 'Contas de anúncio ativas')}${meter('catalogs', 'Catálogos')}${meter('products', 'Produtos')}</div></div>
   <div class="plans-head"><h2>Planos</h2><div class="seg"><button class="btn sm ${period === 'month' ? 'primary' : ''}" data-p="month">Mensal</button><button class="btn sm ${period === 'year' ? 'primary' : ''}" data-p="year">Anual · 2 meses grátis</button></div></div>
   <div class="plans">${b.plans.map(card).join('')}</div>
+  ${!b.pix && !b.plans.some((p) => p.checkout_url || p.checkout_url_year) ? `<div class="banner info"><span><b>A assinatura pelo console abre em breve.</b> ${a.ok ? 'Seu acesso continua normal até lá.' : 'Para liberar seu acesso agora,'} ${b.contact ? `fale com a gente em <a href="mailto:${esc(b.contact)}?subject=${encodeURIComponent('Assinatura Kardume: ' + b.workspace.name)}">${esc(b.contact)}</a>.` : 'fale com o suporte que te passou o acesso.'}</span></div>` : ''}
   ${(b.charges || []).filter((c) => c.status === 'pending').map((c) => `<div class="banner warn"><span>Pix em aberto: plano ${esc(b.plans.find((p) => p.id === c.plan)?.name || c.plan)} (${c.period === 'year' ? 'anual' : 'mensal'}) · ${money(c.amount)}</span><button class="btn sm" data-open="${c.id}">Ver Pix</button></div>`).join('')}
-  <div class="banner info"><span>${b.pix ? `Pagamento por <b>Pix</b> aqui mesmo, processado pela <b>HubPay</b>. O acesso é liberado sozinho em segundos depois do pagamento. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias, sem renovação automática.`
-    : `O pagamento é feito pela <b>HubPay</b>. Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.`}</span></div>
+  ${b.pix || b.plans.some((p) => p.checkout_url || p.checkout_url_year) ? `<div class="banner info"><span>${b.pix ? `Pagamento por <b>Pix</b> aqui mesmo, processado pela <b>HubPay</b>. O acesso é liberado sozinho em segundos depois do pagamento. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias, sem renovação automática.`
+    : `O pagamento é feito pela <b>HubPay</b>. Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.`}</span></div>` : ''}
   <div class="card"><h2>Pagamentos</h2>${b.history.length ? `<table><thead><tr><th>Data</th><th>Plano</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>${b.history.map((h) => `<tr><td>${when(h.received_at)}</td><td>${esc(h.plan || '—')}${h.days ? ` · ${h.days} dias` : ''}</td><td><span class="tag ${h.status === 'approved' ? 'ok' : h.status === 'refunded' ? 'err' : ''}">${esc({ approved: 'aprovado', refunded: 'reembolsado', pending: 'pendente', canceled: 'cancelado' }[h.status] || h.status)}</span></td><td class="n">${h.amount ? money(h.amount) : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum pagamento ainda.</div>'}</div>`}`;
   $$('[data-p]').forEach((x) => (x.onclick = () => { ROUTES.assinatura.period = x.dataset.p; route(); }));
   $$('[data-buy]').forEach((x) => (x.onclick = () => run(x, async () => pixDrawer(await api('POST', '/api/billing/charge', { plan: x.dataset.buy, period }), b.plans))));

@@ -55,7 +55,7 @@ ${[['Tênis casual', 'R$ 189,90', 'foto + vídeo', 'ok', 'Aprovado'], ['Sérum f
 const tblRule = () => `<div class="card tbl"><div class="cap" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Regra · ROI abaixo de 0,8 em 2 h</b><small>Se gastou mais de R$ 50 e o ROI está abaixo de 0,8, pausa. Religa às 08:00.</small></div>
 ${[['02:10', 'var(--loss)', 'Pausou Relógio smart · ROI 0,4', 'Loja · 03'], ['02:10', 'var(--loss)', 'Pausou 4 conjuntos sem venda', 'Agência'], ['08:00', 'var(--profit)', 'Religou 11 campanhas', '3 BCs'], ['09:30', 'var(--info)', 'Resumo do dia enviado no Telegram', 'todas']].map(([t, c, x, y]) => `<div class="tr" style="grid-template-columns:44px 10px 1fr auto;gap:12px"><span class="muted num">${t}</span><span class="rdot" style="background:${c}"></span><span>${x}</span><small class="muted hide-sm">${y}</small></div>`).join('')}</div>`;
 
-const dash = () => `<div class="dash"><aside><b style="display:flex;align-items:center;gap:8px"><img src="/app/mark.svg" alt="" width="22" height="22">kardume</b><span class="on">Painel</span><span>Campanhas</span><span>Subir em massa</span><span>Catálogos</span><span>Criativos</span><span>Regras</span><span>Conexões</span></aside>
+const dash = () => `<div class="dash"><aside><b style="display:flex;align-items:center;gap:8px"><img src="/app/mark-sm.svg" alt="" width="22" height="22">kardume</b><span class="on">Painel</span><span>Campanhas</span><span>Subir em massa</span><span>Catálogos</span><span>Criativos</span><span>Regras</span><span>Conexões</span></aside>
 <div class="main"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="font-size:30px">Hoje</h3><span class="btn sm primary">Novo lote</span></div>
 <div class="kpis">${[['Gasto', 'R$ 9.985', ''], ['Vendas', 'R$ 18.420', ''], ['ROI', '▲ 1,84', 'pos'], ['Pedidos', '94', '']].map(([a, b, c]) => `<div class="card kpi"><small>${a}</small><b class="num ${c}">${b}</b></div>`).join('')}</div>
 <div class="two">${tblCamps()}<div class="card feed"><b>Ao vivo</b>${[['var(--profit)', 'Venda de R$ 197', 'agora · Fone ANC'], ['var(--loss)', 'Regra pausou Relógio smart', 'há 15 min'], ['var(--act)', 'Lote “Black” publicado', 'há 1 h · 72 campanhas'], ['var(--info)', '12 produtos aprovados', 'há 2 h · catálogo']].map(([c, a, b]) => `<div><span class="rdot" style="background:${c};margin-top:6px"></span><span>${a}<small>${b}</small></span></div>`).join('')}</div></div></div></div>`;
@@ -102,7 +102,7 @@ export function landingPage(plans) {
 <meta name="theme-color" content="#000000"><link rel="icon" href="/app/favicon.svg">
 <link rel="preload" href="/app/bricolage.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/app/dmsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app/lp.css"><script src="/app/lp.js" defer></script><script src="/app/globe.js" defer></script></head><body>
-<header class="top"><div class="wrap"><a class="logo" href="/" aria-label="Kardume"><img src="/app/mark.svg" alt="" width="30" height="30">kardume</a>
+<header class="top"><div class="wrap"><a class="logo" href="/" aria-label="Kardume"><img src="/app/mark-sm.svg" alt="" width="30" height="30">kardume</a>
 <nav aria-label="Seções"><a href="#funcoes">Funções</a><a href="#escala">Como funciona</a><a href="#planos">Planos</a><a href="#duvidas">Dúvidas</a></nav>
 <div class="acts"><a class="enter" href="/app">Entrar</a><a class="btn sm primary" href="/app#criar">Testar 7 dias</a></div></div></header>
 <main>
@@ -158,7 +158,7 @@ ${mini('Pergunte e decida rápido', 'Pergunte ao Claude como está a operação 
 <section><div class="wrap"><div class="final"><div style="display:flex;flex-direction:column;gap:14px"><h2>Mais ROI, mais contas, mais venda</h2><p class="lead">7 dias grátis no plano Pro. Sem cartão.</p></div>
 <div class="ctas"><a class="btn primary" href="/app#criar">Testar 7 dias grátis</a><a class="btn" href="/app">Entrar</a></div></div></div></section>
 </main>
-<footer class="site"><div class="wrap"><span><b class="logo" style="font-size:18px;color:var(--text)"><img src="/app/mark.svg" alt="" width="22" height="22">kardume</b> · ${esc(co.name)}${cnpj ? ` · CNPJ ${esc(cnpj)}` : ''}</span>
+<footer class="site"><div class="wrap"><span><b class="logo" style="font-size:18px;color:var(--text)"><img src="/app/mark-sm.svg" alt="" width="22" height="22">kardume</b> · ${esc(co.name)}${cnpj ? ` · CNPJ ${esc(cnpj)}` : ''}</span>
 <nav aria-label="Rodapé"><a href="/empresa">Empresa</a><a href="/privacy">Privacidade</a><a href="/terms">Termos</a><a href="/home">Sobre o app (EN)</a></nav></div></footer>
 </body></html>`;
 }

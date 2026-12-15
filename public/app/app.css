@@ -59,7 +59,7 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 aside { background:var(--side); border-right:1px solid var(--line-soft); padding:14px 12px; display:flex; flex-direction:column; gap:1px; position:sticky; top:0; height:100vh; overflow-y:auto; }
 .brand { display:flex; align-items:center; gap:10px; padding:6px 8px 18px; font-family:var(--head); font-weight:800; font-size:19px; font-stretch:92%; letter-spacing:-.01em; }
 .brand small { display:block; font-family:var(--sans); font-weight:400; font-stretch:100%; color:var(--faint); font-size:11.5px; letter-spacing:0; margin-top:1px; }
-.logo { width:30px; height:30px; border-radius:9px; background:url("/app/mark.svg") center/cover no-repeat; box-shadow:0 6px 20px color-mix(in srgb,var(--accent) 28%,transparent); flex:none; }
+.logo { width:30px; height:30px; border-radius:9px; background:url("/app/mark-sm.svg") center/cover no-repeat; box-shadow:0 6px 20px color-mix(in srgb,var(--accent) 28%,transparent); flex:none; }
 .navgroup { font-size:12px; font-weight:450; color:var(--faint); padding:16px 12px 6px; }
 aside a.nav { display:flex; align-items:center; gap:10px; padding:7px 12px; border-radius:var(--pill); color:var(--muted); text-decoration:none; font-weight:500; transition:background .16s ease,color .16s ease; position:relative; }
 aside a.nav .i { color:var(--faint); transition:color .12s; }
@@ -521,7 +521,7 @@ dialog.palette .dlg-body { padding:8px; max-height:52vh; }
 @keyframes orbit { to { transform:rotate(360deg); } }
 .login { position:relative; z-index:1; backdrop-filter:blur(10px); }
 
-@media (max-width:1100px) { .grid2, .split { grid-template-columns:1fr; } .side-note { border-left:0; padding-left:0; border-top:1px solid var(--line-soft); padding-top:18px; } }
+@media (max-width:1100px) { .grid2, .split { grid-template-columns:minmax(0,1fr); } .side-note { border-left:0; padding-left:0; border-top:1px solid var(--line-soft); padding-top:18px; } }
 @media (max-width:900px) {
   .shell::before { left:0; }
   .catgrid { grid-template-columns:1fr; }
@@ -688,3 +688,22 @@ details.menu > summary::marker { content:""; }
 .bar.split > i.ok { background:linear-gradient(90deg,var(--accent2),var(--accent)); }
 .bar.split > i.er { background:var(--err); }
 @media (max-width:640px) { .scope select { flex:1 1 100%; max-width:none; } .bc-head { flex-wrap:wrap; } }
+
+/* avatares no claro: tinta clara em vez do bloco escuro */
+[data-theme=light] .avatar:not(.sm) { background:linear-gradient(140deg,hsl(var(--h) 75% 93%),hsl(calc(var(--h) + 40) 65% 87%)); color:hsl(var(--h) 60% 30%); border-color:hsl(var(--h) 50% 70% / .55); }
+/* anúncios reprovados: motivo em cima, campanha e id embaixo */
+ul.rej { list-style:none; margin:0; padding:0; }
+ul.rej li { display:flex; flex-direction:column; gap:3px; padding:11px 0; border-top:1px solid var(--line-soft); overflow-wrap:anywhere; }
+ul.rej li:first-child { border-top:0; padding-top:2px; }
+/* celular: tabela mantém a largura natural e rola dentro do cartão; texto longo quebra a partir de 240px */
+@media (max-width:760px) { .tbl > table { width:max-content; min-width:100%; } .tbl td, .tbl th { max-width:240px; } }
+
+/* aviso de fim de teste / plano */
+.plan-notice { display:flex; align-items:center; gap:14px; padding:14px 16px; margin-bottom:18px; border-radius:var(--r); border:1px solid color-mix(in srgb,var(--warn) 32%,transparent); background:linear-gradient(100deg,color-mix(in srgb,var(--warn) 12%,transparent),color-mix(in srgb,var(--warn) 3%,transparent)); }
+.plan-notice > div { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.plan-notice b { font-size:14px; color:var(--text); }
+.plan-notice > div > span { font-size:13px; color:var(--muted); line-height:1.5; }
+.plan-notice .pn-ico { width:34px; height:34px; flex:none; display:grid; place-items:center; border-radius:10px; color:var(--warn); background:color-mix(in srgb,var(--warn) 14%,transparent); }
+.plan-notice .pn-ico svg { width:17px; height:17px; }
+@media (max-width:760px) { .plan-notice { flex-wrap:wrap; } .plan-notice > div { flex-basis:calc(100% - 100px); } .plan-notice .btn.primary { order:3; margin-left:48px; } }
+#envInfo:empty { display:none; }
