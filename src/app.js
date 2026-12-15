@@ -244,7 +244,7 @@ r.on('DELETE', '/api/catalogs/:id', async (req, res, p) => send(res, 200, await 
 r.on('POST', '/api/catalogs/:id/feed-token', async (req, res, p) => send(res, 200, await rotateFeedToken(p.id)));
 r.on('GET', '/api/catalogs/:id/products', async (req, res, p) => {
   const u = qs(req);
-  send(res, 200, await listProducts(p.id, { status: u.get('status'), search: u.get('q'), limit: u.get('limit'), offset: u.get('offset') }));
+  send(res, 200, await listProducts(p.id, { status: u.get('status'), review: u.get('review'), search: u.get('q'), limit: u.get('limit'), offset: u.get('offset') }));
 });
 // Importa: { csv | text (CSV, TSV, XML) | products[] | url, mode: upsert|replace, send: true envia ao TikTok se o catálogo estiver ligado }
 r.on('POST', '/api/catalogs/:id/products', async (req, res, p) => {
@@ -262,7 +262,7 @@ r.on('GET', '/api/catalogs/:id/export.csv', async (req, res, p) => {
   csvFile(res, `catalogo-${catalog.name}.csv`, csv);
 });
 r.on('POST', '/api/catalogs/:id/push', async (req, res, p) => send(res, 200, await pushCatalog(p.id, await readBody(req))));
-r.on('POST', '/api/catalogs/:id/review', async (req, res, p) => { await syncProductReview(p.id); send(res, 200, { ok: true }); });
+r.on('POST', '/api/catalogs/:id/review', async (req, res, p) => send(res, 200, await syncProductReview(p.id)));
 r.on('POST', '/api/catalogs/:id/feed', async (req, res, p) => send(res, 200, await createFeed(p.id, await readBody(req))));
 r.on('POST', '/api/catalogs/:id/sets', async (req, res, p) => send(res, 200, { product_set_id: await createProductSet(p.id, await readBody(req)) }));
 // Link público do feed (o TikTok baixa daqui). Só produtos válidos.

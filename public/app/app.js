@@ -376,7 +376,7 @@ ROUTES.lote = async (id) => {
 // Um catálogo vive aqui no console. Sobe no TikTok de 3 jeitos: link de feed (o TikTok relê todo dia),
 // planilha no modelo do TikTok, ou pela API (depois do app aprovado).
 ROUTES.catalogos = async (arg) => {
-  const st = ROUTES.catalogos.st ||= { open: null, filter: '', q: '', page: 0 };
+  const st = ROUTES.catalogos.st ||= { open: null, filter: '', review: '', q: '', page: 0 };
   if (arg) st.open = decodeURIComponent(arg);
   const [conns, d] = await Promise.all([api('GET', '/api/connections'), api('GET', '/api/catalogs')]);
   const bcName = Object.fromEntries(conns.bcs.map((b) => [b.bc_id, b.name]));
@@ -410,12 +410,34 @@ async function catalogDetail(id, conns, bcName) {
   const PAGE = 100;
   const [cat, fields, list] = await Promise.all([
     api('GET', `/api/catalogs/${enc}`), FIELDS_CACHE.v ||= api('GET', '/api/catalogs/fields'),
-    api('GET', `/api/catalogs/${enc}/products?limit=${PAGE}&offset=${st.page * PAGE}${st.filter ? `&status=${st.filter}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`),
+    api('GET', `/api/catalogs/${enc}/products?limit=${PAGE}&offset=${st.page * PAGE}${st.filter ? `&status=${st.filter}` : ''}${st.review ? `&review=${st.review}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`),
   ]);
   const cur = cat.currency || 'BRL';
   const local = cat.source === 'local';
   const issues = (p) => [...(p.issues?.errors || []).map((x) => `✗ ${x}`), ...(p.issues?.warnings || []).map((x) => `! ${x}`)].join('\n');
   const pages = Math.ceil(list.total / PAGE);
+  const RV = { approved: ['ok', 'aprovado'], rejected: ['err', 'reprovado'], processing: ['warn', 'em análise'], sent: ['warn', 'enviado, aguardando'], not_found: ['err', 'não está no TikTok'], not_sent: ['', 'não enviado'] };
+  const rvTag = (p) => {
+    const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [cls, label] = RV[k] || ['', k], i = p.review_info || {};
+    const why = [...(i.reasons || []).map((r) => `${r.reason || ''}${r.suggestion ? ` → ${r.suggestion}` : ''}`), ...(i.image_problem ? [i.image_problem] : []),
+      ...(i.upload_issues || []).map((u) => `${u.kind} no envio${u.field ? ` (${u.field})` : ''}: ${u.issue || ''}${u.suggestion ? ` → ${u.suggestion}` : ''}`)];
+    return `<span class="tag ${cls}">${label}</span>${i.eligible ? ' <span class="tag ok" title="aprovado, ativo e em estoque">pode anunciar</span>' : ''}${i.active === 'DEACTIVATED' ? ' <span class="tag">desativado</span>' : ''}`
+      + (why.length ? `<div class="small ${k === 'rejected' ? 'err-t' : 'muted'}" style="max-width:340px">${why.slice(0, 3).map(esc).join('<br>')}</div>` : '');
+  };
+  const rs = cat.review_summary;
+  const ago = (t) => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : new Date(t).toLocaleString('pt-BR'); };
+  const reviewCard = local ? '' : `<div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Aprovação no TikTok</h2>
+      <span class="small muted">conferido ${ago(cat.review_checked_at)}</span>
+      <div class="push">${STATUS.tiktok ? '<button class="btn primary" id="review2">Atualizar aprovação</button>' : ''}</div></div>
+    ${rs ? `<div class="row" style="gap:8px;flex-wrap:wrap">
+        ${[['approved', 'ok', 'aprovados'], ['processing', 'warn', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_found', 'err', 'não estão no TikTok'], ['not_sent', '', 'não enviados']]
+          .filter(([k]) => rs[k]).map(([k, c, l]) => `<button class="btn sm ${st.review === k ? 'primary' : ''}" data-rv="${k}"><span class="tag ${c}">${rs[k]}</span> ${l}</button>`).join('')}
+        <span class="tag ok" title="aprovados, ativos e em estoque">${rs.eligible || 0} podem ir para anúncio</span>
+        ${st.review ? '<button class="btn sm" data-rv="">ver todos</button>' : ''}</div>
+      ${(rs.uploads || []).filter((u) => u.status || u.error).map((u) => `<p class="small muted" style="margin:8px 0 0">Último envio (${esc(u.feed_log_id)}): ${u.error ? `<span class="err-t">não consegui ler o relatório: ${esc(u.error)}</span>`
+          : `${esc(u.status || '')} · ${u.added ?? 0} novo(s), ${u.updated ?? 0} atualizado(s)${u.errors ? `, <span class="err-t">${u.errors} erro(s)</span>` : ''}${u.warnings ? `, ${u.warnings} aviso(s)` : ''}`}</p>`).join('')}
+      ${rs.processing || rs.not_found ? '<p class="small muted" style="margin:8px 0 0">A análise do TikTok leva de minutos a algumas horas. A tela confere sozinha quando você abre o catálogo (a cada 10 min no máximo).</p>' : ''}`
+    : `<p class="muted small">${cat.sent ? 'Ainda não conferido. Clique em "Atualizar aprovação".' : 'Envie os produtos pela API para ver a aprovação de cada um.'}</p>`}</div>`;
   $('#detail').innerHTML = `<div class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">${esc(cat.name)}</h2>
       ${local ? '<span class="tag">só no console</span>' : `<span class="tag info">TikTok · ${esc(bcName[cat.bc_id] || cat.bc_id)}</span>`}
       <span class="tag ok">${cat.valid} válidos</span>${cat.invalid ? `<span class="tag err">${cat.invalid} com erro</span>` : ''}${!local ? `<span class="tag">${cat.sent} enviados pela API</span>` : ''}
@@ -436,21 +458,22 @@ async function catalogDetail(id, conns, bcName) {
     ${STATUS.tiktok ? `<div class="form">${local ? `<label>Business Center<select id="pushbc">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)}</option>`).join('')}</select></label>
         <label>Catálogo do TikTok<input id="pushcat" placeholder="vazio = criar um novo no BC"></label>` : ''}
       <label>&nbsp;<button class="btn" id="push" ${local && !conns.bcs.length ? 'disabled' : ''}>${local ? 'Ligar ao TikTok e enviar' : 'Enviar o que mudou'}</button></label>
-      ${!local ? '<label>&nbsp;<button class="btn" id="feedApi">Cadastrar o link de feed no TikTok</button></label><label>&nbsp;<button class="btn" id="review">Ler revisão dos produtos</button></label>' : ''}</div>`
+      ${!local ? '<label>&nbsp;<button class="btn" id="feedApi">Cadastrar o link de feed no TikTok</button></label>' : ''}</div>`
     : '<p class="muted small">Disponível quando o app do TikTok for aprovado. Até lá, use o link de feed ou a planilha.</p>'}
   </div>
+  ${reviewCard}
   <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Produtos <span class="muted small">(${list.total})</span></h2>
     <div class="push">${[['', 'Todos'], ['invalid', 'Com erro'], ['valid', 'Válidos'], ...(!local ? [['unsent', 'Não enviados']] : [])].map(([k, l]) => `<button class="btn sm ${st.filter === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}
     <input id="pq" placeholder="buscar SKU ou nome" value="${esc(st.q)}" style="width:180px"><button class="btn sm" id="padd">+ Produto</button></div></div>
     <div id="pedit"></div>
-    ${list.items.length ? `<table><thead><tr><th><input type="checkbox" id="pall"></th><th></th><th>SKU</th><th>Produto</th><th class="n">Preço</th><th>Estoque</th><th>Situação</th>${local ? '' : '<th>TikTok</th>'}</tr></thead><tbody>
+    ${list.items.length ? `<table><thead><tr><th><input type="checkbox" id="pall"></th><th></th><th>SKU</th><th>Produto</th><th class="n">Preço</th><th>Estoque</th><th>Situação</th>${local ? '' : '<th>Aprovação TikTok</th>'}</tr></thead><tbody>
     ${list.items.map((p) => `<tr><td><input type="checkbox" data-sku="${esc(p.sku_id)}"></td>
       <td>${p.data.image_link ? `<img src="${esc(p.data.image_link)}" alt="" loading="lazy" style="width:38px;height:38px;object-fit:cover;border-radius:6px;background:var(--panel2)" onerror="this.style.visibility='hidden'">` : ''}</td>
       <td class="mono">${esc(p.sku_id)}</td><td><a href="#" data-edit="${esc(p.sku_id)}">${esc(p.data.title || '(sem título)')}</a>${p.data.brand ? `<div class="small muted">${esc(p.data.brand)}</div>` : ''}</td>
       <td class="n">${p.data.sale_price != null ? `<s class="muted small">${money(p.data.price, cur)}</s><br>${money(p.data.sale_price, cur)}` : p.data.price != null ? money(p.data.price, cur) : '—'}</td>
       <td class="small">${esc(p.data.availability || '')}</td>
       <td title="${esc(issues(p))}">${p.valid ? (p.issues?.warnings?.length ? `<span class="tag warn">ok, ${p.issues.warnings.length} aviso(s)</span>` : '<span class="tag ok">ok</span>') : `<span class="tag err">erro</span><div class="small err-t">${esc(p.issues?.errors?.[0] || '')}</div>`}</td>
-      ${local ? '' : `<td class="small">${p.review_status ? esc(p.review_status) : p.sent_at ? 'enviado' : '<span class="muted">não enviado</span>'}</td>`}</tr>`).join('')}
+      ${local ? '' : `<td class="small">${rvTag(p)}</td>`}</tr>`).join('')}
     </tbody></table>` : '<div class="empty">Nenhum produto aqui.</div>'}
     <div class="row" style="margin-top:10px">${pages > 1 ? `<button class="btn sm" id="pprev" ${st.page ? '' : 'disabled'}>‹</button><span class="small muted">página ${st.page + 1} de ${pages}</span><button class="btn sm" id="pnext" ${st.page + 1 < pages ? '' : 'disabled'}>›</button>` : ''}
       <div class="push"><button class="btn sm danger" id="pdel">Remover marcados</button>${cat.invalid ? '<button class="btn sm danger" id="pdelbad">Remover todos com erro</button>' : ''}
@@ -497,7 +520,20 @@ async function catalogDetail(id, conns, bcName) {
     toast(`${r.sent} produto(s) enviados ao TikTok`); st.open = r.catalog_id; location.hash = `#catalogos/${encodeURIComponent(r.catalog_id)}`; route();
   }));
   $('#feedApi') && ($('#feedApi').onclick = (e) => run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/feed`, {}); toast('Feed cadastrado no TikTok (relê todo dia às 3h)'); }));
-  $('#review') && ($('#review').onclick = (e) => run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/review`); again(); }));
+  $$('[data-rv]').forEach((b) => (b.onclick = () => { st.review = b.dataset.rv; st.page = 0; again(); }));
+  const AR = (ROUTES.catalogos.autoReview ||= {});
+  const doReview = async () => {
+    const r = await api('POST', `/api/catalogs/${enc}/review`);
+    AR[id] = Date.now();
+    toast(`${r.approved} aprovado(s), ${r.processing} em análise, ${r.rejected} reprovado(s)`); again();
+  };
+  $('#review2') && ($('#review2').onclick = (e) => run(e.target, doReview));
+  // confere sozinho ao abrir (no máximo a cada 10 min), sem travar a tela
+  const lastAuto = Math.max(AR[id] || 0, cat.review_checked_at ? new Date(cat.review_checked_at).getTime() : 0);
+  if (!local && STATUS.tiktok && cat.sent && Date.now() - lastAuto > 10 * 60000) {
+    AR[id] = Date.now();
+    api('POST', `/api/catalogs/${enc}/review`).then(() => { if (ROUTES.catalogos.st.open === id) again(); }).catch(() => {});
+  }
   $('#pdel').onclick = (e) => { const s = marked(); if (!s.length) return toast('marque os produtos'); confirm(`Remover ${s.length} produto(s)?`) && run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/products/delete`, { sku_ids: s }); route(); }); };
   $('#pdelbad') && ($('#pdelbad').onclick = (e) => confirm(`Remover os ${cat.invalid} produtos com erro?`) && run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/products/delete`, { invalid: true }); route(); }));
   $('#pset') && ($('#pset').onclick = (e) => run(e.target, async () => {

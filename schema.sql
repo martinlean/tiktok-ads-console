@@ -141,6 +141,12 @@ CREATE TABLE IF NOT EXISTS catalog_products (
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS issues jsonb;
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS valid boolean NOT NULL DEFAULT true;
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+-- aprovação no TikTok (o console também cria sozinho: ensureReviewColumns)
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_info jsonb;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS last_feed_log_ids jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_summary jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
 CREATE TABLE IF NOT EXISTS product_sets (
   product_set_id text PRIMARY KEY,
   catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE,

@@ -13,6 +13,17 @@ import { normalizeProduct, parseProductsFile, productsCsv, toTikTokProduct } fro
 
 export { parseCsv } from './products.js';
 
+// Colunas da aprovação do TikTok: o console cria sozinho se o banco ainda não tiver (mesmo que schema.sql).
+let reviewCols;
+export function ensureReviewColumns() {
+  reviewCols ||= q(`ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_info jsonb;
+    ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
+    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS last_feed_log_ids jsonb;
+    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_summary jsonb;
+    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;`).catch((e) => { reviewCols = null; throw e; });
+  return reviewCols;
+}
+
 async function bcToken(bcId) {
   const bc = await one('SELECT connection_id FROM bcs WHERE bc_id=$1', [bcId]);
   if (!bc?.connection_id) throw new Error(`BC ${bcId} sem conexão com o TikTok`);
@@ -159,15 +170,17 @@ export async function importFromUrl(catalogId, { url, mode = 'upsert' }) {
   return importProducts(catalogId, { text, mode, filename: u.pathname });
 }
 
-export async function listProducts(catalogId, { status, search, limit = 200, offset = 0 } = {}) {
+export async function listProducts(catalogId, { status, review, search, limit = 200, offset = 0 } = {}) {
+  await ensureReviewColumns();
   const where = ['catalog_id=$1'], args = [catalogId];
+  if (review) { args.push(String(review)); where.push(`COALESCE(review_status, CASE WHEN sent_at IS NULL THEN 'not_sent' ELSE 'sent' END) = $${args.length}`); }
   if (status === 'valid') where.push('valid');
   if (status === 'invalid') where.push('NOT valid');
   if (status === 'unsent') where.push('valid AND sent_at IS NULL');
   if (search) { args.push(`%${search}%`); where.push(`(sku_id ILIKE $${args.length} OR data->>'title' ILIKE $${args.length})`); }
   const total = (await one(`SELECT count(*)::int AS n FROM catalog_products WHERE ${where.join(' AND ')}`, args)).n;
   args.push(Math.min(2000, Math.max(1, Number(limit) || 200)), Math.max(0, Number(offset) || 0));
-  const items = await all(`SELECT sku_id, data, issues, valid, review_status, sent_at, updated_at FROM catalog_products WHERE ${where.join(' AND ')}
+  const items = await all(`SELECT sku_id, data, issues, valid, review_status, review_info, review_checked_at, sent_at, updated_at FROM catalog_products WHERE ${where.join(' AND ')}
     ORDER BY valid, sku_id LIMIT $${args.length - 1} OFFSET $${args.length}`, args);
   return { total, items };
 }
@@ -241,7 +254,11 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
     sent += part.length;
   }
   await logEvent('info', 'catalogo', `${sent} produto(s) enviados ao catálogo ${cat.name} no TikTok`);
-  return { catalog_id: catalogId, sent, skipped_invalid: cat.invalid, feed_log_ids: logs };
+  if (logs.some(Boolean)) {
+    await ensureReviewColumns();
+    await q('UPDATE catalogs SET last_feed_log_ids=$2 WHERE catalog_id=$1', [catalogId, JSON.stringify(logs.filter(Boolean))]);
+  }
+  return { catalog_id: catalogId, sent, skipped_invalid: cat.invalid, feed_log_ids: logs, next: 'a aprovação de cada produto leva de minutos a horas: veja com ver_aprovacao / botão "Atualizar aprovação"' };
 }
 
 // Compatível com o uso antigo: importa e já envia ao TikTok
@@ -274,12 +291,70 @@ export async function createProductSet(catalogId, { name, sku_ids = [] }) {
   return id;
 }
 
+// Situação de cada produto no TikTok: aprovado, reprovado (com motivo e sugestão), em análise, imagem com problema,
+// se já pode ir para anúncio. Junta também o relatório do último envio (erros por campo).
+const REVIEW_LABEL = { approved: 'aprovado', rejected: 'reprovado', processing: 'em análise', sent: 'enviado (aguardando o TikTok)', not_found: 'não está no TikTok', not_sent: 'não enviado' };
+const IMAGE_PROBLEM = { FAIL: 'o TikTok não conseguiu baixar a imagem', FILTERED: 'imagem menor que 500x500', NOT_SUPPORTED: 'formato de imagem não aceito (use JPG ou PNG)', NO_FOUND: 'imagem não encontrada no link' };
+
+async function feedLog(cat, token, feedLogId) {
+  try {
+    const r = await get('catalog/product/log/', { bc_id: cat.bc_id, catalog_id: cat.catalog_id, feed_log_id: feedLogId, language: 'pt' }, { token });
+    const l = r.product_feed_log || r;
+    const issues = (kind, arr) => (arr || []).flatMap((x) => (x.affected_product_item_list || [{}]).map((it) => ({ kind, sku_id: it.sku_id || null, field: x.field, issue: x.issue, suggestion: x.suggestion })));
+    return {
+      feed_log_id: feedLogId, status: l.process_status || null,
+      added: l.add_count ?? null, updated: l.update_count ?? null, errors: l.error_count ?? null, warnings: l.warn_count ?? null,
+      issues: [...issues('erro', l.feed_log_data?.error_affected_products), ...issues('aviso', l.feed_log_data?.warn_affected_products)],
+    };
+  } catch (e) { return { feed_log_id: feedLogId, error: e.message }; }
+}
+
 export async function syncProductReview(catalogId) {
+  await ensureReviewColumns();
   const cat = await getCatalog(catalogId);
-  if (!cat.bc_id) return;
+  if (!cat.bc_id) throw Object.assign(new Error('catálogo local: a aprovação só existe depois de enviar ao TikTok (enviar_catalogo_tiktok)'), { status: 400 });
   const token = await bcToken(cat.bc_id);
-  const data = await get('catalog/product/get/', { bc_id: cat.bc_id, catalog_id: catalogId, page_size: 500 }, { token });
-  for (const p of data.list || []) {
-    await q('UPDATE catalog_products SET review_status=$3 WHERE catalog_id=$1 AND sku_id=$2', [catalogId, p.sku_id, p.audit_status || p.review_status || null]);
+  const seen = new Map();
+  for (let page = 1; page <= 200; page++) {
+    const data = await get('catalog/product/get/', { bc_id: cat.bc_id, catalog_id: catalogId, page, page_size: 500 }, { token });
+    for (const p of data.list || []) seen.set(String(p.sku_id), p);
+    const info = data.page_info || {};
+    if (!(data.list || []).length || (info.total_page && page >= info.total_page)) break;
   }
+  const logRow = await one('SELECT last_feed_log_ids FROM catalogs WHERE catalog_id=$1', [catalogId]);
+  const uploads = [];
+  for (const id of logRow?.last_feed_log_ids || []) uploads.push(await feedLog(cat, token, id));
+  const uploadIssues = new Map();
+  for (const u of uploads) for (const i of u.issues || []) if (i.sku_id) uploadIssues.set(i.sku_id, [...(uploadIssues.get(i.sku_id) || []), i]);
+
+  const rows = await all('SELECT sku_id, sent_at FROM catalog_products WHERE catalog_id=$1', [catalogId]);
+  const count = { approved: 0, rejected: 0, processing: 0, sent: 0, not_found: 0, not_sent: 0, eligible: 0 };
+  const problems = [];
+  for (const r of rows) {
+    const p = seen.get(r.sku_id);
+    let status, info;
+    if (p) {
+      const audit = p.audit || {};
+      status = String(audit.audit_status || p.audit_status || 'processing').toLowerCase();
+      const reasons = (audit.reject_info || p.reject_info || []).map((x) => ({ reason: x.reason, suggestion: x.suggestion, placements: x.affected_placement, countries: x.affected_country }));
+      const image = p.image_status || null;
+      info = {
+        product_id: p.product_id || null, active: p.active_status || null, image_status: image,
+        image_problem: IMAGE_PROBLEM[image] || null, eligible: p.ad_creation_eligible === 'AVAILABLE',
+        reasons, upload_issues: uploadIssues.get(r.sku_id) || [],
+      };
+      if (info.eligible) count.eligible++;
+    } else {
+      status = r.sent_at ? (uploadIssues.has(r.sku_id) ? 'rejected' : 'not_found') : 'not_sent';
+      info = { upload_issues: uploadIssues.get(r.sku_id) || [] };
+    }
+    count[status] = (count[status] || 0) + 1;
+    info.label = REVIEW_LABEL[status] || status;
+    if (status === 'rejected' || info.image_problem || info.upload_issues.length) problems.push({ sku_id: r.sku_id, status: info.label, reasons: info.reasons || [], image_problem: info.image_problem || null, upload_issues: info.upload_issues });
+    await q('UPDATE catalog_products SET review_status=$3, review_info=$4, review_checked_at=now() WHERE catalog_id=$1 AND sku_id=$2', [catalogId, r.sku_id, status, JSON.stringify(info)]);
+  }
+  const summary = { checked_at: new Date().toISOString(), total: rows.length, in_tiktok: seen.size, ...count, uploads };
+  await q('UPDATE catalogs SET review_summary=$2, review_checked_at=now() WHERE catalog_id=$1', [catalogId, JSON.stringify(summary)]);
+  await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} aprovado(s), ${count.rejected} reprovado(s), ${count.processing} em análise`);
+  return { catalog_id: catalogId, name: cat.name, ...summary, labels: REVIEW_LABEL, problems: problems.slice(0, 200) };
 }
