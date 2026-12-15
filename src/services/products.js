@@ -219,22 +219,33 @@ export function templateCsv(currency = 'BRL') {
 }
 
 // Formato da API do TikTok (catalog/product/upload). CONFERIR nomes no primeiro envio real.
-export function toTikTokProduct(p) {
-  return {
+// Formato JSON de catalog/product/upload/ para catálogo ECOM (conferido no teste real com o TikTok:
+// exige price_info e product_detail; condição e gênero em maiúsculas).
+const up = (v) => (v ? String(v).trim().toUpperCase().replace(/\s+/g, '_') : undefined);
+const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+export function toTikTokProduct(p, currency = 'BRL') {
+  const labels = clean({ custom_label_0: p.custom_label_0, custom_label_1: p.custom_label_1, custom_label_2: p.custom_label_2, custom_label_3: p.custom_label_3, custom_label_4: p.custom_label_4 });
+  return clean({
     sku_id: p.sku_id,
     title: p.title,
     description: p.description || p.title,
-    availability: String(p.availability || 'in stock').toUpperCase().replace(/\s+/g, '_'),
-    condition: String(p.condition || 'new').toUpperCase(),
-    brand: p.brand || undefined,
+    availability: up(p.availability || 'in stock'),
+    brand: p.brand,
     image_url: p.image_link,
-    ...(p.additional_image_link ? { additional_image_urls: p.additional_image_link.split(',') } : {}),
-    ...(p.video_link ? { video_url: p.video_link } : {}),
-    price_info: { price: p.price, ...(p.sale_price != null ? { sale_price: p.sale_price } : {}) }, // conferido no teste real: TikTok exige price_info
-    landing_page: { landing_page_url: p.link }, // CONFERIR
-    ...(p.item_group_id ? { item_group_id: p.item_group_id } : {}),
-    ...(p.google_product_category ? { google_product_category: p.google_product_category } : {}),
-    ...(p.product_type ? { product_type: p.product_type } : {}),
-    ...(p.gtin ? { gtin: p.gtin } : {}),
-  };
+    additional_image_urls: p.additional_image_link ? p.additional_image_link.split(',').map((x) => x.trim()).filter(Boolean) : undefined,
+    video_url: p.video_link,
+    item_group_id: p.item_group_id,
+    google_product_category: p.google_product_category,
+    global_trade_item_number: p.gtin,
+    manufacturer_part_number: p.mpn,
+    product_detail: clean({
+      condition: up(p.condition || 'new'),
+      age_group: up(p.age_group), gender: up(p.gender),
+      color: p.color, size: p.size, material: p.material, pattern: p.pattern,
+      product_category: p.product_type,
+    }),
+    price_info: clean({ price: p.price, currency, sale_price: p.sale_price ?? undefined }),
+    landing_page: { landing_page_url: p.link },
+    extra_info: Object.keys(labels).length ? labels : undefined,
+  });
 }

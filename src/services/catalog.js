@@ -235,7 +235,7 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
   const logs = [];
   let sent = 0;
   for (const part of chunk(rows, 500)) {
-    const r = await post('catalog/product/upload/', { bc_id: cat.bc_id, catalog_id: catalogId, products: part.map((x) => toTikTokProduct(x.data)) }, { token });
+    const r = await post('catalog/product/upload/', { bc_id: cat.bc_id, catalog_id: catalogId, products: part.map((x) => toTikTokProduct(x.data, cat.currency || 'BRL')) }, { token });
     logs.push(r.feed_log_id || null);
     await q('UPDATE catalog_products SET sent_at=now() WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, part.map((x) => x.sku_id)]);
     sent += part.length;
