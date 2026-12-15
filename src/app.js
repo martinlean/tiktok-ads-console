@@ -21,7 +21,7 @@ import {
 } from './services/catalog.js';
 import { FIELDS, templateCsv, productsCsv } from './services/products.js';
 import { planCsvFromInput, planCsvFromBatch } from './services/sheets.js';
-import { setStatus } from './services/manage.js';
+import { setStatus, setBudget } from './services/manage.js';
 import { mcpHandler } from './mcp/server.js';
 import { recordSale } from './services/sales.js';
 import { evaluate, RULE_DEFAULTS } from './services/rules.js';
@@ -408,7 +408,7 @@ r.on('GET', '/api/overview', async (req, res) => {
       SELECT ${key} AS id, ${nameOf} AS name,
              max(a.name) AS account, max(a.currency) AS currency, sum(sd.spend) AS spend, sum(sd.impressions) AS impressions, sum(sd.clicks) AS clicks,
              max(sd.read_at) AS read_at, bool_or(g.status = 'ENABLE') AS active, bool_or(g.paused_by_rule) AS paused_by_rule,
-             count(DISTINCT sd.advertiser_id)::int AS accounts
+             count(DISTINCT sd.advertiser_id)::int AS accounts, max(sd.advertiser_id) AS advertiser_id, max(sd.campaign_id) AS campaign_id
       FROM spend_daily sd LEFT JOIN accounts a ON a.advertiser_id = sd.advertiser_id LEFT JOIN adgroups g ON g.adgroup_id = sd.adgroup_id
         LEFT JOIN bcs b ON b.bc_id = a.bc_id
       WHERE sd.workspace_id = $3 AND sd.day BETWEEN $1 AND $2 AND ($4::text[] IS NULL OR sd.advertiser_id = ANY($4)) GROUP BY 1),
@@ -421,10 +421,19 @@ r.on('GET', '/api/overview', async (req, res) => {
       WHERE s.workspace_id = $3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND m.advertiser_id IS NOT NULL
         AND ($4::text[] IS NULL OR m.advertiser_id = ANY($4)) AND ${saleKey} IS NOT NULL GROUP BY 1)
     SELECT COALESCE(sp.id, sl.id) AS id, sp.name, sp.account, sp.currency, COALESCE(sp.spend,0) AS spend, COALESCE(sp.impressions,0) AS impressions,
-           COALESCE(sp.clicks,0) AS clicks, sp.read_at, sp.active, sp.paused_by_rule, COALESCE(sp.accounts,0) AS accounts,
+           COALESCE(sp.clicks,0) AS clicks, sp.read_at, sp.active, sp.paused_by_rule, COALESCE(sp.accounts,0) AS accounts, sp.advertiser_id, sp.campaign_id,
            COALESCE(sl.sales,0)::int AS sales, COALESCE(sl.revenue,0) AS revenue, COALESCE(sl.refunds,0)::int AS refunds
     FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT 500`, P);
   if (level === 'bc') for (const r0 of rows) if (r0.id === '') r0.name = 'Contas sem BC';
+  // gestão na tabela: status da campanha e orçamento (o worker lê do TikTok a cada 5 min)
+  if (level === 'campaign' && rows.length) {
+    const cs = new Map((await all('SELECT campaign_id, status, budget, budget_mode, cbo FROM campaigns WHERE workspace_id=$1 AND campaign_id = ANY($2)', [ws(), rows.map((x) => x.id)])).map((c) => [c.campaign_id, c]));
+    for (const r0 of rows) { const c = cs.get(r0.id); if (!c) continue; if (c.status) r0.active = c.status === 'ENABLE'; r0.budget = c.cbo === false ? null : c.budget; r0.budget_mode = c.budget_mode; r0.budget_on = c.cbo === false ? 'adgroup' : 'campaign'; }
+  }
+  if (level === 'adgroup' && rows.length) {
+    const gs = new Map((await all('SELECT g.adgroup_id, g.budget, g.budget_mode, c.cbo FROM adgroups g LEFT JOIN campaigns c ON c.campaign_id = g.campaign_id AND c.workspace_id = g.workspace_id WHERE g.workspace_id=$1 AND g.adgroup_id = ANY($2)', [ws(), rows.map((x) => x.id)])).map((g) => [g.adgroup_id, g]));
+    for (const r0 of rows) { const g = gs.get(r0.id); if (!g) continue; r0.budget = g.cbo === true ? null : g.budget; r0.budget_mode = g.budget_mode; r0.budget_on = g.cbo === true ? 'campaign' : 'adgroup'; }
+  }
   // vendas do período: todas (sem filtro) ou só as atribuídas às contas do filtro
   const saleScope = `s.workspace_id=$3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2
     AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4)))`;
@@ -597,6 +606,7 @@ r.on('GET', '/feeds/:file', async (req, res, p) => {
 
 /* ---------------- Gestão (ligar/pausar) e planilha de campanhas ---------------- */
 r.on('POST', '/api/status-update', async (req, res) => send(res, 200, await setStatus(await readBody(req))));
+r.on('POST', '/api/budget-update', async (req, res) => send(res, 200, await setBudget(await readBody(req))));
 r.on('GET', '/api/adgroups', async (req, res) => {
   const u = qs(req), args = [dayIn('America/Sao_Paulo'), ws()], where = ['g.workspace_id=$2'];
   if (u.get('advertiser_id')) { args.push(u.get('advertiser_id')); where.push(`g.advertiser_id=$${args.length}`); }

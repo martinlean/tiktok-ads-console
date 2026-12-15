@@ -707,3 +707,23 @@ ul.rej li:first-child { border-top:0; padding-top:2px; }
 .plan-notice .pn-ico svg { width:17px; height:17px; }
 @media (max-width:760px) { .plan-notice { flex-wrap:wrap; } .plan-notice > div { flex-basis:calc(100% - 100px); } .plan-notice .btn.primary { order:3; margin-left:48px; } }
 #envInfo:empty { display:none; }
+
+/* Painel: ligar/pausar e orçamento na tabela */
+.tgl { position:relative; display:inline-flex; width:38px; height:22px; flex:none; cursor:pointer; vertical-align:middle; }
+.tgl input { position:absolute; inset:0; opacity:0; margin:0; cursor:pointer; z-index:1; }
+.tgl i { position:absolute; inset:0; border-radius:999px; background:rgba(var(--fg-rgb),.14); border:1px solid var(--line2); transition:background .18s, border-color .18s; }
+.tgl i::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--text); opacity:.75; transition:transform .18s, opacity .18s; }
+.tgl input:checked + i { background:var(--ok); border-color:transparent; }
+.tgl input:checked + i::after { transform:translateX(16px); background:#fff; opacity:1; }
+.tgl input:focus-visible + i { outline:2px solid var(--accent); outline-offset:2px; }
+.tgl input:disabled + i { opacity:.5; }
+.tgl-cell { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+.btn.budget { gap:6px; padding:5px 8px; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--text); }
+.btn.budget small { color:var(--muted); font-size:11.5px; }
+.btn.budget svg { width:13px; height:13px; opacity:.45; }
+.btn.budget:hover svg { opacity:1; }
+table.managed th.tg-h, table.managed td.tg-c { width:46px; padding-right:0; }
+table.managed tr.off td:not(.tg-c) { opacity:.55; }
+table.managed tr.off td .btn.budget { opacity:1; }
+.btn.budget small { margin-left:-4px; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }

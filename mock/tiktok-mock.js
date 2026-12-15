@@ -255,6 +255,24 @@ for (const level of ['campaign', 'adgroup', 'ad']) {
   };
 }
 
+const minBudget = (v) => (Number(v) < 20 ? [40002, 'budget must be at least 20 BRL'] : null);
+routes['smart_plus/campaign/update/'] = routes['campaign/update/'] = (p) => {
+  const c = S.campaigns.find((x) => String(x.campaign_id) === String(p.campaign_id) && x.advertiser_id === String(p.advertiser_id));
+  if (!c) return [40002, 'campaign not found'];
+  if (p.budget !== undefined) { if (c.cbo === false || (!c.cbo && !c.budget)) return [40002, 'campaign budget optimization is off: set the budget on the ad groups']; const bad = minBudget(p.budget); if (bad) return bad; c.budget = Number(p.budget); }
+  return [0, 'OK', { campaign_id: c.campaign_id }];
+};
+const setGroupBudget = (adv, gid, budget) => {
+  const g = S.adgroups.find((x) => String(x.adgroup_id) === String(gid) && x.advertiser_id === String(adv));
+  if (!g) return [40002, 'adgroup not found'];
+  const camp = S.campaigns.find((c) => c.campaign_id === g.campaign_id);
+  if (camp?.cbo) return [40002, 'budget is set on the campaign when budget_optimize_on is true'];
+  const bad = minBudget(budget); if (bad) return bad;
+  g.budget = Number(budget); return null;
+};
+routes['smart_plus/adgroup/update/'] = (p) => setGroupBudget(p.advertiser_id, p.adgroup_id, p.budget) || [0, 'OK', { adgroup_id: p.adgroup_id }];
+routes['adgroup/budget/update/'] = (p) => { for (const b of p.budget || []) { const e = setGroupBudget(p.advertiser_id, b.adgroup_id, b.budget); if (e) return e; } return [0, 'OK', {}]; };
+
 const HP = { charges: {}, keys: {}, n: 0 };
 const HP_KEY = 'hp_live_chave_de_teste_9f3a';
 async function hubpay(req, res, u) {

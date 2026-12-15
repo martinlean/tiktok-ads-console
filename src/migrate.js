@@ -102,6 +102,24 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
   key text PRIMARY KEY, n int NOT NULL DEFAULT 0, until timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
 );`,
   },
+  {
+    v: 5,
+    sql: `
+CREATE TABLE IF NOT EXISTS campaigns (
+  campaign_id text PRIMARY KEY,
+  advertiser_id text NOT NULL,
+  name text,
+  status text,          -- ENABLE | DISABLE | ...
+  budget numeric,
+  budget_mode text,
+  cbo boolean,          -- orçamento na campanha (true) ou nos conjuntos (false)
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS campaigns_ws ON campaigns(workspace_id);
+ALTER TABLE adgroups ADD COLUMN IF NOT EXISTS budget numeric;
+ALTER TABLE adgroups ADD COLUMN IF NOT EXISTS budget_mode text;`,
+  },
 ];
 
 let done = null;

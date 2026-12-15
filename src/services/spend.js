@@ -47,19 +47,38 @@ export async function syncSpend({ days = 1, includeInactive = false } = {}) {
   return { rows, errors, accounts: accounts.length };
 }
 
-// Status atual dos conjuntos (ativo/pausado) das contas ativas
+const num = (v) => (v === undefined || v === null || v === '' || Number(v) <= 0 ? null : Number(v));
+// Lê pela rota Smart+ e pela antiga e junta pelo ID (o que o console cria é Smart+; o que foi feito à mão pode ser antigo)
+async function fetchBoth(level, params, token) {
+  const byId = new Map(); let ok = 0, lastErr = null;
+  for (const path of [`smart_plus/${level}/get/`, `${level}/get/`]) {
+    try { for (const x of await getAll(path, params, { token })) { const k = String(x[`${level}_id`]); byId.set(k, { ...x, ...(byId.get(k) || {}) }); } ok++; }
+    catch (e) { lastErr = e; }
+  }
+  if (!ok && lastErr) throw lastErr;
+  return [...byId.values()];
+}
+
+// Status e orçamento atuais de campanhas e conjuntos das contas ativas
 export async function syncAdgroups() {
   const accounts = await all(`SELECT a.* FROM accounts a JOIN connections c ON c.id = a.connection_id AND NOT c.revoked WHERE a.workspace_id=$1 AND a.enabled AND a.status = 'STATUS_ENABLE'`, [ws()]);
   for (const acc of accounts) {
     try {
       const token = await tokenOf(acc.connection_id);
-      const list = await getAll('adgroup/get/', { advertiser_id: acc.advertiser_id, fields: ['adgroup_id', 'adgroup_name', 'campaign_id', 'operation_status'] }, { token });
-      for (const g of list) {
-        await q(`INSERT INTO adgroups(adgroup_id, advertiser_id, campaign_id, name, status, workspace_id) VALUES ($1,$2,$3,$4,$5,$6)
-                 ON CONFLICT (adgroup_id) DO UPDATE SET status=$5, name=$4, campaign_id=$3, updated_at=now(),
+      const params = { advertiser_id: acc.advertiser_id };
+      const groups = await fetchBoth('adgroup', { ...params, fields: ['adgroup_id', 'adgroup_name', 'campaign_id', 'operation_status', 'budget', 'budget_mode'] }, token);
+      for (const g of groups) {
+        await q(`INSERT INTO adgroups(adgroup_id, advertiser_id, campaign_id, name, status, budget, budget_mode, workspace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                 ON CONFLICT (adgroup_id) DO UPDATE SET status=$5, name=$4, campaign_id=$3, budget=$6, budget_mode=$7, updated_at=now(),
                    paused_by_rule = CASE WHEN $5 = 'ENABLE' THEN false ELSE adgroups.paused_by_rule END
-                 WHERE adgroups.workspace_id = $6`,
-        [String(g.adgroup_id), acc.advertiser_id, String(g.campaign_id), g.adgroup_name, g.operation_status, ws()]);
+                 WHERE adgroups.workspace_id = $8`,
+        [String(g.adgroup_id), acc.advertiser_id, String(g.campaign_id), g.adgroup_name, g.operation_status, num(g.budget), g.budget_mode || null, ws()]);
+      }
+      const camps = await fetchBoth('campaign', { ...params, fields: ['campaign_id', 'campaign_name', 'operation_status', 'budget', 'budget_mode', 'budget_optimize_on'] }, token);
+      for (const c of camps) {
+        await q(`INSERT INTO campaigns(campaign_id, advertiser_id, name, status, budget, budget_mode, cbo, workspace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                 ON CONFLICT (campaign_id) DO UPDATE SET name=$3, status=$4, budget=$5, budget_mode=$6, cbo=$7, updated_at=now() WHERE campaigns.workspace_id = $8`,
+        [String(c.campaign_id), acc.advertiser_id, c.campaign_name, c.operation_status, num(c.budget), c.budget_mode || null, c.budget_optimize_on ?? (num(c.budget) > 0), ws()]);
       }
     } catch (e) { await logEvent('warn', 'conjuntos', `${acc.name}: ${e.message}`); }
   }

@@ -321,6 +321,27 @@ try {
   const ov = await http('GET', '/api/overview?level=adgroup');
   assert.ok(ov.totals.spend > 0); assert.equal(ov.totals.sales, 2); assert.equal(ov.totals.revenue, 394); assert.equal(ov.totals.unattributed, 1);
   ok(`gasto lido: ${ov.totals.spend.toFixed(2)} em ${ov.rows.length} conjuntos; painel com 2 vendas (R$ 394), 1 delas sem atribuição`);
+  // Gestão na tabela: orçamento e ligar/pausar pelo painel
+  {
+    const groups = (await http('GET', '/api/overview?level=adgroup')).rows;
+    const g = groups.find((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20);
+    assert.ok(g, 'conjunto com orçamento lido do TikTok');
+    await http('POST', '/api/budget-update', { advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: '75,5' });
+    let ms = await mock();
+    assert.equal(ms.adgroups.find((x) => x.adgroup_id === g.id).budget, 75.5, 'orçamento chegou ao TikTok');
+    assert.equal(Number((await http('GET', '/api/overview?level=adgroup')).rows.find((r) => r.id === g.id).budget), 75.5, 'painel mostra o novo valor');
+    await assert.rejects(http('POST', '/api/budget-update', { advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: 5 }), /20/);
+    await assert.rejects(http('POST', '/api/budget-update', { advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: -1 }), /400/);
+    await assert.rejects(http('POST', '/api/budget-update', { advertiser_id: g.advertiser_id, level: 'adgroup', id: '999', budget: 50 }), /404/);
+    const camp = (await http('GET', '/api/overview?level=campaign')).rows.find((r) => r.id === g.campaign_id);
+    assert.equal(camp.budget_on, 'adgroup', 'campanha sem orçamento único avisa "nos conjuntos"');
+    await assert.rejects(http('POST', '/api/budget-update', { advertiser_id: camp.advertiser_id, level: 'campaign', id: camp.id, budget: 50 }), /ad groups/);
+    await http('POST', '/api/status-update', { advertiser_id: camp.advertiser_id, level: 'campaign', ids: [camp.id], status: 'DISABLE' });
+    ms = await mock();
+    assert.equal(ms.campaigns.find((x) => x.campaign_id === camp.id).operation_status, 'DISABLE');
+    await http('POST', '/api/status-update', { advertiser_id: camp.advertiser_id, level: 'campaign', ids: [camp.id], status: 'ENABLE' });
+  }
+  ok('painel: orçamento do conjunto muda no TikTok (aceita vírgula; mínimo, negativo e ID de fora recusados); campanha avisa "nos conjuntos" e o TikTok recusa orçamento nela; pausar e religar campanha');
   // Por BC e por conta, e filtro: a soma das partes bate com o total; filtrado não conta venda sem atribuição
   {
     const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.01;
