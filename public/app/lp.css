@@ -2,12 +2,12 @@
 @font-face { font-family:'Bricolage Grotesque'; font-style:normal; font-weight:600 800; font-stretch:75% 100%; font-display:swap; src:url(/app/bricolage.woff2) format('woff2'); }
 @font-face { font-family:'DM Sans'; font-style:normal; font-weight:400 700; font-display:swap; src:url(/app/dmsans.woff2) format('woff2'); }
 :root {
-  /* Kardume · tinta: um escuro, uma cor forte (azul) e um neutro creme */
+  /* Kardume · ardósia: um escuro, uma cor forte (azul) e um neutro creme */
   --brand:#2B59FF; --brand-rgb:43,89,255; --brand-txt:#7996FF;
-  --bg:#0F0E0C; --surf:#171613; --card:#1D1B18; --line:#2E2B26; --muted:#A8A196; --text:#F4F1EA;
+  --bg:#0B0C10; --surf:#111318; --card:#171A21; --line:#262A35; --muted:#9AA1B2; --text:#F5F7FA;
   --act:var(--brand); --actl:var(--brand-txt); --info:var(--brand-txt); --profit:#22C55E; --loss:#EF4444;
-  --on-act:#fff; --act-soft:rgba(var(--brand-rgb),.06); --info-soft:rgba(var(--brand-rgb),.16); --tag:#F4F1EA; --tag-ink:#0F0E0C; --profit-soft:rgba(34,197,94,.14); --loss-soft:rgba(239,68,68,.14);
-  --g-land:214,208,196; --g-glow:var(--brand-rgb); --g-sea:#24221E,#171613,#0F0E0C; --g-city:244,241,234; --g-arcs:var(--brand-rgb)|244,241,234|34,197,94|var(--brand-rgb);
+  --on-act:#fff; --act-soft:rgba(var(--brand-rgb),.06); --info-soft:rgba(var(--brand-rgb),.16); --tag:#F5F7FA; --tag-ink:#0B0C10; --profit-soft:rgba(34,197,94,.14); --loss-soft:rgba(239,68,68,.14);
+  --g-land:206,212,226; --g-glow:var(--brand-rgb); --g-sea:#1D2029,#111318,#0B0C10; --g-city:245,247,250; --g-arcs:var(--brand-rgb)|245,247,250|34,197,94|var(--brand-rgb);
   --head:'Bricolage Grotesque',system-ui,sans-serif; --sans:'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
   --ease:cubic-bezier(.22,1,.36,1);
 }
