@@ -321,6 +321,30 @@ try {
   const ov = await http('GET', '/api/overview?level=adgroup');
   assert.ok(ov.totals.spend > 0); assert.equal(ov.totals.sales, 2); assert.equal(ov.totals.revenue, 394); assert.equal(ov.totals.unattributed, 1);
   ok(`gasto lido: ${ov.totals.spend.toFixed(2)} em ${ov.rows.length} conjuntos; painel com 2 vendas (R$ 394), 1 delas sem atribuição`);
+  // Por BC e por conta, e filtro: a soma das partes bate com o total; filtrado não conta venda sem atribuição
+  {
+    const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.01;
+    const byBcRows = (await http('GET', '/api/overview?level=bc')).rows;
+    assert.ok(byBcRows.length >= 1 && near(byBcRows.reduce((x, r) => x + Number(r.spend), 0), ov.totals.spend));
+    assert.ok(byBcRows.every((r) => r.name && r.accounts >= 1));
+    const accRows = (await http('GET', '/api/overview?level=account')).rows.filter((r) => Number(r.spend) > 0);
+    assert.ok(accRows.length >= 2, 'gasto em 2+ contas');
+    let sumSpend = 0, sumSales = 0;
+    for (const r of accRows) {
+      const f = await http('GET', `/api/overview?level=campaign&acc=${r.id}`);
+      assert.ok(near(f.totals.spend, r.spend), `filtro da conta ${r.id}`);
+      assert.equal(f.totals.unattributed, 0);
+      assert.ok(f.rows.every((x) => x.account === r.name || !x.account));
+      sumSpend += Number(f.totals.spend); sumSales += f.totals.sales;
+    }
+    assert.ok(near(sumSpend, ov.totals.spend));
+    assert.equal(sumSales, 1, 'só a venda atribuída entra no filtro');
+    const bcId = (await q("SELECT bc_id FROM accounts WHERE bc_id IS NOT NULL LIMIT 1")).rows[0]?.bc_id;
+    if (bcId) assert.ok((await http('GET', `/api/overview?bc=${bcId}`)).totals.spend > 0);
+    const none = await http('GET', '/api/overview?acc=conta-que-nao-existe');
+    assert.equal(Number(none.totals.spend), 0); assert.equal(none.totals.sales, 0);
+  }
+  ok('painel por BC e por conta; filtro de BC/conta soma igual ao total e deixa de fora a venda sem atribuição');
   // Nunca diminui gasto confirmado
   await q(`UPDATE spend_daily SET spend = spend + 1000 WHERE adgroup_id = $1`, [g2.adgroup_id]);
   await W(() => syncSpend());

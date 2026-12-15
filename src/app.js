@@ -385,41 +385,60 @@ r.on('GET', '/api/status', async (req, res) => {
 });
 
 /* ---------------- Painel ---------------- */
+// Painel: gasto e vendas por BC, conta, campanha ou conjunto, com filtro opcional de BC e de conta.
+// Com filtro, só entram vendas atribuídas a campanhas dessas contas (as sem atribuição ficam de fora).
 r.on('GET', '/api/overview', async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const today = dayIn('America/Sao_Paulo');
   const from = u.searchParams.get('from') || today, to = u.searchParams.get('to') || from;
-  const level = ['account', 'campaign', 'adgroup'].includes(u.searchParams.get('level')) ? u.searchParams.get('level') : 'campaign';
-  const key = { account: 'sd.advertiser_id', campaign: 'sd.campaign_id', adgroup: 'sd.adgroup_id' }[level];
-  const saleKey = { account: 'm.advertiser_id', campaign: 's.campaign_id', adgroup: 's.adgroup_id' }[level];
+  const level = ['bc', 'account', 'campaign', 'adgroup'].includes(u.searchParams.get('level')) ? u.searchParams.get('level') : 'campaign';
+  const bc = u.searchParams.get('bc') || null, acc = u.searchParams.get('acc') || null;
+  let adv = null;
+  if (bc || acc) {
+    adv = (await all(`SELECT advertiser_id FROM accounts WHERE workspace_id=$1 AND ($2::text IS NULL OR COALESCE(bc_id,'')=$2) AND ($3::text IS NULL OR advertiser_id=$3)`,
+      [ws(), bc === 'manual' ? '' : bc, acc])).map((x) => x.advertiser_id);
+  }
+  const key = { bc: "COALESCE(a.bc_id,'')", account: 'sd.advertiser_id', campaign: 'sd.campaign_id', adgroup: 'sd.adgroup_id' }[level];
+  const nameOf = { bc: "COALESCE(max(b.name), '')", account: 'max(a.name)', campaign: 'max(sd.campaign_name)', adgroup: 'max(sd.adgroup_name)' }[level];
+  const saleKey = { bc: "COALESCE(m.bc_id,'')", account: 'm.advertiser_id', campaign: 's.campaign_id', adgroup: 's.adgroup_id' }[level];
+  const P = [from, to, ws(), adv];
   const rows = await all(`
     WITH sp AS (
-      SELECT ${key} AS id, max(${level === 'account' ? 'a.name' : level === 'campaign' ? 'sd.campaign_name' : 'sd.adgroup_name'}) AS name,
+      SELECT ${key} AS id, ${nameOf} AS name,
              max(a.name) AS account, max(a.currency) AS currency, sum(sd.spend) AS spend, sum(sd.impressions) AS impressions, sum(sd.clicks) AS clicks,
-             max(sd.read_at) AS read_at, bool_or(g.status = 'ENABLE') AS active, bool_or(g.paused_by_rule) AS paused_by_rule
+             max(sd.read_at) AS read_at, bool_or(g.status = 'ENABLE') AS active, bool_or(g.paused_by_rule) AS paused_by_rule,
+             count(DISTINCT sd.advertiser_id)::int AS accounts
       FROM spend_daily sd LEFT JOIN accounts a ON a.advertiser_id = sd.advertiser_id LEFT JOIN adgroups g ON g.adgroup_id = sd.adgroup_id
-      WHERE sd.workspace_id = $3 AND sd.day BETWEEN $1 AND $2 GROUP BY 1),
-    camp AS (SELECT DISTINCT campaign_id, advertiser_id FROM spend_daily WHERE workspace_id = $3 AND campaign_id IS NOT NULL),
+        LEFT JOIN bcs b ON b.bc_id = a.bc_id
+      WHERE sd.workspace_id = $3 AND sd.day BETWEEN $1 AND $2 AND ($4::text[] IS NULL OR sd.advertiser_id = ANY($4)) GROUP BY 1),
+    camp AS (SELECT DISTINCT sd.campaign_id, sd.advertiser_id, a.bc_id FROM spend_daily sd LEFT JOIN accounts a ON a.advertiser_id = sd.advertiser_id
+      WHERE sd.workspace_id = $3 AND sd.campaign_id IS NOT NULL),
     sl AS (
       SELECT ${saleKey} AS id, count(*) FILTER (WHERE s.status='approved') AS sales, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved'), 0) AS revenue,
              count(*) FILTER (WHERE s.status='refunded') AS refunds
       FROM sales s LEFT JOIN camp m ON m.campaign_id = s.campaign_id
-      WHERE s.workspace_id = $3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND ${saleKey} IS NOT NULL GROUP BY 1)
+      WHERE s.workspace_id = $3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND m.advertiser_id IS NOT NULL
+        AND ($4::text[] IS NULL OR m.advertiser_id = ANY($4)) AND ${saleKey} IS NOT NULL GROUP BY 1)
     SELECT COALESCE(sp.id, sl.id) AS id, sp.name, sp.account, sp.currency, COALESCE(sp.spend,0) AS spend, COALESCE(sp.impressions,0) AS impressions,
-           COALESCE(sp.clicks,0) AS clicks, sp.read_at, sp.active, sp.paused_by_rule,
+           COALESCE(sp.clicks,0) AS clicks, sp.read_at, sp.active, sp.paused_by_rule, COALESCE(sp.accounts,0) AS accounts,
            COALESCE(sl.sales,0)::int AS sales, COALESCE(sl.revenue,0) AS revenue, COALESCE(sl.refunds,0)::int AS refunds
-    FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT 500`, [from, to, ws()]);
+    FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT 500`, P);
+  if (level === 'bc') for (const r0 of rows) if (r0.id === '') r0.name = 'Contas sem BC';
+  // vendas do período: todas (sem filtro) ou só as atribuídas às contas do filtro
+  const saleScope = `s.workspace_id=$3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2
+    AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4)))`;
   const totals = await one(`SELECT
-      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day BETWEEN $1 AND $2) AS spend,
-      (SELECT count(*) FROM sales WHERE workspace_id=$3 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2)::int AS sales,
-      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$3 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2) AS revenue,
-      (SELECT count(*) FROM sales WHERE workspace_id=$3 AND status='approved' AND adgroup_id IS NULL AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2)::int AS unattributed,
-      (SELECT max(read_at) FROM spend_daily WHERE workspace_id=$3) AS last_read`, [from, to, ws()]);
+      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day BETWEEN $1 AND $2 AND ($4::text[] IS NULL OR advertiser_id = ANY($4))) AS spend,
+      (SELECT count(*) FROM sales s WHERE ${saleScope} AND s.status='approved')::int AS sales,
+      (SELECT COALESCE(sum(amount),0) FROM sales s WHERE ${saleScope} AND s.status='approved') AS revenue,
+      (SELECT count(*) FROM sales s WHERE ${saleScope} AND s.status='approved' AND s.adgroup_id IS NULL)::int AS unattributed,
+      (SELECT max(read_at) FROM spend_daily WHERE workspace_id=$3) AS last_read`, P);
   const series = await all(`SELECT d::date AS day,
-      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day = d::date) AS spend,
-      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$3 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date) AS revenue
-    FROM generate_series($1::date - 13, $2::date, interval '1 day') d ORDER BY 1`, [to, to, ws()]);
-  send(res, 200, { from, to, level, rows, totals, series });
+      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day = d::date AND ($4::text[] IS NULL OR advertiser_id = ANY($4))) AS spend,
+      (SELECT COALESCE(sum(amount),0) FROM sales s WHERE s.workspace_id=$3 AND s.status='approved' AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date
+        AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4)))) AS revenue
+    FROM generate_series($1::date - 13, $2::date, interval '1 day') d ORDER BY 1`, [to, to, ws(), adv]);
+  send(res, 200, { from, to, level, bc, acc, rows, totals, series });
 });
 
 /* ---------------- Conexões e contas ---------------- */
@@ -506,7 +525,7 @@ r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
 r.on('GET', '/api/batches/:id', async (req, res, p) => {
   const batch = await one('SELECT * FROM batches WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
   if (!batch) throw new HttpError(404, 'lote não encontrado');
-  send(res, 200, { batch, items: await all(`SELECT i.*, a.name AS account FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id WHERE batch_id=$1 ORDER BY seq`, [p.id]) });
+  send(res, 200, { batch, items: await all(`SELECT i.*, a.name AS account, a.bc_id, b.name AS bc_name FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id LEFT JOIN bcs b ON b.bc_id=a.bc_id WHERE batch_id=$1 ORDER BY seq`, [p.id]) });
 });
 r.on('POST', '/api/batches/:id/activate', async (req, res, p) => send(res, 200, await activateBatch(Number(p.id), await readBody(req))));
 r.on('POST', '/api/batches/:id/retry', async (req, res, p) => { await retryErrors(Number(p.id)); send(res, 200, { ok: true }); });

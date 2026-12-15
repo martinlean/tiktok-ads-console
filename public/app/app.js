@@ -318,8 +318,10 @@ function lineChart(series, wide = 1) {
 }
 
 ROUTES.painel = async () => {
-  const state = ROUTES.painel.state ||= { from: today(), to: today(), level: 'campaign' };
-  const [d, events, cats, tpls, batches] = await Promise.all([api('GET', `/api/overview?from=${state.from}&to=${state.to}&level=${state.level}`),
+  const state = ROUTES.painel.state ||= { from: today(), to: today(), level: 'campaign', bc: '', acc: '' };
+  const conns = await api('GET', '/api/connections').catch(() => ({ bcs: [], accounts: [] }));
+  const fq = `${state.bc ? `&bc=${encodeURIComponent(state.bc)}` : ''}${state.acc ? `&acc=${encodeURIComponent(state.acc)}` : ''}`;
+  const [d, events, cats, tpls, batches] = await Promise.all([api('GET', `/api/overview?from=${state.from}&to=${state.to}&level=${state.level}${fq}`),
     api('GET', '/api/events').catch(() => []), api('GET', '/api/catalogs').catch(() => ({ catalogs: [] })), api('GET', '/api/templates').catch(() => []), api('GET', '/api/batches').catch(() => [])]);
   const t = d.totals;
   const roi = t.spend > 0 ? t.revenue / t.spend : 0;
@@ -343,6 +345,7 @@ ROUTES.painel = async () => {
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('sparkles')}${hello}</div><h1>Painel</h1><span class="sub">Gasto e vendas atribuídas por UTM · gasto lido ${ago(t.last_read)}</span>
     <div class="push"><div class="seg">${RANGES.map(([n, l]) => `<button class="btn sm ${curRange === n ? 'primary' : ''}" data-r="${n}">${l}</button>`).join('')}</div>
     <div class="dates">${ic('calendar')}<input type="date" id="from" value="${state.from}"><span>→</span><input type="date" id="to" value="${state.to}"></div></div></div>
+  ${scopeBar(conns, state)}
   ${!STATUS.accounts ? `<div class="banner info"><span>Nenhuma conta conectada ainda. Comece por <a href="#conexoes">Conexões</a>.</span></div>` : ''}
   <div class="kpis">
     ${kpi('trending', 'Lucro', money(profit), profit > 0 ? 'ok' : profit < 0 ? 'err' : '', `receita ${money(t.revenue)} − gasto ${money(t.spend)}`, true, spark(ser.map((x) => x.revenue - x.spend), 'var(--accent)'))}
@@ -360,13 +363,13 @@ ROUTES.painel = async () => {
     : `<div class="card"><div class="chart-head"><h2>Operação</h2></div><ul class="facts"><li><span>Contas</span><b>${num(STATUS.accounts)}</b></li><li><span>Catálogos</span><b>${num(cats.catalogs.length)}</b></li><li><span>Modelos</span><b>${num(tpls.length)}</b></li><li><span>Lotes</span><b>${num(batches.length)}</b></li></ul></div>`}
   </div>
   <div class="grid2 rev">
-    <div class="card"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Por ${{ account: 'conta', campaign: 'campanha', adgroup: 'conjunto' }[state.level]}</h2>
-      <div class="push"><div class="seg">${[['account', 'Conta'], ['campaign', 'Campanha'], ['adgroup', 'Conjunto']].map(([k, l]) => `<button class="btn sm ${state.level === k ? 'primary' : ''}" data-l="${k}">${l}</button>`).join('')}</div></div></div>
-    ${d.rows.length ? `<table><thead><tr><th>Nome</th>${state.level !== 'account' ? '<th>Conta</th>' : ''}<th class="n">Gasto</th><th class="n">Vendas</th><th class="n">Receita</th><th class="n">ROI</th><th class="n">Lucro</th><th class="n">Cliques</th><th>Status</th></tr></thead><tbody>
-    ${d.rows.map((r) => { const rr = r.spend > 0 ? r.revenue / r.spend : null; return `<tr><td><b>${esc(r.name || r.id)}</b><div class="small mono faint">${esc(r.id)}</div></td>${state.level !== 'account' ? `<td class="muted">${esc(r.account || '')}</td>` : ''}
+    <div class="card"><div class="row" style="margin-bottom:12px"><h2 style="margin:0">Por ${{ bc: 'BC', account: 'conta', campaign: 'campanha', adgroup: 'conjunto' }[state.level]}</h2>
+      <div class="push"><div class="seg">${[['bc', 'BC'], ['account', 'Conta'], ['campaign', 'Campanha'], ['adgroup', 'Conjunto']].map(([k, l]) => `<button class="btn sm ${state.level === k ? 'primary' : ''}" data-l="${k}">${l}</button>`).join('')}</div></div></div>
+    ${d.rows.length ? `<table><thead><tr><th>Nome</th>${state.level === 'bc' ? '<th class="n">Contas</th>' : state.level !== 'account' && !state.acc ? '<th>Conta</th>' : ''}<th class="n">Gasto</th><th class="n">Vendas</th><th class="n">Receita</th><th class="n">ROI</th><th class="n">Lucro</th><th class="n">Cliques</th>${state.level === 'bc' ? '' : '<th>Status</th>'}</tr></thead><tbody>
+    ${d.rows.map((r) => { const rr = r.spend > 0 ? r.revenue / r.spend : null; return `<tr><td><b>${esc(r.name || r.id)}</b>${r.id ? `<div class="small mono faint">${esc(r.id)}</div>` : ''}</td>${state.level === 'bc' ? `<td class="n">${num(r.accounts)}</td>` : state.level !== 'account' && !state.acc ? `<td class="muted">${esc(r.account || '')}</td>` : ''}
       <td class="n">${money(r.spend, r.currency)}</td><td class="n">${r.sales}${r.refunds ? ` <span class="muted">(-${r.refunds})</span>` : ''}</td><td class="n">${money(r.revenue)}</td>
       <td class="n"><span class="roi ${rr === null ? '' : rr >= 2 ? 'ok' : 'err'}">${rr === null ? '—' : `${num(rr, 2)}×`}</span></td><td class="n ${r.revenue - r.spend >= 0 ? 'ok-t' : 'err-t'}">${money(r.revenue - r.spend)}</td><td class="n">${num(r.clicks)}</td>
-      <td>${r.active === true ? '<span class="tag ok">ativo</span>' : r.active === false ? '<span class="tag">pausado</span>' : ''}${r.paused_by_rule ? ' <span class="tag warn">pela regra</span>' : ''}</td></tr>`; }).join('')}
+      ${state.level === 'bc' ? '' : `<td>${r.active === true ? '<span class="tag ok">ativo</span>' : r.active === false ? '<span class="tag">pausado</span>' : ''}${r.paused_by_rule ? ' <span class="tag warn">pela regra</span>' : ''}</td>`}</tr>`; }).join('')}
     </tbody></table>` : emptyState('activity', 'Sem gasto nem vendas no período', 'Quando as campanhas rodarem, cada uma aparece aqui com gasto, vendas, ROI e lucro.')}</div>
     <div class="card"><div class="chart-head"><h2>Atividade</h2><a class="small faint push" href="#ajustes">ver tudo</a></div>
       ${events.length ? `<ol class="timeline">${events.slice(0, 7).map((e) => `<li class="${e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : ''}"><span class="tl-ico">${ic(SRC[e.source] || 'activity')}</span>
@@ -376,9 +379,36 @@ ROUTES.painel = async () => {
   $('#to').onchange = (e) => { state.to = e.target.value; route(); };
   $$('[data-r]').forEach((b) => (b.onclick = () => { state.to = today(); state.from = daysBefore(state.to, Number(b.dataset.r)); route(); }));
   $$('[data-l]').forEach((b) => (b.onclick = () => { state.level = b.dataset.l; route(); }));
+  bindScope(state);
 };
 
+// Filtro de BC e conta (Painel e Vendas): some quando há uma conta só
+function scopeBar(conns, state) {
+  const accs = conns.accounts || [];
+  if (accs.length < 2) return '';
+  const bcs = (conns.bcs || []).filter((b) => !b.removed && accs.some((a) => a.bc_id === b.bc_id));
+  const manual = accs.some((a) => !a.bc_id);
+  const inBc = accs.filter((a) => !state.bc || (state.bc === 'manual' ? !a.bc_id : a.bc_id === state.bc));
+  const label = state.acc ? (accs.find((a) => a.advertiser_id === state.acc)?.name || state.acc) : state.bc ? (bcs.find((b) => b.bc_id === state.bc)?.name || 'Contas sem BC') : '';
+  return `<div class="scope">${ic('users')}<span class="small faint">Mostrando</span>
+    ${bcs.length + (manual ? 1 : 0) > 1 ? `<select id="fbc" aria-label="Business Center"><option value="">Todos os BCs (${bcs.length + (manual ? 1 : 0)})</option>${bcs.map((b) => `<option value="${esc(b.bc_id)}" ${state.bc === b.bc_id ? 'selected' : ''}>${esc(b.name || b.bc_id)}</option>`).join('')}${manual ? `<option value="manual" ${state.bc === 'manual' ? 'selected' : ''}>Contas sem BC</option>` : ''}</select>` : ''}
+    <select id="facc" aria-label="Conta de anúncio"><option value="">Todas as contas (${inBc.length})</option>${inBc.map((a) => `<option value="${esc(a.advertiser_id)}" ${state.acc === a.advertiser_id ? 'selected' : ''}>${esc(a.name || a.advertiser_id)}</option>`).join('')}</select>
+    ${label ? `<button class="btn sm" id="fclear">${ic('x')}Limpar filtro</button><span class="small faint">vendas sem atribuição ficam de fora</span>` : ''}</div>`;
+}
+function bindScope(state) {
+  $('#fbc') && ($('#fbc').onchange = (e) => { state.bc = e.target.value; state.acc = ''; route(); });
+  $('#facc') && ($('#facc').onchange = (e) => { state.acc = e.target.value; route(); });
+  $('#fclear') && ($('#fclear').onclick = () => { state.bc = ''; state.acc = ''; route(); });
+}
+
 /* ======================= Conexões ======================= */
+// Agrupa contas pelo BC (contas sem BC = cadastradas à mão), na ordem dos BCs
+function byBc(accounts, bcs) {
+  const name = Object.fromEntries((bcs || []).map((b) => [b.bc_id, b.name || b.bc_id]));
+  const map = new Map();
+  for (const a of accounts) { const k = a.bc_id || ''; if (!map.has(k)) map.set(k, { bc_id: k, name: k ? (name[k] || k) : 'Contas sem BC', accounts: [] }); map.get(k).accounts.push(a); }
+  return [...map.values()].sort((x, y) => (x.bc_id === '') - (y.bc_id === '') || x.name.localeCompare(y.name));
+}
 const accStatus = (s) => (s === 'MANUAL' ? '<span class="tag">manual (só planilha)</span>' : s === 'STATUS_ENABLE' ? '<span class="tag ok">ativa</span>' : s === 'STATUS_LIMIT' ? '<span class="tag err">suspensa</span>' : `<span class="tag warn">${esc((s || '?').replace('STATUS_', '').toLowerCase())}</span>`);
 ROUTES.conexoes = async () => {
   const d = await api('GET', '/api/connections');
@@ -394,14 +424,17 @@ ROUTES.conexoes = async () => {
     <td class="n">${c.revoked ? '' : `<button class="btn sm" data-sync="${c.id}">${ic('refresh')}Atualizar</button> <button class="btn sm danger" data-revoke="${c.id}">${ic('unlink')}Remover</button>`}</td></tr>`).join('')}</tbody></table>` : emptyState('conexoes', 'Nenhuma conexão', 'Clique em "Conectar TikTok" e autorize os Business Centers.')}</div>
   <div class="card"><div class="row" style="margin-bottom:14px"><h2 style="margin:0">Contas de anúncio</h2><span class="small faint" id="accN">${d.accounts.filter((a) => a.enabled).length} em uso de ${d.accounts.length}</span>
     ${d.accounts.length > 6 ? `<div class="push search">${ic('search')}<input id="accQ" placeholder="Buscar conta ou ID"></div>` : ''}</div>
-  ${d.accounts.length ? `<div class="accgrid">${d.accounts.map((a) => { const ini = (a.name || '?').replace(/^\d+\s*-\s*/, '').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  ${d.accounts.length ? byBc(d.accounts, d.bcs).map((g) => { const on = g.accounts.filter((a) => a.enabled).length; return `<section class="bcgroup" data-bcg="${esc(g.bc_id)}">
+    <div class="bc-head"><span class="bc-ico">${ic(g.bc_id ? 'conexoes' : 'file')}</span><div><b>${esc(g.name)}</b><span class="small faint">${g.bc_id ? `BC <span class="mono">${esc(g.bc_id)}</span> · ` : ''}<span data-bcn>${on} em uso de ${g.accounts.length}</span></span></div>
+      <div class="push row"><button class="btn sm" data-bcset="1">Usar todas</button><button class="btn sm" data-bcset="0">Nenhuma</button></div></div>
+    <div class="accgrid">${g.accounts.map((a) => { const ini = (a.name || '?').replace(/^\d+\s*-\s*/, '').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
     const hue = [...String(a.advertiser_id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
     return `<div class="acc ${a.enabled ? '' : 'off'}" data-name="${esc(`${a.name} ${a.advertiser_id}`.toLowerCase())}">
       <span class="avatar" style="--h:${hue}">${esc(ini)}</span>
       <div class="acc-main"><b title="${esc(a.name)}">${esc(a.name)}</b><span class="mono small faint">${a.advertiser_id}</span>
         <div class="acc-meta">${accStatus(a.status)}<span class="small faint">${esc(a.currency || '')} · ${esc((a.timezone || '').replace('Etc/', ''))}</span><span class="small">${a.balance != null ? money(a.balance, a.currency) : ''}</span></div></div>
       <label class="inline toggle" title="usar esta conta nos lotes"><input type="checkbox" data-acc="${a.advertiser_id}" ${a.enabled ? 'checked' : ''}></label>
-      ${a.connection_id ? '' : `<button class="btn sm icon danger" data-delacc="${a.advertiser_id}" aria-label="Remover">${ic('trash')}</button>`}</div>`; }).join('')}</div>`
+      ${a.connection_id ? '' : `<button class="btn sm icon danger" data-delacc="${a.advertiser_id}" aria-label="Remover">${ic('trash')}</button>`}</div>`; }).join('')}</div></section>`; }).join('')
   : emptyState('users', 'Nenhuma conta ainda', 'As contas de anúncio aparecem aqui depois da primeira conexão com o TikTok.')}
   <details style="margin-top:12px"><summary>Cadastrar conta à mão (antes da API: serve para gerar a planilha de campanhas)</summary>
     <div class="form" style="margin-top:10px"><label>ID da conta de anúncio<input id="macc" class="mono" placeholder="7xxxxxxxxxxxxxxxxx"></label><label>Nome<input id="mname" placeholder="Conta 01"></label>
@@ -411,9 +444,19 @@ ROUTES.conexoes = async () => {
   $$('[data-revoke]').forEach((b) => (b.onclick = () => confirm('Remover esta conexão? O token é apagado. Para voltar, autorize de novo.') && run(b, async () => { await api('POST', `/api/connections/${b.dataset.revoke}/revoke`); route(); })));
   $('#madd').onclick = (e) => run(e.target, async () => { await api('POST', '/api/accounts', { advertiser_id: $('#macc').value.trim(), name: $('#mname').value.trim(), currency: $('#mcur').value.trim() }); toast('Conta cadastrada'); route(); });
   $$('[data-delacc]').forEach((b) => (b.onclick = () => confirm('Remover esta conta manual?') && run(b, async () => { await api('DELETE', `/api/accounts/${b.dataset.delacc}`); route(); })));
-  $$('[data-acc]').forEach((c) => (c.onchange = () => api('PATCH', `/api/accounts/${c.dataset.acc}`, { enabled: c.checked }).then(() => {
-    toast(c.checked ? 'Conta em uso' : 'Conta ignorada'); c.closest('.acc').classList.toggle('off', !c.checked);
+  const counts = () => {
     $('#accN').textContent = `${$$('[data-acc]').filter((x) => x.checked).length} em uso de ${$$('[data-acc]').length}`;
+    $$('[data-bcg]').forEach((g) => { const cs = $$('[data-acc]', g); $('[data-bcn]', g).textContent = `${cs.filter((x) => x.checked).length} em uso de ${cs.length}`; });
+  };
+  const setAcc = async (c, on) => { await api('PATCH', `/api/accounts/${c.dataset.acc}`, { enabled: on }); c.checked = on; c.closest('.acc').classList.toggle('off', !on); };
+  $$('[data-acc]').forEach((c) => (c.onchange = () => setAcc(c, c.checked).then(() => { toast(c.checked ? 'Conta em uso' : 'Conta ignorada'); counts(); })
+    .catch((err) => { c.checked = !c.checked; toast(err.message); })));
+  $$('[data-bcset]').forEach((b) => (b.onclick = () => run(b, async () => {
+    const on = b.dataset.bcset === '1', g = b.closest('[data-bcg]');
+    let n = 0;
+    try { for (const c of $$('[data-acc]', g).filter((x) => x.checked !== on)) { await setAcc(c, on); n++; } }
+    finally { counts(); }
+    toast(on ? `${n} conta(s) em uso` : `${n} conta(s) ignorada(s)`);
   })));
   $('#accQ') && ($('#accQ').oninput = (e) => { const q = e.target.value.trim().toLowerCase(); $$('.acc').forEach((el) => (el.hidden = !!q && !el.dataset.name.includes(q))); });
   if (!STATUS.tiktok && !STATUS.simulator) $('#connect').onclick = (e) => { e.preventDefault(); toast('O app do TikTok ainda não está configurado.'); };
@@ -559,10 +602,17 @@ ROUTES.massa = async () => {
       : emptyState('modelos', 'Primeiro, um modelo', 'A subida em massa usa um modelo salvo (orçamento, público, textos e link). Tudo nasce pausado.', '<a class="btn primary" href="#modelos/novo">' + ic('plus') + 'Criar modelo</a>');
     if (tpls.length) bindNav(async () => { const v = $('[name=tpl]:checked')?.value; if (!v) throw new Error('escolha um modelo'); w.template_id = v; w.step = 2; route(); });
   } else if (w.step === 2) {
-    wiz.innerHTML = `<h2>Em quais contas?</h2><div class="row" style="margin-bottom:8px"><button class="btn sm" id="all">Marcar todas as ativas</button><button class="btn sm" id="none">Limpar</button></div>
-      <div class="pick">${accounts.map((a) => `<label><input type="checkbox" data-a="${a.advertiser_id}" ${w.advertiser_ids.includes(a.advertiser_id) ? 'checked' : ''} ${a.status === 'STATUS_ENABLE' ? '' : 'disabled'}><span><b>${esc(a.name)}</b><br><span class="small muted">${esc(a.currency || '')} · ${a.status === 'STATUS_ENABLE' ? 'ativa' : a.status === 'STATUS_LIMIT' ? 'suspensa' : esc(a.status || '')}</span></span></label>`).join('') || emptyState('users', 'Nenhuma conta ativa', 'Conecte o TikTok em Conexões.')}</div>${nav(true)}`;
-    $('#all').onclick = () => $$('[data-a]:not(:disabled)').forEach((c) => (c.checked = true));
-    $('#none').onclick = () => $$('[data-a]').forEach((c) => (c.checked = false));
+    const groups = byBc(accounts, conns.bcs);
+    wiz.innerHTML = `<h2>Em quais contas?</h2><div class="row" style="margin-bottom:8px"><button class="btn sm" id="all">Marcar todas as ativas</button><button class="btn sm" id="none">Limpar</button><span class="small faint" id="selN"></span></div>
+      ${groups.map((g) => `<div class="bcpick" data-bcg="${esc(g.bc_id)}"><div class="bc-head sm"><b>${esc(g.name)}</b><span class="small faint">${g.accounts.length} conta(s)</span>
+        <div class="push row"><button class="btn sm" data-bcall>Marcar este BC</button></div></div>
+        <div class="pick">${g.accounts.map((a) => `<label><input type="checkbox" data-a="${a.advertiser_id}" ${w.advertiser_ids.includes(a.advertiser_id) ? 'checked' : ''} ${a.status === 'STATUS_ENABLE' ? '' : 'disabled'}><span><b>${esc(a.name)}</b><br><span class="small muted">${esc(a.currency || '')} · ${a.status === 'STATUS_ENABLE' ? 'ativa' : a.status === 'STATUS_LIMIT' ? 'suspensa' : esc(a.status || '')}</span></span></label>`).join('')}</div></div>`).join('') || emptyState('users', 'Nenhuma conta em uso', 'Escolha as contas em Conexões.', '<a class="btn" href="#conexoes">Ir para Conexões</a>')}
+      ${nav(true)}`;
+    const selN = () => { const n = $$('[data-a]').filter((c) => c.checked).length; $('#selN').textContent = `${n} de ${$$('[data-a]').length} marcadas`; };
+    $$('[data-a]').forEach((c) => (c.onchange = selN)); selN();
+    $('#all').onclick = () => { $$('[data-a]:not(:disabled)').forEach((c) => (c.checked = true)); selN(); };
+    $('#none').onclick = () => { $$('[data-a]').forEach((c) => (c.checked = false)); selN(); };
+    $$('[data-bcall]').forEach((b) => (b.onclick = () => { $$('[data-a]:not(:disabled)', b.closest('[data-bcg]')).forEach((c) => (c.checked = true)); selN(); }));
     bindNav(async () => { w.advertiser_ids = $$('[data-a]').filter((c) => c.checked).map((c) => c.dataset.a); if (!w.advertiser_ids.length) throw new Error('marque ao menos uma conta'); w.step = 3; route(); });
   } else if (w.step === 3) {
     wiz.innerHTML = `<h2>Vídeos e quantidade</h2><div class="row" style="margin-bottom:8px"><button class="btn sm" id="vall">Marcar todos</button><button class="btn sm" id="vnone">Limpar</button><span class="muted small">${w.video_ids.length} marcados</span></div>
@@ -607,6 +657,24 @@ ROUTES.massa = async () => {
     });
   }
 };
+// Lote: uma barra por conta, agrupada por BC (só aparece com 2+ contas)
+function lotByAccount(items, b) {
+  const accs = new Map();
+  for (const i of items) {
+    const k = i.advertiser_id;
+    if (!accs.has(k)) accs.set(k, { name: i.account || k, bc: i.bc_name || (i.bc_id ? i.bc_id : 'Contas sem BC'), total: 0, done: 0, err: 0, open: 0 });
+    const a = accs.get(k); a.total++;
+    if (i.state === 'done') a.done++; else if (i.state === 'error') a.err++; else if (['pending', 'working'].includes(i.state)) a.open++;
+  }
+  if (accs.size < 2) return '';
+  const bcs = new Map();
+  for (const a of accs.values()) { if (!bcs.has(a.bc)) bcs.set(a.bc, []); bcs.get(a.bc).push(a); }
+  const bar = (a) => `<div class="lot-acc"><div class="lot-top"><b title="${esc(a.name)}">${esc(a.name)}</b><span class="small ${a.err ? 'err-t' : a.done === a.total ? 'ok-t' : 'faint'}">${a.done}/${a.total}${a.err ? ` · ${a.err} erro(s)` : ''}${a.open ? ` · ${a.open} na fila` : ''}</span></div>
+    <div class="bar split"><i class="ok" style="width:${(100 * a.done) / a.total}%"></i><i class="er" style="width:${(100 * a.err) / a.total}%"></i></div></div>`;
+  return `<div class="card"><div class="chart-head"><h2>Por conta</h2><span class="small faint">${accs.size} contas · ${bcs.size} BC(s)</span></div>
+    ${[...bcs.entries()].map(([bc, list]) => { const t = list.reduce((x, a) => ({ total: x.total + a.total, done: x.done + a.done, err: x.err + a.err }), { total: 0, done: 0, err: 0 });
+      return `<div class="lot-bc"><div class="bc-head sm"><b>${esc(bc)}</b><span class="small faint">${t.done}/${t.total} criadas${t.err ? ` · <span class="err-t">${t.err} erro(s)</span>` : ''}</span></div><div class="lot-grid">${list.map(bar).join('')}</div></div>`; }).join('')}</div>`;
+}
 const batchTag = (b) => ({ running: '<span class="tag info">subindo</span>', done: b.activated_at ? '<span class="tag ok">ativado</span>' : '<span class="tag ok">criado (pausado)</span>', error: '<span class="tag err">com erros</span>', canceled: '<span class="tag">cancelado</span>' }[b.status] || esc(b.status));
 
 ROUTES.lote = async (id) => {
@@ -620,6 +688,7 @@ ROUTES.lote = async (id) => {
   <div class="kpis"><div class="kpi"><div class="l">Criadas</div><div class="v ok">${done}/${d.items.length}</div></div><div class="kpi"><div class="l">Na fila</div><div class="v">${open}</div></div>
     <div class="kpi"><div class="l">Erros</div><div class="v ${err ? 'err' : ''}">${err}</div></div><div class="kpi"><div class="l">Anúncios reprovados</div><div class="v ${rejected.length ? 'err' : ''}">${rejected.length}</div></div>
     <div class="kpi"><div class="l">Ativado</div><div class="v" style="font-size:16px">${b.activated_at ? when(b.activated_at) : 'ainda não'}</div></div></div>
+  ${lotByAccount(d.items, b)}
   ${rejected.length ? `<div class="card"><h2>Reprovados pelo TikTok</h2><table><tbody>${rejected.map((a) => `<tr><td class="mono small">${esc(a.campaign)}</td><td class="mono small">${a.ad_id}</td><td class="err-t">${esc(a.reason || a.status)}</td></tr>`).join('')}</tbody></table></div>` : ''}
   <div class="card"><table><thead><tr><th>#</th><th>Conta</th><th>Campanha</th><th>Etapa</th><th>Revisão</th><th>Situação</th></tr></thead><tbody>
   ${d.items.map((i) => { const ads = i.review?.ads || []; const ok = ads.filter((a) => /DELIVERY_OK|APPROV|DISABLE|NOT_DELIVER/i.test(a.status) && !/REJECT|REVIEW/i.test(a.status)).length; return `<tr><td>${i.seq}</td><td>${esc(i.account || i.advertiser_id)}</td>
