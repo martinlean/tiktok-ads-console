@@ -1,6 +1,6 @@
 // Regra automática (1x por minuto): pausa conjunto com gasto alto e ROI baixo; religa só o que ela mesma pausou.
 // Nasce DESLIGADA e em modo "só avisar". Nunca trata erro de fonte como "zero vendas".
-import { q, all, one, getSetting, logEvent } from '../db.js';
+import { q, all, one, getSetting, setSetting, logEvent } from '../db.js';
 import { updateStatus } from './manage.js';
 import { tokenOf } from './connections.js';
 import { notify } from './telegram.js';
@@ -21,8 +21,9 @@ function convert(amount, from, to, fx) {
   return rate ? amount * rate : null;
 }
 
-export async function evaluate() {
-  const s = await getSetting('rules', RULE_DEFAULTS);
+// override: rascunho da tela de Regras (simula antes de salvar)
+export async function evaluate(override = {}) {
+  const s = { ...(await getSetting('rules', RULE_DEFAULTS)), ...override };
   // Conjunto, gasto de hoje (no fuso da conta) e vendas de hoje pelo ID do conjunto
   const rows = await all(`
     WITH today AS (
@@ -48,19 +49,21 @@ export async function evaluate() {
     }
     const roi = r.spend > 0 ? revenue / r.spend : null;
     const base = { adgroup_id: r.adgroup_id, advertiser_id: r.advertiser_id, connection_id: r.connection_id, name: r.name, account: r.account, spend: Number(r.spend), sales: r.sales.length, revenue, roi, age: Number(r.age_min) };
-    if (unknownFx) { decisions.push({ ...base, action: 'skip', reason: 'moeda da venda sem taxa de conversão configurada' }); continue; }
+    if (unknownFx) { decisions.push({ ...base, action: 'skip', code: 'fx', reason: 'moeda da venda sem taxa de conversão configurada' }); continue; }
     if (r.status === 'ENABLE' && r.spend >= s.min_spend && (roi ?? 0) < s.min_roi) {
-      if (base.age > s.pause_max_age_min) decisions.push({ ...base, action: 'skip', reason: 'gasto lido há mais de 2 h' });
-      else decisions.push({ ...base, action: 'pause', reason: `gasto ${r.spend.toFixed(2)} ≥ ${s.min_spend} e ROI ${(roi ?? 0).toFixed(2)} < ${s.min_roi}` });
+      if (base.age > s.pause_max_age_min) decisions.push({ ...base, action: 'skip', code: 'stale', reason: 'gasto lido há mais de 2 h' });
+      else decisions.push({ ...base, action: 'pause', code: base.sales ? 'lowroi' : 'nosale', reason: `gasto ${r.spend.toFixed(2)} ≥ ${s.min_spend} e ROI ${(roi ?? 0).toFixed(2)} < ${s.min_roi}` });
     } else if (r.status !== 'ENABLE' && r.paused_by_rule && r.sales.length > 0 && (roi ?? 0) >= s.min_roi) {
-      if (base.age > s.resume_max_age_min) decisions.push({ ...base, action: 'skip', reason: 'gasto lido há mais de 5 min: não religa' });
-      else decisions.push({ ...base, action: 'resume', reason: `venda chegou: ROI ${(roi ?? 0).toFixed(2)} ≥ ${s.min_roi}` });
+      if (base.age > s.resume_max_age_min) decisions.push({ ...base, action: 'skip', code: 'stale', reason: 'gasto lido há mais de 5 min: não religa' });
+      else decisions.push({ ...base, action: 'resume', code: 'resume', reason: `venda chegou: ROI ${(roi ?? 0).toFixed(2)} ≥ ${s.min_roi}` });
     }
   }
-  return { settings: s, decisions };
+  const active = rows.filter((r) => r.status === 'ENABLE' || r.paused_by_rule).length;
+  return { settings: s, decisions, active };
 }
 
 export async function runRules() {
+  await setSetting('rules_run', { at: new Date().toISOString() }).catch(() => {}); // "última rodada há X s" na tela de Regras
   const { settings: s, decisions } = await evaluate();
   const todo = decisions.filter((d) => (d.action === 'pause' && s.pause_enabled) || (d.action === 'resume' && s.resume_enabled));
   if (!todo.length) return { acted: 0, decisions };

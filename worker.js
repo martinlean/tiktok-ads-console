@@ -1,6 +1,6 @@
 // Worker: fica ligado o tempo todo (Railway). Sobe a fila, lê o gasto, aplica a regra e manda alertas.
 import { config, tiktokReady } from './src/config.js';
-import { logEvent, closeDb, all } from './src/db.js';
+import { logEvent, closeDb, all, setAppSetting } from './src/db.js';
 import { withWs } from './src/tenant.js';
 import { ensureMigrated } from './src/migrate.js';
 import { hasFeature } from './src/services/plans.js';
@@ -64,6 +64,7 @@ const timers = [
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
   every(30 * 60e3, 'emails', () => checkLifecycle()), // avisos de teste/plano acabando (uma vez por ciclo)
   every(10 * 60e3, 'avisos', () => checkActivity()), // lote pronto, regra agiu, conexão caiu, resumo semanal
+  every(60e3, 'pulso', () => setAppSetting('worker', { seen_at: new Date().toISOString() })), // aba Servidor: worker visto há X
 ];
 const loops = Array.from({ length: PARALLEL }, (_, i) => queueLoop(i + 1));
 

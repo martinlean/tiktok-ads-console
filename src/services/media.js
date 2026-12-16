@@ -71,9 +71,15 @@ export async function listMedia({ kind, q: term, limit = 200 } = {}) {
   const w = await currentWorkspace();
   const plan = await planOf(w);
   const used = Number((await usage()).storage_bytes) || 0;
-  const items = await all(`SELECT * FROM media WHERE workspace_id=$1 ${kind ? 'AND kind=$3' : ''} ${term ? `AND name ILIKE $${kind ? 4 : 3}` : ''} ORDER BY id DESC LIMIT $2`,
+  // used_in: em quantos produtos o link aparece (foto principal, outras fotos ou vídeo)
+  const items = await all(`SELECT m.*, (SELECT count(*)::int FROM catalog_products p JOIN catalogs c ON c.catalog_id=p.catalog_id WHERE c.workspace_id=m.workspace_id
+      AND (p.data->>'image_link'=m.url OR p.data->>'video_link'=m.url OR p.data->>'additional_image_link' LIKE '%'||m.url||'%')) AS used_in
+    FROM media m WHERE m.workspace_id=$1 ${kind ? 'AND m.kind=$3' : ''} ${term ? `AND m.name ILIKE $${kind ? 4 : 3}` : ''} ORDER BY m.id DESC LIMIT $2`,
     [ws(), Math.min(500, Number(limit) || 200), ...(kind ? [kind] : []), ...(term ? [`%${term}%`] : [])]);
-  return { items, used_bytes: used, quota_bytes: (plan.storage_gb || 0) * 1024 ** 3 };
+  // por tipo, sem depender do filtro (contagem dos botões Tudo / Fotos / Vídeos e medidor dividido)
+  const byKind = { image: { n: 0, bytes: 0 }, video: { n: 0, bytes: 0 } };
+  for (const r of await all('SELECT kind, count(*)::int AS n, COALESCE(sum(size),0)::bigint AS bytes FROM media WHERE workspace_id=$1 GROUP BY kind', [ws()])) byKind[r.kind] = { n: r.n, bytes: Number(r.bytes) };
+  return { items, used_bytes: used, quota_bytes: (plan.storage_gb || 0) * 1024 ** 3, by_kind: byKind };
 }
 
 export async function deleteMedia(id) {

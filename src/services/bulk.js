@@ -20,6 +20,21 @@ const pad = (n) => String(n).padStart(2, '0');
 // Vídeos de um anúncio do plano (lotes antigos guardavam um só em video_id)
 export const adVideos = (a) => (a.video_ids?.length ? a.video_ids : a.video_id != null ? [a.video_id] : []);
 
+// Causa do erro de um item do lote, em código estável, a partir da mensagem gravada (inclusive de lotes antigos).
+export function errorKind(msg) {
+  const m = String(msg || '');
+  if (/sem pixel|pixel/i.test(m)) return 'pixel';
+  if (/40100|40016|rate|too many|limit of request|qps/i.test(m)) return 'rate';
+  if (/v[ií]deo|video|upload|download|baix/i.test(m)) return 'video';
+  if (/identit|identidade/i.test(m)) return 'identity';
+  if (/token|access_token|autoriz|40001|40002|40105|permission|permiss/i.test(m)) return 'token';
+  if (/saldo|balance|insufficient/i.test(m)) return 'balance';
+  if (/conta n[aã]o (est[aá] ativa|encontrada)|STATUS_LIMIT|advertiser/i.test(m)) return 'account';
+  if (/text|texto|ad_text/i.test(m)) return 'text';
+  if (/landing|url|link/i.test(m)) return 'link';
+  return 'other';
+}
+
 /**
  * Monta o lote. input: { name, template_id, advertiser_ids[], video_ids[], campaigns_per_account,
  *   adgroups_per_campaign, ads_per_adgroup, distribution: 'rotate'|'all', product, preview }
@@ -30,6 +45,9 @@ export async function planBatch(input) {
   const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [input.advertiser_ids || [], ws()]);
   if (!accounts.length) throw new Error('escolha ao menos uma conta');
   const videos = input.video_ids?.length ? await all('SELECT id, name FROM videos WHERE workspace_id=$2 AND id = ANY($1) ORDER BY id', [input.video_ids, ws()]) : [];
+  // a ordem em que o usuário marcou os vídeos é a ordem do rodízio
+  const vOrder = (input.video_ids || []).map(Number);
+  videos.sort((a, b) => vOrder.indexOf(Number(a.id)) - vOrder.indexOf(Number(b.id)));
   if (!videos.length) throw new Error('escolha ao menos um vídeo');
   const cfg = tpl.config;
   const perAccount = Math.max(1, Math.min(500, Number(input.campaigns_per_account) || 1));

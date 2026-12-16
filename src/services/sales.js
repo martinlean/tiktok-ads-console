@@ -93,3 +93,25 @@ async function sendEvent(s) {
   }, { token: decrypt(ev.token_enc), retries: 2 });
   await q('UPDATE sales SET event_sent = true WHERE workspace_id=$1 AND id=$2', [ws(), s.id]);
 }
+
+// Nome do produto no corpo do webhook (cada gateway manda de um jeito): chave direta ou objeto product/items/offer
+export function productOf(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const direct = firstOf(raw, ['product_name', 'productname', 'product_title', 'nome_produto', 'produto_nome', 'offer_name', 'item_title', 'plan_name']);
+  if (direct) return String(direct).slice(0, 120);
+  for (const [, v] of deepFind(raw, (k, v) => ['product', 'produto', 'products', 'items', 'offer', 'plan'].includes(k) && v && typeof v === 'object')) {
+    const o = Array.isArray(v) ? v[0] : v;
+    const n = o && typeof o === 'object' && (o.name || o.title || o.nome || o.product_name);
+    if (n && typeof n !== 'object') return String(n).slice(0, 120);
+  }
+  return null;
+}
+
+// Por que a venda ficou sem campanha: sem UTM nenhuma, UTM de outro canal ou ID que não é das contas
+export function unattributedReason(utm, outside) {
+  const u = utm || {};
+  if (outside) return 'outside';
+  if (!Object.keys(u).some((k) => k.startsWith('utm_'))) return 'no_utm';
+  if (u.utm_source && !/tiktok|tt/i.test(u.utm_source)) return 'other_source';
+  return 'no_id';
+}

@@ -71,7 +71,7 @@ async function uploadOnce(videoId, advertiserId) {
 }
 
 export async function listVideos() {
-  return all(`SELECT v.*, COALESCE(json_agg(json_build_object('advertiser_id', u.advertiser_id, 'status', u.status, 'error', u.error))
+  return all(`SELECT v.*, COALESCE(json_agg(json_build_object('advertiser_id', u.advertiser_id, 'status', u.status, 'error', u.error, 'updated_at', u.updated_at))
                 FILTER (WHERE u.advertiser_id IS NOT NULL), '[]') AS uploads
               FROM videos v LEFT JOIN video_uploads u ON u.video_id = v.id WHERE v.workspace_id=$1 GROUP BY v.id ORDER BY v.id DESC`, [ws()]);
 }

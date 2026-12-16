@@ -155,6 +155,8 @@ const routes = {
   },
   'catalog/product/get/': (p) => [0, 'OK', page(S.products.filter((x) => x.catalog_id === p.catalog_id), p)],
   'catalog/set/create/': (p) => { const s = { product_set_id: id(), ...p }; S.sets.push(s); return [0, 'OK', { product_set_id: s.product_set_id }]; },
+  'catalog/set/update/': (p) => { const s = S.sets.find((x) => String(x.product_set_id) === String(p.product_set_id)); if (!s) return [40002, 'product set not found']; s.product_set_name = p.product_set_name; return [0, 'OK', { product_set_id: s.product_set_id }]; },
+  'catalog/set/delete/': (p) => { const ids = (p.product_set_ids || []).map(String); S.sets = S.sets.filter((x) => !ids.includes(String(x.product_set_id))); return [0, 'OK', { product_set_ids: ids }]; },
   'catalog/feed/create/': (p) => [0, 'OK', { feed_id: id(), feed_name: p.feed_name }],
   'event/track/': (p) => { S.events.push(p); return [0, 'OK', {}]; },
 };

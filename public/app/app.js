@@ -55,7 +55,7 @@ async function download(method, path, body, filename) {
 async function copy(text) { await navigator.clipboard.writeText(text); toast('Copiado'); }
 
 const NAV = [
-  ['Visão geral', [['painel', 'painel', 'Painel'], ['vendas', 'vendas', 'Vendas']]],
+  ['Visão geral', [['painel', 'painel', 'Painel'], ['campanhas', 'activity', 'Campanhas'], ['vendas', 'vendas', 'Vendas']]],
   ['Anúncios', [['massa', 'massa', 'Subir em massa'], ['modelos', 'modelos', 'Modelos'], ['criativos', 'criativos', 'Criativos'], ['regras', 'regras', 'Regras']]],
   ['Catálogo', [['catalogos', 'catalogos', 'Catálogos'], ['midia', 'image', 'Mídia']]],
   ['Conta', [['conexoes', 'conexoes', 'Conexões'], ['assinatura', 'wallet', 'Assinatura'], ['ajustes', 'ajustes', 'Ajustes']]],
@@ -64,18 +64,37 @@ let ME = null;
 const navGroups = () => (ME?.user?.is_admin ? [...NAV, ['Administração', [['admin', 'shield', 'Clientes e planos']]]] : NAV);
 const BRAND = `<div class="brand"><span class="logo"></span><div>Kardume<small>Escala no TikTok Ads</small></div></div>`;
 
+// Barra de baixo no celular: as telas do dia a dia + "Mais" (folha com o resto do menu)
+const MOBILE_TABS = () => {
+  const has = (k) => navGroups().some(([, l]) => l.some(([x]) => x === k));
+  return has('campanhas') ? ['painel', 'campanhas', 'massa', 'vendas'] : ['painel', 'vendas', 'massa', 'catalogos'];
+};
+const TAB_LABEL = { massa: 'Subir' };
 function shell() {
-  document.body.innerHTML = `<div class="topbar">${BRAND}<button class="btn icon ghost" id="menuBtn" aria-label="Abrir menu">${ic('menu', 'lg')}</button></div>
+  const navItem = (k) => navGroups().flatMap(([, l]) => l).find(([x]) => x === k);
+  const tabs = MOBILE_TABS().map(navItem).filter(Boolean);
+  const who = esc(initials(ME?.user?.name || ME?.user?.email || '?'));
+  document.body.innerHTML = `<div class="topbar">${BRAND}<button class="btn icon ghost" id="mSearch" aria-label="Buscar">${ic('search', 'lg')}</button><button class="avatar sm" id="mWho" aria-label="Conta e mais opções">${who}</button></div>
   <div class="shell"><aside>${BRAND}<button class="searchbtn" id="palBtn">${ic('search')}<span>Buscar</span><kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
   ${navGroups().map(([g, items]) => `<div class="navgroup">${g}</div>${items.map(([k, i, l]) => `<a class="nav" href="#${k}" data-nav="${k}">${ic(i)}${l}</a>`).join('')}`).join('')}
   <div class="foot"><a class="plancard" href="#assinatura" id="planInfo"></a><div class="envcard" id="envInfo"></div>
-  <div class="who"><span class="avatar sm">${esc(initials(ME?.user?.name || ME?.user?.email || '?'))}</span><div><b>${esc(ME?.user?.name || '')}</b><small>${esc(ME?.user?.email || '')}</small></div><a href="#" class="logout" id="themeBtn" title="Trocar tema" aria-label="Trocar entre tema claro e escuro">${ic(getTheme() === 'light' ? 'moon' : 'sun')}</a><a href="#" class="logout" id="logout" title="Sair" aria-label="Sair">${ic('logout')}</a></div></div></aside>
-  <main id="view"></main></div><div class="scrim" id="scrim"></div><div id="progress"></div>`;
-  $('#themeBtn').onclick = (e) => { e.preventDefault(); const t = getTheme() === 'light' ? 'dark' : 'light'; try { localStorage.setItem(THEME_KEY, t); } catch {} applyTheme(t); e.currentTarget.innerHTML = ic(t === 'light' ? 'moon' : 'sun'); };
-  $('#logout').onclick = async (e) => { e.preventDefault(); await api('POST', '/api/logout'); location.reload(); };
-  $('#menuBtn').onclick = () => document.body.classList.toggle('nav-open');
-  $('#palBtn').onclick = () => { document.body.classList.remove('nav-open'); palette(); };
-  $('#scrim').onclick = () => document.body.classList.remove('nav-open');
+  <div class="who"><span class="avatar sm">${who}</span><div><b>${esc(ME?.user?.name || '')}</b><small>${esc(ME?.user?.email || '')}</small></div><a href="#" class="logout" id="themeBtn" data-theme-btn title="Trocar tema" aria-label="Trocar entre tema claro e escuro">${ic(getTheme() === 'light' ? 'moon' : 'sun')}</a><a href="#" class="logout" id="logout" data-logout title="Sair" aria-label="Sair">${ic('logout')}</a></div></div></aside>
+  <main id="view"></main></div>
+  <nav class="tabbar" aria-label="Navegação principal">${tabs.map(([k, i, l]) => `<a href="#${k}" data-nav="${k}" class="${k === 'massa' ? 'hot' : ''}"><span>${ic(i)}</span>${TAB_LABEL[k] || l}</a>`).join('')}<button type="button" id="moreBtn" data-nav="__mais" aria-haspopup="dialog"><span>${ic('more')}</span>Mais</button></nav>
+  <div class="sheet" id="more" role="dialog" aria-modal="true" aria-label="Mais opções" hidden><div class="sheet-grab"></div>
+    ${navGroups().map(([g, items]) => { const rest = items.filter(([k]) => !MOBILE_TABS().includes(k)); return rest.length ? `<div class="navgroup">${g}</div><div class="sheet-grid">${rest.map(([k, i, l]) => `<a href="#${k}" data-nav="${k}">${ic(i)}<span>${l}</span></a>`).join('')}</div>` : ''; }).join('')}
+    <div class="sheet-foot"><span class="dot ok" id="moreDot"></span><div><b>${esc(ME?.workspace?.name || '')}</b><small id="moreEnv"></small></div><button class="btn icon ghost" data-theme-btn aria-label="Trocar tema">${ic(getTheme() === 'light' ? 'moon' : 'sun')}</button><button class="btn icon ghost" data-logout aria-label="Sair">${ic('logout')}</button></div>
+  </div><div class="scrim" id="scrim"></div><div id="progress"></div>`;
+  $$('[data-theme-btn]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); const t = getTheme() === 'light' ? 'dark' : 'light'; try { localStorage.setItem(THEME_KEY, t); } catch {} applyTheme(t); $$('[data-theme-btn]').forEach((x) => (x.innerHTML = ic(t === 'light' ? 'moon' : 'sun'))); }));
+  $$('[data-logout]').forEach((b) => (b.onclick = async (e) => { e.preventDefault(); await api('POST', '/api/logout'); location.reload(); }));
+  const sheet = (open) => { $('#more').hidden = !open; document.body.classList.toggle('nav-open', open); $('#moreBtn').classList.toggle('on', open); if (open) $('#moreEnv').textContent = $('#envInfo')?.innerText.replace(/\n+/g, ' · ') || ''; };
+  $('#moreBtn').onclick = () => sheet($('#more').hidden);
+  $('#mWho').onclick = () => sheet(true);
+  $('#more').onclick = (e) => { if (e.target.closest('a')) sheet(false); };
+  $('#mSearch').onclick = () => palette();
+  $('#palBtn').onclick = () => { sheet(false); palette(); };
+  $('#scrim').onclick = () => sheet(false);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#more')?.hidden) sheet(false); });
   // tabelas largas rolam de lado dentro do cartão (no celular)
   new MutationObserver(() => $$('#view table').forEach((t) => { if (!t.parentElement.classList.contains('tbl')) { const w = document.createElement('div'); w.className = 'tbl'; t.before(w); w.append(t); } }))
     .observe(document.body, { childList: true, subtree: true });
@@ -198,7 +217,7 @@ async function route() {
   ROUTE_GEN++;
   const [name, arg] = (location.hash.slice(1) || 'painel').split(/[/?]/);
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'lote' && a.dataset.nav === 'massa')));
-  document.body.classList.remove('nav-open');
+  document.body.classList.remove('nav-open'); if ($('#more')) { $('#more').hidden = true; $('#moreBtn').classList.toggle('on', !MOBILE_TABS().includes(name === 'lote' ? 'massa' : name)); }
   const changed = !view().children.length || view().dataset.route !== name;
   if (changed) { view().classList.remove('enter'); view().innerHTML = SKELETON; }
   view().dataset.route = name;
@@ -304,35 +323,75 @@ function spark(values, color = 'var(--s1)') {
     <path d="${d}L${W} ${H}L0 ${H}Z" fill="url(#${id})"/><path class="draw" pathLength="1" d="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
 
-// Paleta de comandos (Ctrl/⌘ + K): vai para qualquer tela ou catálogo digitando
+// Paleta de comandos (Ctrl/⌘ + K): telas (inclusive admin), ações, catálogos, lotes, modelos e clientes (admin)
+const PAL_RECENT = 'kardume-busca-recentes';
+const GO_KEYS = { painel: 'P', campanhas: 'C', vendas: 'V', massa: 'S', modelos: 'M', catalogos: 'L', regras: 'R', ajustes: 'A' };
 async function palette() {
   if ($('dialog.palette')) return;
-  const items = [
-    ...NAV.flatMap(([g, list]) => list.map(([k, i, l]) => ({ l, g, i, go: `#${k}` }))),
-    { l: 'Novo catálogo', g: 'Ação', i: 'plus', go: '#catalogos/novo' },
-    { l: 'Novo modelo de campanha', g: 'Ação', i: 'plus', go: '#modelos/novo' },
-    { l: 'Conectar TikTok', g: 'Ação', i: 'link', go: '/tiktok/connect' },
+  const pages = navGroups().flatMap(([g, list]) => list.map(([k, i, l]) => ({ l, g, i, go: `#${k}`, sec: 'Ir para', keys: GO_KEYS[k] ? `G ${GO_KEYS[k]}` : '' })));
+  const actions = [
+    { l: 'Subir campanhas em massa', i: 'plus', go: '#massa', sec: 'Ações', g: 'Ação' },
+    { l: 'Novo modelo de campanha', i: 'plus', go: '#modelos/novo', sec: 'Ações', g: 'Ação' },
+    { l: 'Novo catálogo', i: 'plus', go: '#catalogos/novo', sec: 'Ações', g: 'Ação' },
+    { l: 'Conectar TikTok', i: 'link', go: '/tiktok/connect', sec: 'Ações', g: 'Ação' },
+    { l: 'Trocar tema claro/escuro', i: getTheme() === 'light' ? 'moon' : 'sun', run: () => $('[data-theme-btn]')?.click(), sec: 'Ações', g: 'Ação' },
   ];
-  const d = dialogBox('palette', `${ic('search')}<input id="pal" placeholder="Ir para… (telas, catálogos, ações)" autocomplete="off">`, '<div id="palList" class="pal-list"></div>', '');
+  const extra = [];
+  let recent = []; try { recent = JSON.parse(localStorage.getItem(PAL_RECENT) || '[]'); } catch {}
+  const d = dialogBox('palette', `${ic('search')}<input id="pal" placeholder="Ir para telas, catálogos, lotes, ações…" autocomplete="off" aria-label="Buscar"><kbd class="pal-esc">Esc</kbd><button type="button" class="pal-cancel" data-x>Cancelar</button>`, '<div id="palList" class="pal-list" role="listbox"></div>', '');
+  d.insertAdjacentHTML('beforeend', `<div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd>mover</span><span><kbd>Enter</kbd>abrir</span><span><kbd>Esc</kbd>fechar</span><span class="pal-any"><kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>de qualquer tela</span></div>`);
   const inp = $('#pal', d), box = $('#palList', d);
-  let sel = 0, shown = items;
+  let sel = 0, shown = [];
   const draw = () => {
-    const q = inp.value.trim().toLowerCase();
-    shown = items.filter((x) => !q || `${x.l} ${x.g}`.toLowerCase().includes(q)).slice(0, 12);
+    const q = inp.value.trim();
+    const match = (x) => fold(`${x.l} ${x.g} ${x.alt || ''}`).includes(fold(q));
+    let groups;
+    if (!q) {
+      const rec = recent.map((r) => [...pages, ...extra].find((x) => x.go === r.go) || r).filter((x) => x.l).slice(0, 4).map((x) => ({ ...x, sec: 'Recentes' }));
+      groups = [['Recentes', rec], ['Ações', actions.slice(0, 4)], ['Ir para', pages]];
+    } else {
+      const ex = extra.filter(match), secs = [...new Set(ex.map((x) => x.sec))];
+      groups = [['Ir para', pages.filter(match)], ['Ações', actions.filter(match)], ...secs.map((s) => [s, ex.filter((x) => x.sec === s).slice(0, 6)])];
+    }
+    groups = groups.filter(([, l]) => l.length);
+    shown = groups.flatMap(([, l]) => l);
     sel = Math.min(sel, Math.max(0, shown.length - 1));
-    box.innerHTML = shown.length ? shown.map((x, n) => `<a href="${x.go}" class="${n === sel ? 'on' : ''}" data-n="${n}">${ic(x.i)}<span>${esc(x.l)}</span><small>${esc(x.g)}</small></a>`).join('') : '<p class="small muted" style="padding:14px">Nada encontrado.</p>';
+    let n = 0;
+    box.innerHTML = shown.length ? groups.map(([s, l]) => `<div class="pal-sec">${esc(s)}${q && !['Ir para', 'Ações'].includes(s) ? ` · ${l.length}` : ''}</div>${l.map((x) => { const k = n++; return `<a href="${x.go || '#'}" role="option" class="${k === sel ? 'on' : ''}" data-n="${k}" aria-selected="${k === sel}">${ic(x.i)}<span>${hilite(x.l, q)}</span>${x.keys && !q ? `<kbd>${x.keys}</kbd>` : `<small>${esc(x.g)}</small>`}</a>`; }).join('')}`).join('')
+      : `<div class="pal-none"><b>Nada com “${esc(q)}”</b><span>Tente o nome de uma tela, catálogo, lote ou conta.</span></div>`;
+    box.querySelector('a.on')?.scrollIntoView({ block: 'nearest' });
   };
-  const go = (x) => { d.close(); if (x.go.startsWith('#')) location.hash = x.go; else location.href = x.go; };
+  const go = (x) => {
+    d.close();
+    if (x.go) { recent = [{ l: x.l, g: x.g, i: x.i, go: x.go }, ...recent.filter((r) => r.go !== x.go)].slice(0, 6); try { localStorage.setItem(PAL_RECENT, JSON.stringify(recent)); } catch {} }
+    if (x.run) x.run(); else if (x.go.startsWith('#')) location.hash = x.go; else location.href = x.go;
+  };
   inp.oninput = () => { sel = 0; draw(); };
   inp.onkeydown = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(1, shown.length); draw(); }
     if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); go(shown[sel]); }
   };
   box.onclick = (e) => { const a = e.target.closest('a'); if (a) { e.preventDefault(); go(shown[a.dataset.n]); } };
+  box.onmousemove = (e) => { const a = e.target.closest('a'); if (a && Number(a.dataset.n) !== sel) { sel = Number(a.dataset.n); $$('a', box).forEach((x) => x.classList.toggle('on', x === a)); } };
   draw(); inp.focus();
-  api('GET', '/api/catalogs').then((r) => { items.push(...r.catalogs.map((c) => ({ l: c.name, g: 'Catálogo', i: 'catalogos', go: `#catalogos/${encodeURIComponent(c.catalog_id)}` }))); if (d.open) draw(); }).catch(() => {});
+  const add = (list) => { extra.push(...list); if (d.open && inp.value.trim()) draw(); };
+  api('GET', '/api/catalogs').then((r) => add(r.catalogs.map((c) => ({ l: c.name, g: 'Catálogo', i: 'catalogos', sec: 'Catálogos', go: `#catalogos/${encodeURIComponent(c.catalog_id)}` })))).catch(() => {});
+  api('GET', '/api/batches').then((r) => add(r.slice(0, 50).map((b) => ({ l: `Lote #${b.id} · ${b.name}`, alt: b.template, g: 'Lote', i: 'massa', sec: 'Lotes', go: `#lote/${b.id}` })))).catch(() => {});
+  api('GET', '/api/templates').then((r) => add(r.map((t) => ({ l: t.name, alt: t.config?.product, g: 'Modelo', i: 'modelos', sec: 'Modelos', go: `#modelos/${t.id}` })))).catch(() => {});
+  if (ME?.user?.is_admin) api('GET', '/api/admin/overview').then((r) => add((r.workspaces || []).map((w) => ({ l: w.name, alt: (w.users || []).map((u) => u.email).join(' '), g: 'Cliente', i: 'users', sec: 'Clientes', go: '#admin' })))).catch(() => {});
 }
-addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && $('#view')) { e.preventDefault(); palette(); } });
+addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && $('#view')) { e.preventDefault(); palette(); return; }
+  // atalhos "G + letra" (fora de campos de texto)
+  if (e.metaKey || e.ctrlKey || e.altKey || !$('#view') || $('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
+  const k = e.key.toUpperCase();
+  if (k === 'G') { palette.g = Date.now(); return; }
+  if (palette.g && Date.now() - palette.g < 1200) {
+    palette.g = 0;
+    const to = Object.entries(GO_KEYS).find(([r, x]) => x === k && navGroups().some(([, l]) => l.some(([n]) => n === r)));
+    if (to) { e.preventDefault(); location.hash = to[0]; }
+  }
+});
 
 /* ======================= Painel ======================= */
 // Gráfico de linhas (receita x gasto): 2 séries com cores validadas para daltonismo, grade discreta, dica ao passar o mouse.

@@ -116,6 +116,19 @@ try {
   const tokenRow = (await q('SELECT token_enc FROM connections')).rows[0].token_enc;
   assert.ok(!tokenRow.includes('mock_token'), 'token salvo sem criptografia');
   ok(`state forjado recusado; 1 conexão, ${conns.accounts.length} contas, ${conns.bcs.length} BCs; token criptografado`);
+  // reconectar troca o token da mesma conexão (não cria outra), e o nome pode ser trocado
+  const connId = conns.connections[0].id;
+  const rc = await http('GET', `/tiktok/connect?reconnect=${connId}`, null, { redirect: 'manual', raw: true });
+  const rcBack = await fetch(rc.headers.get('location'), { redirect: 'manual' });
+  const rcDone = await http('GET', rcBack.headers.get('location'), null, { redirect: 'manual', raw: true });
+  assert.match(rcDone.headers.get('location'), new RegExp(`#conexoes\\?reconectada=${connId}$`));
+  const conns2 = await http('GET', '/api/connections');
+  assert.equal(conns2.connections.length, 1, 'reconectar não cria conexão nova');
+  assert.ok(conns2.plan && conns2.plan.accounts_in_use >= 1 && Array.isArray(conns2.notices), 'limite do plano e avisos na lista de conexões');
+  assert.equal((await http('PATCH', `/api/connections/${connId}`, { label: 'Login principal' })).label, 'Login principal');
+  assert.equal((await http('GET', '/api/connections')).connections[0].label, 'Login principal');
+  await assert.rejects(http('PATCH', `/api/connections/${connId}`, { label: ' ' }), /400/);
+  ok('reconectar reaproveita a conexão; nome editável; limite do plano exposto');
 
   startProc('worker.js', 'worker');
 
@@ -124,6 +137,10 @@ try {
   await http('POST', '/api/videos', { urls: urls.join('\n') });
   const videos = await http('GET', '/api/videos');
   assert.equal(videos.length, 3);
+  assert.ok(videos.every((v) => Array.isArray(v.uploads)));
+  const [extra] = await http('POST', '/api/videos', { url: 'https://ypsxykj7bzueafg0.public.blob.vercel-storage.com/videos/apagar-99.mp4' });
+  assert.equal((await http('POST', '/api/videos/delete', { ids: [extra.id] })).deleted, 1);
+  assert.equal((await http('GET', '/api/videos')).length, 3);
   ok('3 vídeos na biblioteca');
 
   step('Modelos');
@@ -154,6 +171,32 @@ try {
   assert.ok(badUp.errors[0].errors.some((e) => e.includes('price')));
   assert.equal((await http('POST', `/api/catalogs/${catalog_id}/products/delete`, { invalid: true })).deleted, 1);
   ok(`catálogo ${catalog_id}: 3 produtos (CSV com ; e vírgula decimal) enviados pela API, conjunto ${product_set_id}; produto incompleto fica inválido e não vai`);
+  // conjuntos: aparecem no catálogo, renomeia e apaga (no TikTok e no console)
+  assert.ok((await http('GET', `/api/catalogs/${catalog_id}`)).sets.some((x) => x.product_set_id === product_set_id));
+  await http('PATCH', `/api/catalogs/${catalog_id}/sets/${product_set_id}`, { name: 'Kits A' });
+  assert.equal((await mock()).sets.find((x) => String(x.product_set_id) === product_set_id).product_set_name, 'Kits A');
+  assert.equal((await http('GET', `/api/catalogs/${catalog_id}`)).sets.find((x) => x.product_set_id === product_set_id).name, 'Kits A');
+  await http('DELETE', `/api/catalogs/${catalog_id}/sets/${product_set_id}`);
+  assert.ok(!(await mock()).sets.some((x) => String(x.product_set_id) === product_set_id), 'conjunto apagado no TikTok');
+  assert.equal((await http('GET', `/api/catalogs/${catalog_id}`)).sets.length, 0);
+  // problemas agrupados, filtro "ver só esses" e edição em massa
+  await http('PUT', `/api/catalogs/${catalog_id}/products/K9`, { title: 'Sem marca', description: 'x', price: '10', link: 'https://loja.exemplo.com/k9', image_link: 'https://img.exemplo.com/k9.jpg' });
+  const iss = await http('GET', `/api/catalogs/${catalog_id}/issues`);
+  const nb = iss.groups.find((g) => g.key === 'no_brand');
+  assert.ok(nb && nb.count >= 1 && nb.action === 'brand', 'grupo "falta a marca"');
+  assert.ok(iss.counts.total >= 4 && iss.brands.some((b) => b.brand === 'Marca'));
+  const only = await http('GET', `/api/catalogs/${catalog_id}/products?issue=no_brand`);
+  assert.ok(only.items.length >= 1 && only.items.every((x) => !x.data.brand));
+  const bulkEd = await http('PATCH', `/api/catalogs/${catalog_id}/products`, { sku_ids: ['K9'], fields: { brand: 'Marca' } });
+  assert.equal(bulkEd.updated, 1);
+  assert.equal((await http('GET', `/api/catalogs/${catalog_id}/products?q=K9`)).items[0].data.brand, 'Marca');
+  await assert.rejects(http('PATCH', `/api/catalogs/${catalog_id}/products`, { sku_ids: ['K9'], fields: { sku_id: 'Z' } }), /400/);
+  assert.ok('top_issue' in (await http('GET', '/api/catalogs?issues=1')).catalogs[0]);
+  const cols = await http('POST', '/api/catalogs/columns', { headers: ['codigo', 'nome', 'preço', 'obs'] });
+  assert.deepEqual(cols.map((c) => c.field), ['sku_id', 'title', 'price', null]);
+  assert.deepEqual((await http('GET', `/api/catalogs/${catalog_id}/products?skus=K1,K9`)).items.map((x) => x.sku_id).sort(), ['K1', 'K9']);
+  await http('DELETE', `/api/catalogs/${catalog_id}/products/K9`);
+  ok('conjuntos renomeados e apagados; problemas agrupados com filtro; marca preenchida em massa');
 
   step('Catálogo sem API: local, validação, planilha e feed');
   const loc = await http('POST', '/api/catalogs', { name: 'Loja Local', currency: 'BRL' });
@@ -277,6 +320,22 @@ try {
   const pAuto = await http('POST', '/api/batches/preview', { template_id: tAuto.id, advertiser_ids: active.slice(0, 1), video_ids: videos.map((v) => v.id), campaigns_per_account: 2, distribution: 'all' });
   assert.equal(pAuto.totals.ads, 2); assert.deepEqual(pAuto.items[0].plan.adgroups[0].ads[0].video_ids.length, 3);
   ok('automático: 1 anúncio com os 3 vídeos por conjunto');
+  // ordem de marcação dos vídeos = ordem do rodízio; uso dos modelos na lista; causa do erro em código
+  const rev = videos.map((v) => v.id).reverse();
+  const pRev = await http('POST', '/api/batches/preview', { ...req, video_ids: rev, advertiser_ids: active.slice(0, 1), campaigns_per_account: 3 });
+  assert.deepEqual(pRev.items.map((i) => i.plan.adgroups[0].ads[0].video_ids[0]), rev, 'rodízio deveria seguir a ordem marcada');
+  const tplList = await http('GET', '/api/templates');
+  const tw = tplList.find((t) => t.id === tWeb.id);
+  assert.equal(tw.uses, 1); assert.ok(tw.last_used);
+  assert.equal(tplList.find((t) => t.id === tAuto.id).uses, 0);
+  const lotes = await http('GET', '/api/batches');
+  assert.equal(lotes.find((x) => x.id === b1.batch.id).accounts, 5);
+  assert.equal(lotes.find((x) => x.id === b1.batch.id).input.campaigns_per_account, 10, 'lote devolve as escolhas (Repetir lote)');
+  assert.ok('error_kind' in (await http('GET', `/api/batches/${b1.batch.id}`)).items[0]);
+  const { errorKind } = await import('../src/services/bulk.js');
+  assert.equal(errorKind('TikTok 0.1: conta 7 sem pixel com o nome "X"'), 'pixel');
+  assert.equal(errorKind('TikTok 40100: too many requests'), 'rate');
+  ok('rodízio na ordem marcada; modelos com contagem de uso; lotes com nº de contas; erro com causa (error_kind)');
 
   step('Revisão dos anúncios e ativação');
   await sleep(3500);
@@ -314,6 +373,24 @@ try {
   assert.equal(sales.find((s) => s.id === 'perfectpay:PPV3').status, 'refunded');
   assert.equal((await http('GET', '/api/sales?filter=unattributed')).length, 1);
   ok('venda ligada ao conjunto pela UTM; webhook repetido não duplica; estorno marcado; sem UTM fica "sem atribuição"; segredo errado recusado');
+  {
+    const sum0 = await http('GET', '/api/sales/summary');
+    assert.equal(sum0.approved, 2); assert.equal(sum0.refunded, 1); assert.equal(sum0.unattributed, 1); assert.equal(Number(sum0.unattributed_amount), 97); assert.ok(sum0.last_at);
+    const v1 = (await http('GET', '/api/sales')).find((x) => x.id === 'perfectpay:PPV1');
+    assert.equal(v1.source, 'tiktok'); assert.equal(v1.matched, true); assert.ok(!('raw' in v1), 'lista não devolve o corpo cru do webhook');
+    assert.equal((await http('GET', '/api/sales?filter=unattributed'))[0].reason, 'no_utm');
+    assert.equal((await http('GET', '/api/sales?filter=attributed')).length, 1);
+    assert.equal((await http('GET', '/api/sales?q=PPV3')).length, 1);
+    assert.equal((await http('GET', '/api/sales?limit=1&offset=1')).length, 1);
+    assert.equal((await http('GET', '/api/sales?from=2000-01-01&to=2000-01-02')).length, 0);
+    assert.equal((await http('GET', '/api/sales/summary?gateway=outro')).total, 0);
+    const gw1 = (await http('GET', '/api/gateways')).find((x) => x.key === 'perfectpay');
+    assert.equal(gw1.sales, 3); assert.ok(gw1.last_at);
+    const { productOf, unattributedReason } = await import('../src/services/sales.js');
+    assert.equal(productOf({ product: { name: 'Kit Skincare' } }), 'Kit Skincare'); assert.equal(productOf({ items: [{ title: 'Ebook' }] }), 'Ebook'); assert.equal(productOf({ code: 1 }), null);
+    assert.equal(unattributedReason({ utm_source: 'ig' }), 'other_source'); assert.equal(unattributedReason({ utm_source: 'tiktok' }), 'no_id');
+  }
+  ok('vendas: totais do recorte, filtros (aba, busca, período, gateway, página), origem, motivo sem atribuição, produto e última venda por gateway');
 
   step('Gasto e regra automática');
   const { syncSpend, syncAdgroups } = await import('../src/services/spend.js');
@@ -324,6 +401,15 @@ try {
   const ov = await http('GET', '/api/overview?level=adgroup');
   assert.ok(ov.totals.spend > 0); assert.equal(ov.totals.sales, 2); assert.equal(ov.totals.revenue, 394); assert.equal(ov.totals.unattributed, 1);
   ok(`gasto lido: ${ov.totals.spend.toFixed(2)} em ${ov.rows.length} conjuntos; painel com 2 vendas (R$ 394), 1 delas sem atribuição`);
+  {
+    assert.ok(ov.prev && 'spend' in ov.prev && ov.prev.to < ov.from, 'período anterior para comparar');
+    assert.ok(ov.series.length >= 14 && 'sales' in ov.series[0]); assert.equal(Number(ov.totals.unattributed_amount), 97);
+    assert.ok(ov.rows.every((x) => 'spend_today' in x)); assert.equal(ov.rule.hours.length, 24); assert.ok(Array.isArray(ov.attention.nosale));
+    const ovc = await http('GET', '/api/overview?level=campaign&from=2000-01-01&to=2000-01-31');
+    assert.ok(ovc.series.length === 31 && ovc.prev.from === '1999-12-01', 'série cobre o período escolhido');
+    assert.ok((await http('GET', '/api/overview?level=campaign')).attention.nosale.every((x) => x.days >= 1 && x.spend > 0 && x.name !== undefined));
+  }
+  ok('painel: totais do período anterior, série com vendas por dia, gasto de hoje por linha, faixa "Atenção" e regra por hora');
   // Gestão na tabela: orçamento e ligar/pausar pelo painel
   {
     const groups = (await http('GET', '/api/overview?level=adgroup')).rows;
@@ -344,6 +430,7 @@ try {
     assert.equal(ms.campaigns.find((x) => x.campaign_id === camp.id).operation_status, 'DISABLE');
     await http('POST', '/api/status-update', { advertiser_id: camp.advertiser_id, level: 'campaign', ids: [camp.id], status: 'ENABLE' });
   }
+  assert.ok((await http('GET', '/api/events')).some((e) => /^(ligou|pausou) a campanha .+ · /.test(e.message)), 'atividade com nome da campanha e da conta');
   ok('painel: orçamento do conjunto muda no TikTok (aceita vírgula; mínimo, negativo e ID de fora recusados); campanha avisa "nos conjuntos" e o TikTok recusa orçamento nela; pausar e religar campanha');
   // Por BC e por conta, e filtro: a soma das partes bate com o total; filtrado não conta venda sem atribuição
   {
@@ -408,6 +495,19 @@ try {
   ok('venda atrasada chegou: a regra religou só o conjunto que ela mesma pausou');
   const hist = await http('GET', '/api/rules');
   assert.ok(hist.actions.some((a) => a.action === 'resume' && a.ok));
+  {
+    assert.ok(hist.last_run, 'worker grava a hora da última rodada'); assert.ok(hist.last_sale_at); assert.ok(hist.settings.mode_since);
+    assert.ok(hist.days.some((d) => d.action === 'pause' && d.mode === 'act' && d.ok && d.day === hist.today)); assert.equal(typeof hist.active, 'number');
+    const pv = await http('POST', '/api/rules/preview', { min_spend: 999999 });
+    assert.equal(pv.decisions.filter((d) => d.action === 'pause').length, 0);
+    const pv2 = await http('POST', '/api/rules/preview', { min_spend: 0.01, min_roi: 1000 });
+    const now0 = await http('GET', '/api/rules');
+    assert.ok(pv2.decisions.filter((d) => d.action === 'pause').length >= now0.decisions.filter((d) => d.action === 'pause').length, 'simulação com o rascunho');
+    assert.ok(pv2.decisions.every((d) => ['lowroi', 'nosale', 'resume', 'stale', 'fx'].includes(d.code)), 'decisão com o código do motivo');
+    assert.equal((await http('GET', '/api/rules')).settings.min_roi, hist.settings.min_roi, 'simular não salva');
+    assert.equal((await http('GET', `/api/rules?before=2000-01-01`)).actions.length, 0);
+  }
+  ok('regras: última rodada, última venda, resumo de 7 dias, simulação do rascunho sem salvar e histórico paginado');
 
   step('Planilha de campanhas e ligar/pausar');
   const planCsv = await (await http('POST', '/api/batches/plan.csv', { ...req, name: 'planilha' }, { raw: true })).text();
@@ -492,6 +592,33 @@ try {
   const adminTpls = await http('GET', '/api/templates');
   const adminAcc = (await http('GET', '/api/connections')).accounts.find((a) => a.connection_id);
   await http('PUT', '/api/admin/plans', { plans: [{ id: 'start', hubpay_ids: 'prod-start, 999' }, { id: 'pro', hubpay_ids_year: 'offer-pro-ano' }] });
+  // Registro (filtros e resumo), Ajustes (prévias dos e-mails, fim do token) e aba Servidor do admin
+  {
+    const evAll = await http('GET', '/api/events');
+    assert.ok(Array.isArray(evAll) && evAll.length > 0, 'registro tem eventos');
+    const evErr = await http('GET', '/api/events?level=error&limit=5');
+    assert.ok(evErr.length <= 5 && evErr.every((e) => e.level === 'error'), 'filtro de gravidade');
+    const src = evAll[0].source;
+    assert.ok((await http('GET', `/api/events?source=${encodeURIComponent(src)}`)).every((e) => e.source === src), 'filtro de origem');
+    assert.ok((await http('GET', `/api/events?before=${evAll[0].id}&limit=3`)).every((e) => e.id < evAll[0].id), 'carregar anteriores');
+    assert.deepEqual(await http('GET', '/api/events?q=%25_nada_assim_%25'), [], 'busca escapa % e _');
+    const sum = await http('GET', '/api/events/summary');
+    assert.equal(sum.hours.length, 24); assert.ok(Array.isArray(sum.sources));
+    assert.equal(sum.hours.reduce((n, h) => n + h.error + h.warn + h.info, 0), sum.counts.error + sum.counts.warn + sum.counts.info, 'resumo por hora fecha com o total');
+    const st = await http('GET', '/api/settings');
+    assert.deepEqual(Object.keys(st.emails.freq), Object.keys(st.emails.labels)); assert.ok(st.emails.previews.lote.assunto && st.emails.previews.resumo.botao);
+    if (!st.events.enabled && !st.events.has_token) {
+      await http('PUT', '/api/settings', { events: { enabled: false, pixel_code: '', token: 'tok-abcd-9f2a', test_event_code: '' } });
+      const st2 = await http('GET', '/api/settings');
+      assert.equal(st2.events.token_tail, '9f2a'); assert.ok(!JSON.stringify(st2).includes('tok-abcd'), 'o token nunca volta inteiro');
+    }
+    await http('POST', '/api/telegram/test');
+    assert.ok((await http('GET', '/api/settings')).telegram_test?.at, 'horário do último teste do Telegram');
+    const sv = await http('GET', '/api/admin/server');
+    assert.equal(sv.db.ok, true); assert.ok('seen_at' in sv.worker); assert.equal(typeof sv.mail, 'boolean');
+    assert.ok(!/password|secret|hp_live|token/i.test(JSON.stringify(sv)), 'aba Servidor sem segredos');
+    await as({}, () => assert.rejects(http('GET', '/api/admin/server'), /40[13]/));
+  }
   // cadastro
   const jarB = {};
   await as(jarB, async () => {
@@ -693,6 +820,7 @@ try {
   });
   await as(jarC, async () => assert.rejects(http('GET', `/api/billing/charge/${chB.id}`), /404/));
   const hpId = (await http('GET', '/api/admin/billing')).charges.find((c) => c.id === chB.id).hubpay_id;
+  assert.ok((await http('GET', '/api/admin/billing')).charges.find((c) => c.id === chB.id).workspace_id > 1, 'Pix traz o ID do cliente (gaveta do cliente)');
   // aviso falso antes de pagar não libera nada
   await http('POST', hook, { event: 'purchase.completed', data: { transaction_id: hpId, status: 'paid' } });
   await as(jarB, async () => assert.equal((await http('GET', '/api/me')).access.ok, false));
@@ -753,6 +881,9 @@ try {
     await http('POST', '/api/media', { kind: 'video', url: `${BL}console/ws-${wB.id}/videos/grande-Q.mp4`, size: 4.9 * 1024 ** 3 });
     await assert.rejects(http('POST', '/api/media/upload', { kind: 'video', name: 'mais.mp4', size: 400 * 1048576, type: 'video/mp4' }), /403.*5 GB/);
   });
+  const lib2 = await http('GET', '/api/media');
+  assert.ok(lib2.by_kind && lib2.by_kind.video.n === 1 && lib2.by_kind.image.n === 1, 'contagem por tipo');
+  assert.ok(lib2.items.every((m) => typeof m.used_in === 'number'), 'em quantos produtos cada arquivo está');
   assert.equal((await http('DELETE', `/api/media/${mv.id}`)).ok, true);
   assert.ok(!(await http('GET', '/api/videos')).some((v) => v.url === mv.url));
   ok('mídia: foto e vídeo vão para a pasta do cliente, link de fora recusado, cliente não vê nem apaga a mídia de outro nem registra arquivo na pasta alheia, cota do plano (Start 5 GB), apagar tira do criativo');

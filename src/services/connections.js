@@ -15,10 +15,19 @@ export function authUrl(state) {
   return u.toString();
 }
 
-export async function exchangeCode(authCode) {
+// reconnect = id de uma conexão do espaço: troca o token dela (mesmo nome e mesmas contas) em vez de criar outra
+export async function exchangeCode(authCode, { reconnect } = {}) {
   if (!tiktokReady()) throw new Error('TIKTOK_APP_ID e TIKTOK_APP_SECRET não configurados');
   const data = await post('oauth2/access_token/', { app_id: config.tiktok.appId, secret: config.tiktok.appSecret, auth_code: authCode }, { retries: 1 });
   if (!data.access_token) throw new Error('o TikTok não devolveu o token');
+  const old = reconnect ? await one('SELECT id FROM connections WHERE workspace_id=$2 AND id=$1', [Number(reconnect) || 0, ws()]) : null;
+  if (old) {
+    await q(`UPDATE connections SET token_enc=$2, scope=$3, revoked=false, last_error=NULL WHERE workspace_id=$4 AND id=$1`,
+      [old.id, encrypt(data.access_token), JSON.stringify(data.scope || null), ws()]);
+    await logEvent('info', 'conexoes', `conexão #${old.id} reconectada (${(data.advertiser_ids || []).length} contas)`);
+    await syncConnection(old.id, { force: true });
+    return old.id;
+  }
   const conn = await one('INSERT INTO connections(label, token_enc, scope, workspace_id) VALUES ($1, $2, $3, $4) RETURNING id',
     [`Conexão de ${new Date().toLocaleDateString('pt-BR')}`, encrypt(data.access_token), JSON.stringify(data.scope || null), ws()]);
   await logEvent('info', 'conexoes', `nova conexão #${conn.id} (${(data.advertiser_ids || []).length} contas)`);

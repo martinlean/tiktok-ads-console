@@ -51,7 +51,7 @@ export async function listCatalogs(bcId) {
   await ensureReviewColumns();
   const rows = await all(`SELECT c.*, count(p.*)::int AS products, count(*) FILTER (WHERE p.valid)::int AS valid, count(*) FILTER (WHERE p.valid = false)::int AS invalid,
       count(*) FILTER (WHERE p.sent_at IS NOT NULL)::int AS sent,
-      (SELECT array_agg(img) FROM (SELECT p2.data->>'image_link' AS img FROM catalog_products p2 WHERE p2.catalog_id = c.catalog_id AND p2.data->>'image_link' <> '' ORDER BY p2.valid DESC, p2.sku_id LIMIT 3) t) AS thumbs
+      (SELECT array_agg(img) FROM (SELECT p2.data->>'image_link' AS img FROM catalog_products p2 WHERE p2.catalog_id = c.catalog_id AND p2.data->>'image_link' <> '' ORDER BY p2.valid DESC, p2.sku_id LIMIT 5) t) AS thumbs
     FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id WHERE c.workspace_id=$1 ${bcId ? 'AND c.bc_id=$2' : ''}
     GROUP BY c.catalog_id ORDER BY c.source DESC, c.name`, bcId ? [ws(), bcId] : [ws()]);
   return rows.map((c) => ({ ...c, feed_url: feedUrl(c) }));
@@ -189,13 +189,14 @@ export async function importFromUrl(catalogId, { url, mode = 'upsert' }) {
   return importProducts(catalogId, { text, mode, filename: u.pathname });
 }
 
-export async function listProducts(catalogId, { status, review, search, limit = 200, offset = 0 } = {}) {
+export async function listProducts(catalogId, { status, review, search, skus, limit = 200, offset = 0 } = {}) {
   await getCatalog(catalogId);
   const where = ['catalog_id=$1'], args = [catalogId];
   if (review) { args.push(String(review)); where.push(`COALESCE(review_status, CASE WHEN sent_at IS NULL THEN 'not_sent' ELSE 'sent' END) = $${args.length}`); }
   if (status === 'valid') where.push('valid');
   if (status === 'invalid') where.push('NOT valid');
   if (status === 'unsent') where.push('valid AND sent_at IS NULL');
+  if (skus) { args.push(skus.map(String)); where.push(`sku_id = ANY($${args.length})`); }
   if (search) { args.push(`%${search}%`); where.push(`(sku_id ILIKE $${args.length} OR data->>'title' ILIKE $${args.length})`); }
   const total = (await one(`SELECT count(*)::int AS n FROM catalog_products WHERE ${where.join(' AND ')}`, args)).n;
   args.push(Math.min(2000, Math.max(1, Number(limit) || 200)), Math.max(0, Number(offset) || 0));
@@ -310,6 +311,30 @@ export async function createProductSet(catalogId, { name, sku_ids = [] }) {
   const id = String(r.product_set_id);
   await q('INSERT INTO product_sets(product_set_id, catalog_id, name, conditions) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [id, catalogId, name, JSON.stringify(conditions)]);
   return id;
+}
+
+// Renomear e apagar conjunto: muda no TikTok e no console
+async function setOf(catalogId, setId) {
+  const cat = await getCatalog(catalogId);
+  const s = await one('SELECT * FROM product_sets WHERE catalog_id=$1 AND product_set_id=$2', [catalogId, String(setId)]);
+  if (!s) throw Object.assign(new Error('conjunto não encontrado'), { status: 404 });
+  if (!cat.bc_id) throw Object.assign(new Error('catálogo sem BC'), { status: 400 });
+  return { cat, s, token: await bcToken(cat.bc_id) };
+}
+export async function renameProductSet(catalogId, setId, { name }) {
+  name = String(name || '').trim();
+  if (!name) throw Object.assign(new Error('dê um nome ao conjunto'), { status: 400 });
+  const { cat, s, token } = await setOf(catalogId, setId);
+  await post('catalog/set/update/', { bc_id: cat.bc_id, catalog_id: catalogId, product_set_id: s.product_set_id, product_set_name: name }, { token, noRetryOnNetwork: true });
+  await q('UPDATE product_sets SET name=$3 WHERE catalog_id=$1 AND product_set_id=$2', [catalogId, s.product_set_id, name]);
+  return { ok: true, name };
+}
+export async function deleteProductSet(catalogId, setId) {
+  const { cat, s, token } = await setOf(catalogId, setId);
+  await post('catalog/set/delete/', { bc_id: cat.bc_id, catalog_id: catalogId, product_set_ids: [s.product_set_id] }, { token, noRetryOnNetwork: true });
+  await q('DELETE FROM product_sets WHERE catalog_id=$1 AND product_set_id=$2', [catalogId, s.product_set_id]);
+  await logEvent('info', 'catalogo', `conjunto "${s.name}" apagado do catálogo ${cat.name}`);
+  return { ok: true };
 }
 
 // Situação de cada produto no TikTok: aprovado, reprovado (com motivo e sugestão), em análise, imagem com problema,

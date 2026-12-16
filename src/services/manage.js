@@ -1,9 +1,23 @@
 // Gestão do que já está no ar: ligar/pausar campanha, conjunto ou anúncio (o painel e o MCP usam isto).
-import { q, logEvent } from '../db.js';
+import { q, all, one, logEvent } from '../db.js';
 import { post } from '../tiktok/client.js';
 import { tokenForAccount } from './connections.js';
 import { chunk } from '../util.js';
 import { ws } from '../tenant.js';
+
+// Nome legível para o registro de atividade (o painel mostra a frase, não o ID)
+async function namesOf(level, ids, adv) {
+  const col = { campaign: 'campaign', adgroup: 'adgroup', ad: 'ad' }[level];
+  let names = [];
+  if (col !== 'ad') {
+    names = (await all(`SELECT DISTINCT ON (id) id, name FROM (SELECT ${col}_id AS id, name FROM ${col === 'campaign' ? 'campaigns' : 'adgroups'} WHERE workspace_id=$1 AND ${col}_id = ANY($2)
+      UNION ALL SELECT ${col}_id, ${col}_name FROM spend_daily WHERE workspace_id=$1 AND ${col}_id = ANY($2)) x WHERE name IS NOT NULL ORDER BY id`, [ws(), ids]).catch(() => [])).map((x) => x.name);
+  }
+  const acc = (await one('SELECT name FROM accounts WHERE workspace_id=$1 AND advertiser_id=$2', [ws(), String(adv)]).catch(() => null))?.name || `conta ${adv}`;
+  const word = { campaign: ['a campanha', 'campanhas'], adgroup: ['o conjunto', 'conjuntos'], ad: ['o anúncio', 'anúncios'] }[level];
+  const what = ids.length === 1 ? `${word[0]} ${names[0] || ids[0]}` : `${ids.length} ${word[1]}${names.length ? ` (${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''})` : ''}`;
+  return { what, acc };
+}
 
 const LEVELS = { campaign: 'campaign_ids', adgroup: 'adgroup_ids', ad: 'ad_ids' };
 const SMART_LEVELS = { campaign: 'campaign_ids', adgroup: 'adgroup_ids', ad: 'smart_plus_ad_ids' };
@@ -52,7 +66,8 @@ export async function setBudget({ advertiser_id, level, id, budget }) {
   }
   if (level === 'campaign') await q('UPDATE campaigns SET budget=$3, updated_at=now() WHERE workspace_id=$1 AND campaign_id=$2', [ws(), oid, value]);
   else await q('UPDATE adgroups SET budget=$3, updated_at=now() WHERE workspace_id=$1 AND adgroup_id=$2', [ws(), oid, value]);
-  await logEvent('info', 'gestao', `orçamento ${level === 'campaign' ? 'da campanha' : 'do conjunto'} ${oid} mudou para ${value.toFixed(2)} na conta ${adv}`);
+  const nm = await namesOf(level, [oid], adv);
+  await logEvent('info', 'gestao', `orçamento de ${nm.what.replace(/^(a|o) /, '')} mudou para ${value.toFixed(2).replace('.', ',')} · ${nm.acc}`);
   return { ok: true, level, id: oid, budget: value };
 }
 
@@ -68,6 +83,7 @@ export async function setStatus({ advertiser_id, level, ids, status, smart = tru
     catch (e) { throw e.temporary ? e : refused(e); }
   }
   if (level === 'adgroup') await q(`UPDATE adgroups SET status=$2, paused_by_rule = CASE WHEN $2='ENABLE' THEN false ELSE paused_by_rule END, updated_at=now() WHERE workspace_id=$3 AND adgroup_id = ANY($1)`, [list, op, ws()]);
-  await logEvent('info', 'gestao', `${op === 'ENABLE' ? 'ligado' : 'pausado'} manualmente: ${list.length} ${level}(s) na conta ${advertiser_id}`);
+  const nm = await namesOf(level, list, advertiser_id);
+  await logEvent('info', 'gestao', `${op === 'ENABLE' ? 'ligou' : 'pausou'} ${nm.what} · ${nm.acc}`);
   return { ok: true, level, status: op, count: list.length };
 }

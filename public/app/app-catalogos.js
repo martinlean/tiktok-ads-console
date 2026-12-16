@@ -1,249 +1,580 @@
 // Kardume: tela "catalogos". Carregado depois de app.js (núcleo) e antes de app-boot.js; tudo no mesmo escopo global.
+/* ---------- peças locais da tela ---------- */
+const CT_COUNTRIES = [['BR', 'Brasil', 'BRL'], ['US', 'Estados Unidos', 'USD'], ['PT', 'Portugal', 'EUR'], ['MX', 'México', 'MXN'], ['AR', 'Argentina', 'ARS'], ['CO', 'Colômbia', 'COP']];
+const CT_CUR = ['BRL', 'USD', 'EUR', 'MXN'];
+const ctCountry = (code) => CT_COUNTRIES.find((c) => c[0] === code)?.[1] || code || '';
+const ctFlag = (code) => `<i class="ct-flag f-${esc(String(code || '').toLowerCase())}" aria-hidden="true"></i>`;
+const ctPlural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+const ctAgo = (t) => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `em ${new Date(t).toLocaleDateString('pt-BR')}`; };
+// anel: partes [[valor, classe]], total e texto do centro
+function ctRing(parts, total, label, size = 64) {
+  const r = 26, c = 2 * Math.PI * r; let off = 0;
+  const arcs = total ? parts.filter(([v]) => v > 0).map(([v, cls]) => { const len = (v / total) * c; const s = `<circle class="${cls}" r="${r}" cx="32" cy="32" stroke-dasharray="${Math.max(0, len - 1.5)} ${c}" stroke-dashoffset="${-off}"></circle>`; off += len; return s; }).join('') : '';
+  return `<span class="ct-ring" style="--s:${size}px"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="bg" r="${r}" cx="32" cy="32"></circle>${arcs}</svg><b>${label}</b></span>`;
+}
+// barra empilhada: [[valor, classe]]
+const ctStack = (parts, total) => `<div class="ct-stack">${total ? parts.filter(([v]) => v > 0).map(([v, cls]) => `<i class="${cls}" style="width:${(v / total) * 100}%"></i>`).join('') : ''}</div>`;
+// mosaico: 1 grande + 4 pequenas, com "+N"
+function ctMosaic(thumbs = [], total = 0) {
+  const t = thumbs.slice(0, 5), cell = (src, big) => `<span class="${big ? 'big' : ''}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" data-err="remove">` : ''}${ic('package')}</span>`;
+  const more = total - t.length;
+  return `<div class="ct-mosaic">${cell(t[0], true)}${[1, 2, 3, 4].map((i) => (i === 4 && more > 0 ? `<span class="more">${t[4] ? `<img src="${esc(t[4])}" alt="" loading="lazy" data-err="remove">` : ''}<em>+${num(more)}</em></span>` : cell(t[i]))).join('')}</div>`;
+}
+const ctMenu = (btn, items) => {
+  document.querySelector('.ct-pop')?.remove();
+  const m = document.createElement('div'); m.className = 'ct-pop'; m.setAttribute('role', 'menu');
+  m.innerHTML = items.map(([k, icn, l, danger]) => `<button role="menuitem" data-k="${k}" class="${danger ? 'danger' : ''}">${ic(icn)}${l}</button>`).join('');
+  document.body.append(m);
+  const r = btn.getBoundingClientRect();
+  m.style.top = `${r.bottom + window.scrollY + 6}px`; m.style.left = `${Math.max(8, r.right + window.scrollX - m.offsetWidth)}px`;
+  return new Promise((resolve) => {
+    const close = (v) => { m.remove(); document.removeEventListener('click', out, true); resolve(v); };
+    const out = (e) => { if (!m.contains(e.target)) close(null); };
+    setTimeout(() => document.addEventListener('click', out, true));
+    $$('button', m).forEach((b) => (b.onclick = () => close(b.dataset.k)));
+    m.querySelector('button')?.focus();
+  });
+};
+
 ROUTES.catalogos = async (arg) => {
-  const st = ROUTES.catalogos.st ||= { open: null, filter: '', review: '', q: '', page: 0, tab: 'produtos', grid: true };
+  const st = ROUTES.catalogos.st ||= { open: null, filter: '', review: '', q: '', page: 0, tab: 'produtos', grid: false, issue: '', skus: null, sel: [], lf: 'all', lq: '', sort: 'products' };
   if (arg && arg !== 'novo') {
     const id = decodeURIComponent(arg);
-    if (st.open !== id) Object.assign(st, { open: id, filter: '', review: '', q: '', page: 0, tab: 'produtos' });
+    if (st.open !== id) Object.assign(st, { open: id, filter: '', review: '', q: '', page: 0, tab: 'produtos', issue: '', skus: null, sel: [] });
+    const iq = (location.hash.split('?')[1] || '').match(/issue=([^&]+)/);
+    if (iq) { Object.assign(st, { issue: decodeURIComponent(iq[1]), tab: 'produtos', page: 0 }); history.replaceState(null, '', `#catalogos/${encodeURIComponent(id)}`); }
     return catalogPage(id);
   }
   st.open = null;
-  const [conns, d] = await Promise.all([api('GET', '/api/connections'), api('GET', '/api/catalogs')]);
+  const [conns, d] = await Promise.all([api('GET', '/api/connections'), api('GET', '/api/catalogs?issues=1')]);
   const bcName = Object.fromEntries(conns.bcs.map((b) => [b.bc_id, b.name]));
-  const total = d.catalogs.reduce((a, c) => a + c.products, 0);
-  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('catalogos')}Catálogo</div><h1>Catálogos</h1>
-    <span class="sub">${d.catalogs.length} catálogo(s) · ${num(total)} produto(s). Monte aqui e suba no TikTok por link de feed, planilha ou API.</span>
-    <div class="push"><a class="btn" href="/api/catalogs/template.csv">${ic('download')}Planilha modelo</a>
-    ${conns.bcs.length && STATUS.tiktok ? `<button class="btn" id="sync">${ic('refresh')}Ler catálogos do BC</button>` : ''}
+  const cats = d.catalogs;
+  const tt = cats.filter((c) => c.source !== 'local'), loc = cats.filter((c) => c.source === 'local');
+  const sum = (k) => cats.reduce((a, c) => a + Number(c[k] || 0), 0);
+  const rsum = (k) => tt.reduce((a, c) => a + Number(c.review_summary?.[k] || 0), 0);
+  const total = sum('products'), valid = sum('valid'), invalid = sum('invalid'), sent = tt.reduce((a, c) => a + Number(c.sent || 0), 0);
+  const ap = rsum('approved'), pr = rsum('processing'), rj = rsum('rejected');
+  const canBc = conns.bcs.length && STATUS.tiktok;
+  const firstBad = cats.find((c) => c.invalid || c.review_summary?.rejected);
+
+  const card = (c) => {
+    const local = c.source === 'local', rs = c.review_summary;
+    if (!c.products) return `<article class="ct-card empty" data-cat="${esc(c.catalog_id)}"><div class="ct-mosaic ghost">${'<span></span>'.repeat(5)}</div>
+      <span class="ct-origin">${ic(local ? 'link' : 'check')}${local ? 'Só no console · feed' : `TikTok · ${esc(bcName[c.bc_id] || 'BC')}`}</span>
+      <div class="ct-body"><b class="ct-name">${esc(c.name)}</b><span class="ct-meta">${esc(c.currency || 'BRL')} · ${esc(ctCountry(c.region))} · criado ${ctAgo(c.created_at)}</span>
+        <p class="ct-emptyp">Ainda sem produtos.</p>
+        <div class="row"><a class="btn sm primary" href="#catalogos/${encodeURIComponent(c.catalog_id)}" data-imp="${esc(c.catalog_id)}">${ic('upload')}Importar produtos</a><a class="btn sm icon" href="/api/catalogs/template.csv?currency=${esc(c.currency || 'BRL')}" aria-label="Baixar planilha modelo">${ic('download')}</a></div></div></article>`;
+    const pct = local ? (c.products ? Math.round((c.valid / c.products) * 100) : 0) : rs ? Math.round(((rs.approved || 0) / Math.max(1, (rs.approved || 0) + (rs.processing || 0) + (rs.rejected || 0))) * 100) : 0;
+    const ring = local ? ctRing([[c.valid, 'ok'], [c.invalid, 'err']], c.products, `${pct}%`)
+      : rs ? ctRing([[rs.approved || 0, 'ok'], [rs.processing || 0, 'mid'], [rs.rejected || 0, 'err']], (rs.approved || 0) + (rs.processing || 0) + (rs.rejected || 0), `${pct}%`) : ctRing([], 0, '—');
+    const legend = local ? [['ok', 'válidos', c.valid], ['err', 'com erro', c.invalid], ['mid', 'no feed hoje', c.valid]]
+      : rs ? [['ok', 'aprovados', rs.approved || 0], ['mid', 'em análise', rs.processing || 0], ['err', 'reprovados', rs.rejected || 0]] : [['ok', 'válidos', c.valid], ['err', 'com erro', c.invalid], ['mid', 'enviados', c.sent]];
+    const ti = c.top_issue;
+    return `<article class="ct-card" data-cat="${esc(c.catalog_id)}" tabindex="0">
+      <div class="ct-mwrap">${ctMosaic(c.thumbs || [], c.products)}<span class="ct-origin">${ic(local ? 'link' : 'check')}${local ? 'Só no console · feed' : `TikTok · ${esc(bcName[c.bc_id] || 'BC')}`}</span></div>
+      <div class="ct-body"><b class="ct-name">${esc(c.name)}</b><span class="ct-meta">${esc(c.currency || 'BRL')} · ${esc(ctCountry(c.region))} · ${local ? 'link de feed e planilha' : `conferido ${ctAgo(c.review_checked_at)}`}</span>
+        <div class="ct-rl">${ring}<ul class="ct-leg">${legend.map(([k, l, v]) => `<li><i class="${k}"></i>${l}<b>${num(v)}</b></li>`).join('')}</ul></div>
+        ${ti ? `<a class="ct-issue ${ti.kind === 'warning' ? 'warn' : ''}" href="#catalogos/${encodeURIComponent(c.catalog_id)}?issue=${encodeURIComponent(ti.key)}" data-stop>${ic('alert')}<span>${num(ti.count)} ${ti.rejected ? (ti.count === 1 ? 'reprovado' : 'reprovados') : ti.kind === 'error' ? 'com erro' : 'com aviso'}: ${esc(ti.label.charAt(0).toLowerCase() + ti.label.slice(1))}</span><b>Corrigir</b></a>` : '<span class="ct-issue ok">' + ic('check') + '<span>Nada para corrigir</span></span>'}
+        <div class="ct-foot"><span><b class="mono">${num(c.products)}</b> produtos</span>${c.feed_url ? `<button class="btn sm ghost ct-feed" data-copy="${esc(c.feed_url)}" data-stop>${ic('link')}Link do feed</button>` : ''}<span class="ct-go">${ic('chevron')}</span></div></div></article>`;
+  };
+  const filtered = () => {
+    const q = st.lq.toLowerCase();
+    const list = cats.filter((c) => (st.lf === 'all' || (st.lf === 'tt' ? c.source !== 'local' : c.source === 'local'))
+      && (!q || `${c.name} ${bcName[c.bc_id] || ''}`.toLowerCase().includes(q)));
+    const bad = (c) => Number(c.invalid || 0) + Number(c.review_summary?.rejected || 0);
+    return list.sort({ products: (a, b) => b.products - a.products, name: (a, b) => a.name.localeCompare(b.name), issues: (a, b) => bad(b) - bad(a) }[st.sort]);
+  };
+
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('catalogos')}Catálogo</div><h1 class="ct-h1">Catálogos${tip('Três jeitos de levar ao TikTok: pela API (ligado a um Business Center), pelo link de feed que o TikTok relê todo dia, ou pela planilha no modelo do TikTok.')}</h1>
+    <div class="push row"><a class="btn" href="/api/catalogs/template.csv">${ic('download')}Planilha modelo</a>
+    ${canBc ? `<button class="btn" id="sync">${ic('refresh')}Ler catálogos do BC</button>` : ''}
     <button class="btn primary" id="newCat">${ic('plus')}Novo catálogo</button></div></div>
-  ${d.catalogs.length ? `<div class="catgrid">${d.catalogs.map((c) => {
-    const rs = c.review_summary;
-    const pct = c.products ? Math.round((c.valid / c.products) * 100) : 0;
-    return `<a class="catcard" href="#catalogos/${encodeURIComponent(c.catalog_id)}">
-      ${thumbStack(c.thumbs || [])}
-      <div class="cc-body"><div class="cc-top">${c.source === 'local' ? '<span class="tag">só no console</span>' : '<span class="tag info">TikTok</span>'}
-        ${rs?.approved ? `<span class="tag ok">${rs.approved} aprovado(s)</span>` : ''}${rs?.processing ? `<span class="tag warn">${rs.processing} em análise</span>` : ''}${rs?.rejected ? `<span class="tag err">${rs.rejected} reprovado(s)</span>` : ''}</div>
-        <b class="cc-name">${esc(c.name)}</b>
-        <span class="small faint">${c.source === 'local' ? 'planilha e link de feed' : esc(bcName[c.bc_id] || c.bc_id || '')} · ${esc(c.currency || 'BRL')}</span>
-        <div class="meter" title="${c.valid} válidos de ${c.products}"><i style="width:${pct}%"></i></div>
-        <div class="cc-foot"><span><b>${num(c.products)}</b> produtos</span><span class="ok-t">${num(c.valid)} válidos</span>${c.invalid ? `<span class="err-t">${num(c.invalid)} com erro</span>` : ''}
-          <span class="cc-go">${ic('chevron')}</span></div></div></a>`;
-  }).join('')}
-    <button class="catcard new" id="newCat2"><span class="plus">${ic('plus', 'xl')}</span><b>Novo catálogo</b><span class="small faint">só no console ou direto no BC</span></button></div>`
-    : `<div class="card">${emptyState('catalogos', 'Nenhum catálogo ainda', 'Crie o primeiro e importe a planilha ou o link de produtos da loja.', `<button class="btn primary" id="newCat3">${ic('plus')}Novo catálogo</button>`)}</div>`}`;
-  const open = () => modal('Novo catálogo', `<div class="form" style="grid-template-columns:1fr 1fr">
-      <label class="full">Nome<input id="cname" placeholder="Ex.: Loja X — Brasil" autofocus></label>
-      <label>Moeda<input id="ccur" value="BRL"></label><label>País<input id="creg" value="BR"></label>
-      <label class="full">Onde fica<select id="cwhere"><option value="">Só no console (planilha e link de feed)</option>${conns.bcs.map((b) => `<option value="${b.bc_id}" ${STATUS.tiktok ? '' : 'disabled'}>No BC ${esc(b.name)} (pela API)</option>`).join('')}</select>
-        <span class="small muted">Dá para ligar ao TikTok depois, pela aba "Publicar".</span></label></div>`,
-    `<button class="btn primary" id="create">${ic('plus')}Criar catálogo</button>`, (m) => {
-      $('#create', m).onclick = (e) => run(e.target, async () => {
-        const r = await api('POST', '/api/catalogs', { name: $('#cname', m).value.trim(), currency: $('#ccur', m).value.trim(), region: $('#creg', m).value.trim(), bc_id: $('#cwhere', m).value || undefined });
-        m.close(); toast('Catálogo criado'); st.tab = 'importar'; location.hash = `#catalogos/${encodeURIComponent(r.catalog_id)}`;
-      });
+  ${cats.length ? `<div class="ct-kpis">
+    <div class="ct-kpi"><span class="l">Catálogos</span><div class="v"><b>${cats.length}</b><small>${tt.length} no TikTok · ${loc.length} só no console</small></div></div>
+    <div class="ct-kpi"><span class="l">Produtos</span><div class="v"><b>${num(total)}</b><small class="mono">${total ? num((valid / total) * 100, 1) : 0}% válidos</small></div>${ctStack([[valid, 'ok'], [invalid, 'err']], total)}</div>
+    <div class="ct-kpi"><span class="l">Aprovados no TikTok${tip('Produtos enviados pela API que o TikTok já aprovou. Barra: aprovados, em análise e reprovados.')}</span><div class="v"><b>${num(ap)}</b><small class="mono ok-t">de ${num(sent)} enviados</small></div>${ctStack([[ap, 'ok'], [pr, 'mid'], [rj, 'err']], ap + pr + rj)}</div>
+    <div class="ct-kpi"><span class="l">Precisam de atenção</span><div class="v"><b class="${invalid + rj ? 'err-t' : ''}">${num(invalid + rj)}</b>${firstBad ? `<a href="#catalogos/${encodeURIComponent(firstBad.catalog_id)}" class="small">ver e corrigir</a>` : '<small>tudo certo</small>'}</div><small class="ct-kd"><span class="err-t">${num(invalid)}</span> com erro <span class="err-t">${num(rj)}</span> reprovados</small></div></div>
+  <div class="toolbar">${seg('ctF', [['all', `Todos <small>${cats.length}</small>`], ['tt', `No TikTok <small>${tt.length}</small>`], ['local', `Só no console <small>${loc.length}</small>`]], st.lf)}
+    <div class="search">${ic('search')}<input id="ctQ" placeholder="Buscar catálogo ou BC" value="${esc(st.lq)}"></div>
+    <label class="push ct-sort">${ic('menu')}Ordenar:<select id="ctSort">${[['products', 'mais produtos'], ['issues', 'mais problemas'], ['name', 'nome']].map(([k, l]) => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+  <div class="ct-grid" id="ctGrid"></div>`
+  : `<section class="card ct-first"><div class="ct-fill" aria-hidden="true"><span>${ic('package', 'lg')}</span><span class="mid">${ic('catalogos', 'lg')}</span><span>${ic('image', 'lg')}</span><em>${ic('check')}pronto para o TikTok</em></div>
+      <div><h2>Seu primeiro catálogo em 3 passos</h2><ol class="ct-steps"><li><i>1</i>Crie o catálogo e escolha o país${tip('Moeda e país definem como o preço aparece no anúncio.')}</li><li><i>2</i>Importe a planilha ou o link da loja${tip('CSV, TSV, XML do Google Shopping, JSON ou link do Google Planilhas.')}</li><li><i>3</i>Envie ao TikTok e acompanhe a aprovação${tip('Pela API, pelo link de feed ou pela planilha.')}</li></ol>
+      <div class="row"><button class="btn primary" id="newCat3">${ic('plus')}Criar primeiro catálogo</button><a class="btn" href="/api/catalogs/template.csv">${ic('download')}Baixar planilha modelo</a></div></div></section>`}`;
+
+  const paint = () => {
+    const g = $('#ctGrid'); if (!g) return;
+    const list = filtered();
+    g.innerHTML = list.map(card).join('') + (st.lf === 'all' && !st.lq ? `<button class="ct-card new" id="newCat2"><span class="plus">${ic('plus')}</span><b>Novo catálogo</b><span class="small faint">só no console ou direto num BC</span></button>` : '')
+      + (list.length ? '' : `<div class="card ct-nores">${emptyState('search', 'Nenhum catálogo com esse filtro')}</div>`);
+    $$('[data-cat]', g).forEach((el) => {
+      const go = (e) => { if (e.target.closest('[data-stop], a, button')) return; location.hash = `#catalogos/${encodeURIComponent(el.dataset.cat)}`; };
+      el.onclick = go; el.onkeydown = (e) => e.key === 'Enter' && go(e);
     });
-  ['#newCat', '#newCat2', '#newCat3'].forEach((s) => $(s) && ($(s).onclick = open));
-  $('#sync') && ($('#sync').onclick = (e) => run(e.target, async () => { for (const b of conns.bcs) await api('GET', `/api/catalogs?bc_id=${b.bc_id}&sync=1`); toast('Catálogos lidos do TikTok'); route(); }));
+    $$('[data-imp]', g).forEach((a) => (a.onclick = () => { st.tab = 'importar'; st.open = a.dataset.imp; }));
+    $$('[data-copy]', g).forEach((b) => (b.onclick = (e) => { e.preventDefault(); copy(b.dataset.copy); }));
+    $('#newCat2') && ($('#newCat2').onclick = open);
+  };
+  const open = () => newCatalog(conns, st);
+  paint();
+  $('#ctF')?.addEventListener('change', () => { st.lf = segValue($('#ctF')); paint(); });
+  $('#ctQ') && ($('#ctQ').oninput = (e) => { st.lq = e.target.value.trim(); paint(); });
+  $('#ctSort') && ($('#ctSort').onchange = (e) => { st.sort = e.target.value; paint(); });
+  ['#newCat', '#newCat3'].forEach((s) => $(s) && ($(s).onclick = open));
+  $('#sync') && ($('#sync').onclick = () => readBcs(conns));
   if (location.hash.includes('novo')) open();
 };
+
+// Novo catálogo: onde fica (cartões), país com bandeira, moeda que segue o país e resumo ao vivo
+function newCatalog(conns, st) {
+  const canBc = STATUS.tiktok && conns.bcs.length;
+  modal('Novo catálogo', `<div class="ct-new">
+    ${field('Nome do catálogo', '<input id="cname" autocomplete="off">')}
+    <div class="fld"><label>Onde o catálogo fica${tip('Só no console: você leva ao TikTok pelo link de feed ou pela planilha. No Business Center: envio pela API e aprovação acompanhada aqui. Dá para ligar ao TikTok depois.')}</label>
+      <div class="ct-where" role="radiogroup"><button type="button" role="radio" class="on" aria-checked="true" data-w="local"><span class="ct-wi">${ic('link')}</span><b>Só no console</b><small>Link de feed e planilha</small><i></i></button>
+        <button type="button" role="radio" aria-checked="false" data-w="bc" ${canBc ? '' : 'disabled'}><span class="ct-wi">${ic('catalogos')}</span><b>No Business Center</b><small>${canBc ? 'Envio pela API e aprovação' : 'Conecte o TikTok primeiro'}</small><i></i></button></div>
+      <select id="cbc" hidden aria-label="Business Center">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)} · ${conns.accounts.filter((a) => a.bc_id === b.bc_id).length} contas</option>`).join('')}</select></div>
+    <div class="fld"><label>País de venda${tip('O país define onde o catálogo vai ser anunciado.')}</label>
+      <div class="ct-countries" id="creg">${CT_COUNTRIES.map(([c, n], i) => `<button type="button" class="${i === 0 ? 'on' : ''}" data-c="${c}">${ctFlag(c)}<span class="mono">${c}</span>${n}</button>`).join('')}<button type="button" data-c="" id="cother">${ic('search')}Outro país</button></div>
+      <input id="cregO" class="mono" maxlength="2" hidden aria-label="Código do país (2 letras)"></div>
+    <div class="fld"><label>Moeda${tip('Escolhida pelo país. Troque só se a loja cobra em outra moeda.')}</label><div class="row">${seg('ccur', [...CT_CUR, 'Outra'].map((c) => [c === 'Outra' ? '' : c, c]), 'BRL')}<input id="ccurO" class="mono" maxlength="3" hidden aria-label="Moeda (3 letras)"></div></div>
+    <div class="ct-summary">${ic('sparkles')}<span id="csum"></span></div></div>`,
+  `<button class="btn primary" id="create">${ic('check')}Criar e importar produtos</button>`, (m) => {
+    m.classList.add('ct-newdlg');
+    let where = 'local', reg = 'BR';
+    const cur = () => segValue($('#ccur', m)) || $('#ccurO', m).value.trim().toUpperCase();
+    const regV = () => reg || $('#cregO', m).value.trim().toUpperCase();
+    const setCur = (c) => { const has = CT_CUR.includes(c); $$('#ccur button', m).forEach((b) => { const on = has ? b.dataset.v === c : b.dataset.v === ''; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); $('#ccurO', m).hidden = has; if (!has) $('#ccurO', m).value = c; };
+    const sumUp = () => {
+      const bc = $('#cbc', m).selectedOptions[0]?.textContent.split(' · ')[0];
+      $('#csum', m).textContent = `Vai criar um catálogo em ${cur() || '…'} para ${ctCountry(regV()) || '…'}, ${where === 'bc' ? `direto no ${bc}` : 'só no console'}. Depois você importa os produtos.`;
+    };
+    $('#cname', m).focus();
+    $$('[data-w]', m).forEach((b) => (b.onclick = () => { where = b.dataset.w; $$('[data-w]', m).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); $('#cbc', m).hidden = where !== 'bc'; sumUp(); }));
+    $$('[data-c]', m).forEach((b) => (b.onclick = () => {
+      $$('[data-c]', m).forEach((x) => x.classList.toggle('on', x === b)); reg = b.dataset.c;
+      $('#cregO', m).hidden = !!reg; if (!reg) $('#cregO', m).focus();
+      const c = CT_COUNTRIES.find((x) => x[0] === reg); if (c) setCur(c[2]); sumUp();
+    }));
+    $('#cregO', m).oninput = sumUp; $('#ccurO', m).oninput = sumUp; $('#cbc', m).onchange = sumUp;
+    $('#ccur', m).addEventListener('change', () => { $('#ccurO', m).hidden = segValue($('#ccur', m)) !== ''; if (!$('#ccurO', m).hidden) $('#ccurO', m).focus(); sumUp(); });
+    sumUp();
+    $('#create', m).onclick = (e) => run(e.target, async () => {
+      const name = $('#cname', m).value.trim();
+      if (!name) throw new Error('dê um nome ao catálogo');
+      if (!/^[A-Z]{2}$/.test(regV())) throw new Error('escolha o país');
+      if (!/^[A-Z]{3}$/.test(cur())) throw new Error('escolha a moeda');
+      const r = await api('POST', '/api/catalogs', { name, currency: cur(), region: regV(), bc_id: where === 'bc' ? $('#cbc', m).value : undefined });
+      m.close(); toast('Catálogo criado'); st.tab = 'importar'; st.open = null; location.hash = `#catalogos/${encodeURIComponent(r.catalog_id)}`;
+    });
+  });
+}
+
+// Ler os catálogos de cada BC, com progresso por BC
+function readBcs(conns) {
+  const t0 = Date.now();
+  modal('Lendo catálogos dos seus BCs', `<div class="ct-read"><div class="ct-rh"><span id="rdN">0 de ${conns.bcs.length} Business Centers lidos</span><span class="mono" id="rdT">00:00</span></div>
+    ${conns.bcs.map((b) => `<div class="ct-rrow" data-bc="${esc(b.bc_id)}"><span class="ct-rst">${ic('clock')}</span><b>${esc(b.name)}</b><span class="ct-rinfo small faint">na fila</span><div class="ct-rbar"><i></i></div></div>`).join('')}
+    <div id="rdErr"></div></div>`, '', async (m) => {
+    const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); $('#rdT', m).textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+    m.addEventListener('close', () => clearInterval(tick));
+    let done = 0; const errs = [];
+    for (const b of conns.bcs) {
+      const row = $(`[data-bc="${CSS.escape(b.bc_id)}"]`, m); row.classList.add('run'); $('.ct-rst', row).innerHTML = '<span class="spin"></span>'; $('.ct-rinfo', row).textContent = 'lendo…';
+      try {
+        const r = await api('GET', `/api/catalogs?bc_id=${encodeURIComponent(b.bc_id)}&sync=1`);
+        row.className = 'ct-rrow ok'; $('.ct-rst', row).innerHTML = ic('check'); $('.ct-rinfo', row).textContent = ctPlural(r.catalogs.length, 'catálogo', 'catálogos');
+      } catch (e) {
+        const perm = /permiss|permission|40001|scope/i.test(e.message);
+        row.className = 'ct-rrow err'; $('.ct-rst', row).innerHTML = ic('x'); $('.ct-rinfo', row).textContent = perm ? 'sem permissão de catálogo' : 'não respondeu';
+        errs.push([b.name, perm, e.message]);
+      }
+      done++; $('#rdN', m).textContent = `${done} de ${conns.bcs.length} Business Centers lidos`;
+    }
+    clearInterval(tick);
+    if (errs.length) $('#rdErr', m).innerHTML = `<div class="ct-rerr">${ic('alert')}<span>${errs.map(([n, perm]) => `O <b>${esc(n)}</b> ${perm ? 'não deu acesso a catálogos para o Kardume. Reconecte esse BC em Conexões marcando a permissão de catálogo.' : 'não respondeu agora. Tente de novo em alguns minutos.'}`).join('<br>')}</span></div>
+      <div class="row" style="margin-top:12px"><a class="btn" href="#conexoes">${ic('conexoes')}Abrir Conexões</a></div>`;
+    else toast('Catálogos lidos do TikTok');
+    m.addEventListener('close', () => route());
+  });
+}
+
+/* ================= Detalhe do catálogo ================= */
+const CT_FIELD = {
+  sku_id: ['SKU', 'Código único do produto. Não repete no catálogo.'], title: ['Título', ''], description: ['Descrição', 'Se faltar, usamos o título.'], price: ['Preço cheio', ''], sale_price: ['Preço promocional', 'Menor que o preço cheio.'],
+  availability: ['Disponibilidade', ''], condition: ['Condição', ''], link: ['Página do produto', 'Endereço com https da página do produto na loja.'], brand: ['Marca', 'O TikTok costuma exigir a marca.'],
+  item_group_id: ['Grupo de variações', 'Mesmo valor em todas as cores e tamanhos do mesmo produto.'], google_product_category: ['Categoria do Google', ''], product_type: ['Sua categoria', 'Como a loja organiza, por exemplo: Kits > Kit Verão.'],
+  gtin: ['Código de barras (EAN)', ''], mpn: ['Código do fabricante', ''], color: ['Cor', ''], size: ['Tamanho', ''], gender: ['Gênero', ''], age_group: ['Faixa etária', ''], material: ['Material', ''], pattern: ['Estampa', ''], shipping_weight: ['Peso', 'Por exemplo: 0.5 kg'], custom_label_0: ['Rótulo', 'Livre, para separar produtos em conjuntos.'],
+};
+const CT_AVAIL = [['in stock', 'Em estoque'], ['out of stock', 'Esgotado'], ['preorder', 'Pré-venda'], ['available for order', 'Sob encomenda']];
+const CT_COND = [['new', 'Novo'], ['refurbished', 'Recondicionado'], ['used', 'Usado']];
+const CT_RV = { approved: ['ok', 'aprovado'], rejected: ['err', 'reprovado'], processing: ['mid', 'em análise'], sent: ['mid', 'enviado'], not_found: ['err', 'fora do TikTok'], not_sent: ['', 'não enviado'] };
+// o que fazer com cada produto, em português, com o botão da linha
+function ctTodo(p) {
+  const e = p.issues?.errors || [], w = p.issues?.warnings || [], i = p.review_info || {};
+  if (i.image_problem) return [i.image_problem.replace(/^./, (c) => c.toUpperCase()), 'Trocar foto', 'photo'];
+  if (p.review_status === 'rejected') return [(i.reasons?.[0]?.reason) || 'Reprovado pelo TikTok', i.reasons?.[0]?.reason && /imag|foto/i.test(i.reasons[0].reason) ? 'Trocar foto' : 'Corrigir', 'edit'];
+  if (e.length) { const t = e[0]; return [/promocional/.test(t) ? 'Promoção maior que o preço' : /^falta image_link/.test(t) ? 'Falta a foto principal' : /^falta (\w+)/.test(t) ? `Falta ${(CT_FIELD[t.match(/^falta (\w+)/)[1]]?.[0] || 'campo').toLowerCase()}` : t, 'Corrigir', 'edit']; }
+  if (w.some((x) => /^sem marca/.test(x))) return ['Falta a marca', 'Preencher', 'brand'];
+  if (p.data.availability === 'out of stock') return ['Esgotado: não aparece no anúncio', '', ''];
+  if (p.review_status === 'processing' || p.review_status === 'sent') return ['Em análise no TikTok', '', ''];
+  if (w.length) return [w[0].replace(/^./, (c) => c.toUpperCase()), 'Corrigir', 'edit'];
+  return ['Tudo certo', '', ''];
+}
 
 async function catalogPage(id) {
   const st = ROUTES.catalogos.st;
   const enc = encodeURIComponent(id);
   const PAGE = 100;
-  const [conns, cat, fields, list] = await Promise.all([
-    api('GET', '/api/connections'), api('GET', `/api/catalogs/${enc}`), FIELDS_CACHE.v ||= api('GET', '/api/catalogs/fields'),
-    api('GET', `/api/catalogs/${enc}/products?limit=${PAGE}&offset=${st.page * PAGE}${st.filter ? `&status=${st.filter}` : ''}${st.review ? `&review=${st.review}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`),
-  ]);
+  let conns, cat, fields, list, iss;
+  try {
+    [conns, cat, fields, list, iss] = await Promise.all([
+      api('GET', '/api/connections'), api('GET', `/api/catalogs/${enc}`), FIELDS_CACHE.v ||= api('GET', '/api/catalogs/fields'),
+      api('GET', `/api/catalogs/${enc}/products?limit=${PAGE}&offset=${st.page * PAGE}${st.filter ? `&status=${st.filter}` : ''}${st.review ? `&review=${st.review}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}${st.issue ? `&issue=${encodeURIComponent(st.issue)}` : ''}${st.skus ? `&skus=${encodeURIComponent(st.skus.join(','))}` : ''}`),
+      api('GET', `/api/catalogs/${enc}/issues`),
+    ]);
+  } catch (e) {
+    if (!/não encontrado|404/.test(e.message)) throw e;
+    st.open = null;
+    view().innerHTML = `<div class="head"><a class="eyebrow link" href="#catalogos">${ic('back')}Catálogos</a></div><div class="card">${emptyState('catalogos', 'Este catálogo não existe mais', 'Ele pode ter sido removido. Os outros catálogos continuam na lista.', `<a class="btn primary" href="#catalogos">${ic('back')}Voltar aos catálogos</a>`)}</div>`;
+    return;
+  }
   if (view().dataset.route !== 'catalogos' || st.open !== id) return; // saiu da tela antes de carregar
   const bcName = Object.fromEntries(conns.bcs.map((b) => [b.bc_id, b.name]));
   const cur = cat.currency || 'BRL';
   const local = cat.source === 'local';
   const rs = cat.review_summary;
-  const pages = Math.ceil(list.total / PAGE);
-  const issues = (p) => [...(p.issues?.errors || []).map((x) => `✗ ${x}`), ...(p.issues?.warnings || []).map((x) => `! ${x}`)].join('\n');
-  const RV = { approved: ['ok', 'aprovado'], rejected: ['err', 'reprovado'], processing: ['warn', 'em análise'], sent: ['warn', 'enviado, aguardando'], not_found: ['err', 'não está no TikTok'], not_sent: ['', 'não enviado'] };
-  const why = (p) => { const i = p.review_info || {}; return [...(i.reasons || []).map((r) => `${r.reason || ''}${r.suggestion ? ` → ${r.suggestion}` : ''}`), ...(i.image_problem ? [i.image_problem] : []),
-    ...(i.upload_issues || []).map((u) => `${u.kind} no envio${u.field ? ` (${u.field})` : ''}: ${u.issue || ''}${u.suggestion ? ` → ${u.suggestion}` : ''}`)]; };
-  const rvTag = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [cls, label] = RV[k] || ['', k];
-    return `<span class="tag ${cls}">${label}</span>${p.review_info?.eligible ? ' <span class="tag ok" title="aprovado, ativo e em estoque">pode anunciar</span>' : ''}`; };
-  const okTag = (p) => (p.valid ? (p.issues?.warnings?.length ? `<span class="tag warn" title="${esc(issues(p))}">${p.issues.warnings.length} aviso(s)</span>` : '<span class="tag ok">válido</span>') : `<span class="tag err" title="${esc(issues(p))}">com erro</span>`);
-  const price = (d) => (d.sale_price != null ? `<s>${money(d.price, cur)}</s> ${money(d.sale_price, cur)}` : d.price != null ? money(d.price, cur) : '—');
-  const ago = (t) => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : new Date(t).toLocaleString('pt-BR'); };
-  const TABS = [['produtos', 'Produtos', 'package'], ['importar', 'Importar', 'upload'], ['publicar', 'Publicar no TikTok', 'massa'], ['config', 'Configurações', 'ajustes']];
-  const kpi = (icon, l, v, cls = '', h = '') => `<div class="kpi"><div class="l">${ic(icon)}${l}</div><div class="v ${cls}">${v}</div>${h ? `<div class="h">${h}</div>` : ''}</div>`;
+  const pages = Math.max(1, Math.ceil(list.total / PAGE));
+  const changes = Math.max(0, cat.valid - cat.sent);
+  const sets = cat.sets || [];
+  const cnt = iss.counts || { total: cat.products, with_image: 0, with_brand: 0 };
+  const P = (n) => (cat.products ? Math.round((n / cat.products) * 100) : 0);
+  const reviewed = rs ? (rs.approved || 0) + (rs.processing || 0) + (rs.rejected || 0) : 0;
+  const health = [['Válidos', P(cat.valid)], ...(!local && rs ? [['Aprovados', reviewed ? Math.round(((rs.approved || 0) / reviewed) * 100) : 0]] : []), ['Fotos', P(cnt.with_image)], ['Marca', P(cnt.with_brand)]];
+  const score = cat.products ? Math.round(health.reduce((a, [, v]) => a + v, 0) / health.length) : 0;
+  const phrase = !cat.products ? 'Sem produtos ainda' : score >= 90 ? 'Pronto para anunciar' : score >= 70 ? 'Quase pronto' : 'Precisa de atenção';
+  const img0 = list.items.find((p) => p.data.image_link)?.data.image_link;
+  const gcat = cat.google_category ? cat.google_category.split(' > ').pop() : '';
+  const cats = await ctCats().catch(() => []);
+  const gLabel = (path) => cats.find((c) => c.path === path)?.label || (path || '').split(' > ').pop();
+  const TABS = [['produtos', 'Produtos', 'package', cat.products], ['conjuntos', 'Conjuntos', 'catalogos', sets.length], ['importar', 'Importar', 'upload'], ['publicar', 'Publicar', 'massa'], ['config', 'Configurações', 'ajustes']];
 
-  /* ---- abas ---- */
-  const productsTab = () => `
-    ${!local ? `<div class="review-strip"><div class="rs-l">${ic('shield')}<div><b>Aprovação no TikTok</b><span class="small faint">conferido ${ago(cat.review_checked_at)}${rs?.processing || rs?.not_found ? ' · a análise leva de minutos a algumas horas' : ''}</span></div></div>
-      <div class="row">${rs ? [['approved', 'ok', 'aprovados'], ['processing', 'warn', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_found', 'err', 'fora do TikTok'], ['not_sent', '', 'não enviados']]
-        .filter(([k]) => rs[k]).map(([k, c, l]) => `<button class="chip ${st.review === k ? 'on' : ''}" data-rv="${st.review === k ? '' : k}"><span class="tag ${c}">${rs[k]}</span>${l}</button>`).join('')
-        + `<span class="chip static"><span class="tag ok">${rs.eligible || 0}</span>podem ir para anúncio</span>` : `<span class="small muted">${cat.sent ? 'Ainda não conferido.' : 'Envie pela aba "Publicar" para ver a aprovação.'}</span>`}
-      ${STATUS.tiktok && cat.sent ? `<button class="btn sm" id="review2">${ic('refresh')}Atualizar</button>` : ''}</div></div>` : ''}
-    <div class="toolbar"><div class="seg">${[['', 'Todos'], ['valid', 'Válidos'], ['invalid', 'Com erro'], ...(!local ? [['unsent', 'Não enviados']] : [])].map(([k, l]) => `<button class="btn sm ${st.filter === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
-      <div class="search">${ic('search')}<input id="pq" placeholder="Buscar SKU ou nome" value="${esc(st.q)}"></div>
-      <div class="push"><div class="seg" title="modo de exibição"><button class="btn sm icon ${st.grid ? 'primary' : ''}" data-v="1" aria-label="grade">${ic('painel')}</button><button class="btn sm icon ${st.grid ? '' : 'primary'}" data-v="0" aria-label="lista">${ic('menu')}</button></div>
-      <button class="btn sm primary" id="padd">${ic('plus')}Produto</button></div></div>
-    ${list.items.length ? (st.grid ? `<div class="pgrid">${list.items.map((p) => { const d = p.data, w = why(p); return `<div class="pcard ${p.valid ? '' : 'bad'}" data-edit="${esc(p.sku_id)}" tabindex="0">
-        <label class="pc-check" data-stop><input type="checkbox" data-sku="${esc(p.sku_id)}"></label>
-        <div class="pc-img">${d.image_link ? `<img src="${esc(d.image_link)}" alt="" loading="lazy" data-err="noimg">` : '<span class="pc-noimg">sem imagem</span>'}</div>
-        <div class="pc-body"><span class="pc-title">${esc(d.title || '(sem título)')}</span><span class="pc-price">${price(d)}</span>
-          <span class="small faint mono">${esc(p.sku_id)}</span>
-          <div class="pc-tags">${okTag(p)}${local ? '' : rvTag(p)}</div>
-          ${w.length ? `<span class="small ${p.review_status === 'rejected' ? 'err-t' : 'muted'} pc-why" title="${esc(w.join('\n'))}">${esc(w[0])}</span>` : ''}</div></div>`; }).join('')}</div>`
-      : `<table><thead><tr><th><input type="checkbox" id="pall"></th><th></th><th>SKU</th><th>Produto</th><th class="n">Preço</th><th>Estoque</th><th>Situação</th>${local ? '' : '<th>Aprovação TikTok</th>'}</tr></thead><tbody>
-      ${list.items.map((p) => `<tr><td><input type="checkbox" data-sku="${esc(p.sku_id)}"></td>
-        <td>${p.data.image_link ? `<img class="thumb" src="${esc(p.data.image_link)}" alt="" loading="lazy" data-err="hide">` : ''}</td>
-        <td class="mono">${esc(p.sku_id)}</td><td><a href="#" data-edit="${esc(p.sku_id)}">${esc(p.data.title || '(sem título)')}</a>${p.data.brand ? `<div class="small muted">${esc(p.data.brand)}</div>` : ''}</td>
-        <td class="n">${price(p.data)}</td><td class="small">${esc(p.data.availability || '')}</td><td>${okTag(p)}${p.valid ? '' : `<div class="small err-t">${esc(p.issues?.errors?.[0] || '')}</div>`}</td>
-        ${local ? '' : `<td class="small">${rvTag(p)}${why(p).length ? `<div class="small muted" style="max-width:320px">${why(p).slice(0, 2).map(esc).join('<br>')}</div>` : ''}</td>`}</tr>`).join('')}</tbody></table>`)
-      : emptyState('package', st.q || st.filter || st.review ? 'Nada com esse filtro' : 'Nenhum produto ainda', st.q || st.filter || st.review ? 'Mude o filtro ou a busca.' : 'Importe a planilha ou o link de produtos da loja.', st.q || st.filter || st.review ? '' : '<button class="btn primary" data-tab="importar">Importar produtos</button>')}
-    <div class="row" style="margin-top:14px">${pages > 1 ? `<button class="btn sm" id="pprev" ${st.page ? '' : 'disabled'}>‹</button><span class="small muted">página ${st.page + 1} de ${pages}</span><button class="btn sm" id="pnext" ${st.page + 1 < pages ? '' : 'disabled'}>›</button>` : `<span class="small faint">${list.total} produto(s)</span>`}</div>
-    <div class="bulk" id="bulk"><span id="bulkn"></span><button class="btn sm ghost" id="pnone">Desmarcar</button>
-      ${!local ? `<input id="psname" placeholder="nome do conjunto"><button class="btn sm" id="pset">${ic('plus')}Criar conjunto</button>` : ''}<button class="btn sm danger" id="pdel">${ic('trash')}Remover</button></div>`;
+  /* ---- topo ---- */
+  const top = `<div class="ct-dh"><a class="ct-back" href="#catalogos">${ic('back')}Catálogos</a>
+    <div class="ct-dtitle"><span class="ct-dimg">${img0 ? `<img src="${esc(img0)}" alt="" data-err="remove">` : ''}${ic('package')}</span><div><h1>${esc(cat.name)}</h1>
+      <div class="ct-chips">${local ? `<span class="ct-chip">${ic('link')}Só no console · feed</span>` : `<span class="ct-chip"><i class="dot ok"></i>TikTok · ${esc(bcName[cat.bc_id] || cat.bc_id)}</span>`}
+        <button class="ct-chip mono" data-copy="${esc(cat.catalog_id)}" aria-label="Copiar ID">ID ${esc(cat.catalog_id.length > 12 ? `${cat.catalog_id.slice(0, 4)}…${cat.catalog_id.slice(-4)}` : cat.catalog_id)}${ic('copy')}</button>
+        ${gcat ? `<span class="ct-chip">${ic('catalogos')}${esc(gLabel(cat.google_category))}</span>` : ''}<span class="ct-chip">${esc(cur)} · ${esc(ctCountry(cat.region))}</span></div></div>
+      <button class="btn icon ct-more" id="ctMore" aria-label="Mais ações">${ic('menu')}</button></div></div>
+  <div class="ct-top">
+    <section class="ct-box ct-health">${ctRing([[score, score >= 90 ? 'ok' : score >= 70 ? 'mid' : 'err']], 100, `${score}<small>de 100</small>`, 92)}
+      <div><span class="ct-lbl">Saúde${tip('Média de produtos válidos, aprovados no TikTok, com foto boa (500 × 500 ou mais) e com marca.')}</span><b class="ct-phrase">${phrase}</b>
+        <ul class="ct-bars">${health.map(([l, v]) => `<li><span>${l}</span><i><em class="${v >= 90 ? 'ok' : v >= 70 ? 'mid' : 'err'}" style="width:${v}%"></em></i><b class="mono">${v}%</b></li>`).join('')}</ul></div></section>
+    ${local ? `<section class="ct-box ct-appr"><div class="ct-bh"><span class="ct-lbl">No feed hoje${tip('O TikTok relê o link de feed sozinho todo dia. Só produtos válidos entram.')}</span></div>
+        <div class="ct-big"><b>${num(cat.valid)}</b><span>produtos válidos vão no link de feed</span></div>${ctStack([[cat.valid, 'ok'], [cat.invalid, 'err']], cat.products)}
+        <div class="ct-filters"><button data-f2="valid"><i class="ok"></i><b>${num(cat.valid)}</b>válidos</button><button data-f2="invalid"><i class="err"></i><b>${num(cat.invalid)}</b>com erro</button></div></section>`
+    : `<section class="ct-box ct-appr"><div class="ct-bh"><span class="ct-lbl">Aprovação no TikTok${tip('O TikTok analisa cada produto enviado. Só os aprovados, ativos e em estoque podem ir para anúncio.')}</span>
+          <span class="small faint">${ic('clock')}conferido ${ctAgo(cat.review_checked_at)}</span>${STATUS.tiktok && cat.sent ? `<button class="btn sm icon" id="review2" aria-label="Conferir agora">${ic('refresh')}</button>` : ''}</div>
+        <div class="ct-big"><b>${num(rs?.eligible || 0)}</b><span>podem ir para anúncio agora</span></div>
+        ${ctStack([[rs?.approved || 0, 'ok'], [rs?.processing || 0, 'mid'], [rs?.rejected || 0, 'err'], [(rs?.not_sent || 0) + (rs?.not_found || 0), 'off']], cat.products)}
+        <div class="ct-filters">${[['approved', 'ok', 'aprovados'], ['processing', 'mid', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_sent', 'off', 'não enviados']].map(([k, c, l]) => `<button data-rv="${k}" class="${st.review === k ? 'on' : ''}"><i class="${c}"></i><b>${num(rs?.[k] || (k === 'not_sent' && !rs ? cat.products - cat.sent : 0))}</b>${l}</button>`).join('')}</div></section>`}
+    <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : `<button class="btn primary ct-send" id="pushTop" ${STATUS.tiktok ? '' : 'disabled'}>${ic('upload')}Enviar ao TikTok${changes ? `<span class="ct-badge">${ctPlural(changes, 'mudança', 'mudanças')}</span>` : ''}</button>`}
+      <span class="ct-lbl">Link do feed${tip('Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados. O TikTok relê sozinho todo dia.')}</span>
+      <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
+      <div class="ct-two"><a class="btn sm" href="/api/catalogs/${enc}/export.csv">${ic('file')}Planilha TikTok</a><button class="btn sm" data-tab="importar">${ic('upload')}Importar</button></div></section>
+  </div>
+  <nav class="ct-tabs" role="tablist">${TABS.map(([k, l, i, n]) => `<button role="tab" aria-selected="${st.tab === k}" class="${st.tab === k ? 'on' : ''}" data-tab="${k}">${ic(i)}${l}${n != null ? `<span class="mono">${num(n)}</span>` : ''}</button>`).join('')}</nav>`;
 
-  const importTab = () => `<div class="split"><div>
-      <h2>Importar produtos</h2><p class="muted small">Atualiza pelo SKU: o que já existe é atualizado, o que é novo entra.</p>
-      <label class="drop" id="drop">${ic('upload', 'xl')}<b>Solte o arquivo aqui ou clique para escolher</b><span class="small faint">CSV, TSV, XML do Google Shopping ou JSON</span><span class="small" id="fname"></span>
+  /* ---- Produtos ---- */
+  const groups = iss.groups || [];
+  const actLabel = { photo: ['Trocar fotos', 'image'], brand: ['Preencher marca', 'pencil'], price: ['Corrigir preços', 'pencil'], edit: ['Ver e corrigir', 'pencil'] };
+  const issuePanel = () => (groups.length && !st.issue ? `<section class="ct-need"><div class="ct-nh"><b>${ctPlural(iss.products_with_issues, 'produto precisa', 'produtos precisam')} de você</b><span class="small faint">agrupados pelo problema, do maior para o menor</span>
+      <button class="btn sm ghost" data-f2="invalid">${ic('search')}Ver só os com erro</button></div>
+    <div class="ct-ngrid">${groups.slice(0, 3).map((g) => `<div class="ct-ng ${g.kind}"><div class="ct-ngt">${ic(g.kind === 'warning' ? 'alert' : 'error')}<b>${esc(g.label)}</b>${tip(g.rejected ? 'O TikTok reprovou estes produtos. Corrija e envie de novo.' : g.kind === 'error' ? 'Produtos com erro não vão ao TikTok nem ao link de feed.' : 'Avisos não impedem o envio, mas o TikTok pode reprovar.')}</div>
+      <span class="small muted">${ctPlural(g.count, 'produto', 'produtos')} ${g.rejected ? 'reprovados pelo TikTok' : g.kind === 'error' ? 'com erro · não vão ao TikTok' : 'com aviso'}</span>
+      <button class="btn sm" data-fix="${esc(g.key)}" data-act="${g.action}">${ic(actLabel[g.action][1])}${actLabel[g.action][0]}</button></div>`).join('')}</div></section>` : '');
+  const priceCell = (d) => (d.sale_price != null ? `<s>${money(d.price, cur)}</s><b>${money(d.sale_price, cur)}</b>` : d.price != null ? `<b>${money(d.price, cur)}</b>` : '—');
+  const okChip = (p) => (p.valid ? (p.issues?.warnings?.length ? pill('warn', ctPlural(p.issues.warnings.length, 'aviso', 'avisos')) : pill('ok', 'válido')) : pill('err', 'com erro'));
+  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = CT_RV[k] || ['', k]; return `<span class="ct-rv"><i class="${c}"></i>${l}</span>${p.review_info?.eligible ? '<span class="ct-elig">pode anunciar</span>' : ''}`; };
+  const stockCell = (d) => (d.availability === 'out of stock' ? '<span class="err-t">Esgotado</span>' : CT_AVAIL.find((a) => a[0] === d.availability)?.[1] || 'Em estoque');
+  const counts = { '': cat.products, valid: cat.valid, invalid: cat.invalid, unsent: changes };
+  const activeIssue = st.issue ? groups.find((g) => g.key === st.issue) : null;
+  const productsTab = () => `${issuePanel()}
+    ${st.issue || st.skus ? `<div class="ct-active">${ic('search')}<span>Mostrando: <b>${st.issue ? esc(activeIssue?.label || 'produtos com esse problema') : `${ctPlural(st.skus.length, 'produto', 'produtos')} do conjunto`}</b></span>${activeIssue?.action === 'brand' ? `<button class="btn sm primary" data-act="brand" data-fix="${esc(st.issue)}">${ic('pencil')}Preencher marca de todos</button>` : ''}<button class="btn sm ghost" id="clrIssue">${ic('x')}Mostrar todos</button></div>` : ''}
+    <div class="toolbar ct-ptb">${seg('ctPf', [['', 'Todos'], ['valid', 'Válidos'], ['invalid', 'Com erro'], ...(!local ? [['unsent', 'Não enviados']] : [])].map(([k, l]) => [k, `${l} <small>${num(counts[k])}</small>`]), st.filter)}
+      <div class="search">${ic('search')}<input id="pq" placeholder="Buscar nome ou SKU" value="${esc(st.q)}"></div>
+      ${!local ? `<label class="ct-sel">${ic('shield')}TikTok:<select id="ctRv"><option value="">todos</option>${Object.entries(CT_RV).map(([k, [, l]]) => `<option value="${k}" ${st.review === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
+      <div class="push row">${seg('ctV', [['1', ic('painel')], ['0', ic('menu')]], st.grid ? '1' : '0')}<button class="btn primary" id="padd">${ic('plus')}Produto</button></div></div>
+    ${list.items.length ? (st.grid ? `<div class="ct-pgrid">${list.items.map((p) => { const d = p.data, [todo, btn] = ctTodo(p); return `<article class="ct-pc ${st.sel.includes(p.sku_id) ? 'sel' : ''}" data-edit="${esc(p.sku_id)}" tabindex="0">
+        <label class="ct-pck" data-stop><input type="checkbox" data-sku="${esc(p.sku_id)}" ${st.sel.includes(p.sku_id) ? 'checked' : ''} aria-label="Marcar"></label>
+        <div class="ct-pimg">${d.image_link ? `<img src="${esc(d.image_link)}" alt="" loading="lazy" data-err="remove">` : ''}${ic('image', 'lg')}</div>
+        <div class="ct-pb"><b>${esc(d.title || '(sem título)')}</b><span class="ct-price">${priceCell(d)}</span><span class="mono small faint">${esc(p.sku_id)}</span><div class="row">${okChip(p)}${local ? '' : rvCell(p)}</div>
+        ${btn || todo !== 'Tudo certo' ? `<span class="small ${btn ? 'err-t' : 'muted'}">${esc(todo)}</span>` : ''}</div></article>`; }).join('')}</div>`
+      : `<div class="ct-tblw"><table class="ct-t"><thead><tr><th><input type="checkbox" id="pall" aria-label="Marcar todos"></th><th>Produto</th><th>Preço</th><th>Estoque</th><th>Situação</th>${local ? '' : '<th>TikTok</th>'}<th>O que fazer</th></tr></thead><tbody>
+      ${list.items.map((p) => { const d = p.data, [todo, btn, act] = ctTodo(p); return `<tr class="${st.sel.includes(p.sku_id) ? 'sel' : ''}" data-row="${esc(p.sku_id)}"><td><input type="checkbox" data-sku="${esc(p.sku_id)}" ${st.sel.includes(p.sku_id) ? 'checked' : ''} aria-label="Marcar"></td>
+        <td><button class="ct-pn" data-edit="${esc(p.sku_id)}"><span class="ct-th">${d.image_link ? `<img src="${esc(d.image_link)}" alt="" loading="lazy" data-err="remove">` : ''}${ic('image')}</span><span><b>${esc(d.title || '(sem título)')}</b><small class="mono">${esc(p.sku_id)}<span>${d.brand ? esc(d.brand) : 'sem marca'}</span></small></span></button></td>
+        <td class="ct-price mono">${priceCell(d)}</td><td>${stockCell(d)}</td><td>${okChip(p)}</td>${local ? '' : `<td>${rvCell(p)}</td>`}
+        <td><div class="ct-todo"><span class="${btn ? '' : 'faint'}" title="${esc(todo)}">${esc(todo)}</span>${btn ? `<button class="btn sm" data-todo="${esc(p.sku_id)}" data-act="${act}">${btn}</button>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>`)
+      : `<div class="ct-tblw">${emptyState('package', st.q || st.filter || st.review || st.issue ? 'Nada com esse filtro' : 'Nenhum produto ainda', st.q || st.filter || st.review || st.issue ? 'Mude o filtro ou a busca.' : 'Importe a planilha ou o link de produtos da loja.', st.q || st.filter || st.review || st.issue ? '' : `<button class="btn primary" data-tab="importar">${ic('upload')}Importar produtos</button>`)}</div>`}
+    <div class="ct-pag"><span class="mono small faint">${list.total ? `${num(st.page * PAGE + 1)}–${num(Math.min(list.total, (st.page + 1) * PAGE))} de ${num(list.total)}` : '0 produtos'}</span>
+      ${pages > 1 ? `<div class="row"><button class="btn sm icon" id="pprev" ${st.page ? '' : 'disabled'} aria-label="Página anterior">${ic('back')}</button><span class="mono small">${st.page + 1} / ${pages}</span><button class="btn sm icon" id="pnext" ${st.page + 1 < pages ? '' : 'disabled'} aria-label="Próxima página">${ic('chevron')}</button></div>` : ''}</div>
+    <div class="ct-bulk" id="bulk" role="toolbar"><span class="ct-bn" id="bulkn"></span><span class="small muted">marcados</span>
+      ${!local ? `<button class="btn sm" id="pset">${ic('catalogos')}Criar conjunto</button>` : ''}<button class="btn sm" id="pfield">${ic('pencil')}Editar campo</button><button class="btn sm danger" id="pdel">${ic('trash')}Remover</button><button class="btn sm ghost icon" id="pnone" aria-label="Desmarcar">${ic('x')}</button></div>`;
+
+  /* ---- Conjuntos ---- */
+  const setsTab = () => `<div class="ct-sets">${sets.map((s) => { const skus = s.conditions?.conditions?.[0]?.values || []; return `<article class="ct-set" data-set="${esc(s.product_set_id)}">
+      <div class="ct-seth"><div class="ct-sthumbs" data-sthumbs="${esc(skus.slice(0, 4).join(','))}">${'<span></span>'.repeat(Math.min(4, Math.max(1, skus.length)))}</div><button class="btn sm ghost icon" data-setmenu="${esc(s.product_set_id)}" aria-label="Mais">${ic('menu')}</button></div>
+      <b>${esc(s.name)}</b><span class="small muted">${ctPlural(skus.length, 'produto', 'produtos')}</span><span class="ct-rule">${ic('search')}SKU é um de ${num(skus.length)}</span>
+      <div class="ct-setf"><button class="btn sm" data-copy="${esc(s.product_set_id)}">${ic('copy')}Copiar ID</button><button class="btn sm ghost" data-setview="${esc(s.product_set_id)}">${ic('eye')}Ver produtos</button></div></article>`; }).join('')}
+    <article class="ct-set new"><b class="ct-snh">${ic('plus')}Novo conjunto${tip('Conjunto de produtos é o grupo que o anúncio de catálogo mostra. Só existe em catálogo ligado a um Business Center.')}</b>
+      ${local ? `<p class="small muted">Ligue o catálogo ao TikTok na aba Publicar para criar conjuntos.</p><button class="btn" data-tab="publicar">${ic('upload')}Ir para Publicar</button>`
+      : `${field('Nome', '<input id="setName" autocomplete="off">')}<div class="ct-snsel">${st.sel.length ? `${ctPlural(st.sel.length, 'produto marcado', 'produtos marcados')}` : '<span class="faint">Marque os produtos na aba Produtos</span>'}</div>
+        <button class="btn primary" id="setCreate" ${st.sel.length ? '' : 'disabled'}>${ic('catalogos')}Criar no TikTok</button>`}</article></div>
+    ${sets.length ? '' : `<p class="small faint ct-hint">Nenhum conjunto ainda.</p>`}`;
+
+  /* ---- Importar ---- */
+  const lastRep = ROUTES.catalogos.lastReport?.id === id ? ROUTES.catalogos.lastReport : null;
+  const importTab = () => `<div class="ct-imp"><section class="ct-box"><h2>Importar produtos${tip('Colunas do TikTok (sku_id, title, price, image_link…) ou em português (código, nome, preço, imagem…). Preço pode vir como 199,90 · R$ 1.299,90 · 199.90 BRL.')}</h2>
+      <label class="ct-drop" id="drop" tabindex="0">${ic('upload', 'xl')}<b>Solte o arquivo aqui ou clique para escolher</b><span class="small faint">CSV, TSV, XML do Google Shopping ou JSON</span>
         <input type="file" id="pfile" accept=".csv,.tsv,.txt,.xml,.json,text/csv,text/xml" hidden></label>
-      <div class="or"><span>ou</span></div>
-      <div class="form" style="grid-template-columns:1fr"><label>Link (Google Planilhas aberto para leitura, CSV ou feed XML da loja)<input id="purl" type="url" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
-        <label>Modo<select id="pmode"><option value="upsert">Atualizar e acrescentar (pelo SKU)</option><option value="replace">Substituir o catálogo inteiro</option></select></label></div>
-      <div class="row" style="margin-top:14px"><button class="btn primary" id="pimport">${ic('upload')}Importar</button><a class="btn ghost" href="/api/catalogs/template.csv">${ic('download')}Planilha modelo</a></div>
-      <div id="report"></div></div>
-    <div class="side-note"><h3>Colunas aceitas</h3><p class="small muted">As do TikTok (sku_id, title, description, price, sale_price, link, image_link, brand, availability, google_product_category…) ou em português (código, nome, descrição, preço, preço promocional, url, imagem, marca, disponibilidade, categoria_google…).</p>
-      <h3>Preço</h3><p class="small muted">Pode vir como 199,90 · R$ 1.299,90 · 199.90 BRL.</p>
-      <h3>Categoria do Google</h3><p class="small muted">Quem vier sem categoria herda a do catálogo (aba Configurações)${cat.google_category ? `: <b>${esc(cat.google_category)}</b>` : ', que ainda não foi definida'}.</p></div></div>`;
+      <div class="ct-file" id="fcard" hidden></div>
+      <div class="ct-or"><span>ou cole um link</span></div>
+      ${field('Link da planilha ou do feed da loja', '<div class="ct-linkw"><input id="purl" type="url" autocomplete="off"><span class="ct-ltype" id="ltype" hidden></span></div>', 'Google Planilhas aberto para leitura, CSV ou feed XML da loja.')}
+      <div class="fld"><label>O que fazer com o que já existe</label><div class="ct-where ct-mode" role="radiogroup">
+        <button type="button" role="radio" class="on" aria-checked="true" data-mode="upsert"><b>Atualizar e acrescentar</b><small>Pelo SKU. Nada é apagado.</small><i></i></button>
+        <button type="button" role="radio" aria-checked="false" data-mode="replace"><b>Substituir tudo</b><small>Quem não está no arquivo sai.</small><i></i></button></div>
+        <div class="ct-warn" id="repWarn" hidden>${ic('alert')}<span>Os produtos que não estiverem no arquivo saem do catálogo (hoje são <b>${num(cat.products)}</b>).</span></div></div>
+      <div class="ct-impf"><button class="btn primary" id="pimport">${ic('upload')}Importar</button><a class="btn" href="/api/catalogs/template.csv?currency=${esc(cur)}">${ic('download')}Planilha modelo</a></div></section>
+    <section class="ct-box ct-rep" id="report">${lastRep ? repHtml(lastRep.r) : `<div class="ct-repe">${ic('file', 'lg')}<b>O relatório aparece aqui</b><span class="small muted">Linhas lidas, produtos salvos e o que precisa de correção.</span></div>`}</section></div>
+    <section class="ct-box ct-map" id="colmap" hidden></section>`;
+  function repHtml(rep) {
+    const pct = rep.saved ? Math.round((rep.valid / rep.saved) * 100) : 0;
+    return `<div class="ct-reph">${ic('check')}<b>Importação concluída</b><span class="small faint">${ctAgo(ROUTES.catalogos.lastReport?.at)}</span></div>
+      <div class="ct-repn">${ctRing([[rep.valid, 'ok'], [rep.invalid, 'err']], rep.saved, `${pct}%`, 84)}<dl><div><dt>Linhas</dt><dd>${num(rep.received)}</dd></div><div><dt>Salvos</dt><dd>${num(rep.saved)}</dd></div><div><dt>Válidos</dt><dd class="ok-t">${num(rep.valid)}</dd></div><div><dt>Com erro</dt><dd class="${rep.invalid ? 'err-t' : ''}">${num(rep.invalid)}</dd></div></dl></div>
+      <div class="ct-repc">${rep.duplicates.length ? `<span class="pill warn" title="${esc(rep.duplicates.slice(0, 30).join(', '))}"><i></i>${ctPlural(rep.duplicates.length, 'SKU repetido', 'SKUs repetidos')} · ficou a última linha</span>` : ''}${rep.ignored_columns.length ? `<span class="pill"><i></i>ignoradas: ${esc(rep.ignored_columns.slice(0, 6).join(', '))}</span>` : ''}</div>
+      ${rep.errors.length ? `<span class="ct-lbl">Erros por linha</span><ul class="ct-errs">${rep.errors.slice(0, 8).map((x) => `<li><span class="mono">linha ${x.line}</span><b class="mono">${esc(x.sku_id || '—')}</b><span>${esc(x.errors.join('; '))}</span></li>`).join('')}</ul>` : ''}
+      <div class="row">${rep.invalid ? `<button class="btn sm" data-goerr>${ic('search')}Ver os ${num(rep.invalid)} com erro</button>` : ''}<button class="btn sm ghost" data-goall>${ic('chevron')}Ver produtos</button></div>`;
+  }
 
-  const publishTab = () => `<div class="split"><div>
-      <h2>Pela API do TikTok</h2>
-      ${STATUS.tiktok ? `<p class="muted small">${local ? 'Liga este catálogo a um BC e envia os produtos válidos. Depois disso, "Enviar o que mudou" manda só o que foi alterado.' : `Ligado ao BC <b>${esc(bcName[cat.bc_id] || cat.bc_id)}</b>. ${cat.sent} de ${cat.valid} válido(s) já enviados.`}</p>
-        <div class="form">${local ? `<label>Business Center<select id="pushbc">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)}</option>`).join('')}</select></label>
-          <label>Catálogo do TikTok<input id="pushcat" placeholder="vazio = criar um novo no BC"></label>` : ''}</div>
-        <div class="row" style="margin-top:12px"><button class="btn primary" id="push" ${local && !conns.bcs.length ? 'disabled' : ''}>${ic('upload')}${local ? 'Ligar ao TikTok e enviar' : `Enviar o que mudou${cat.valid - cat.sent > 0 ? ` (${cat.valid - cat.sent})` : ''}`}</button>
-          ${!local ? `<button class="btn" id="feedApi">${ic('link')}Cadastrar o link de feed no TikTok</button>` : ''}</div>`
-      : '<p class="muted small">Disponível quando o app do TikTok estiver configurado. Até lá, use o link de feed ou a planilha.</p>'}
-      <hr><h2>Pelo link de feed</h2><p class="muted small">O TikTok relê o link sozinho todo dia: o que você mudar aqui chega lá no dia seguinte. Só produtos válidos entram.</p>
-      <div class="copybox"><span class="mono">${esc(cat.feed_url || '')}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
-      <ol class="steps-v"><li>No TikTok Ads Manager abra <b>Ferramentas → Catálogos</b>.</li><li>Crie um catálogo de e-commerce em <b>${esc(cur)}</b> (ou abra o que já existe).</li>
-        <li><b>Adicionar produtos → Feed de dados</b>: cole o link e escolha atualização <b>diária</b>.</li></ol>
-      <hr><h2>Pela planilha</h2><p class="muted small">No Catalog Manager, <b>Adicionar produtos → Planilha</b> com este arquivo.</p>
-      <a class="btn" href="/api/catalogs/${enc}/export.csv">${ic('download')}Baixar planilha TikTok</a></div>
-    <div class="side-note"><h3>Resumo</h3><ul class="facts"><li><span>Válidos</span><b>${num(cat.valid)}</b></li><li><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></li>
-      ${!local ? `<li><span>Enviados pela API</span><b>${num(cat.sent)}</b></li><li><span>Aprovados</span><b class="ok-t">${num(rs?.approved || 0)}</b></li>` : ''}<li><span>Moeda</span><b>${esc(cur)}</b></li></ul>
-      ${(rs?.uploads || []).filter((u) => u.status || u.error).map((u) => `<p class="small muted">Último envio: ${u.error ? `<span class="err-t">${esc(u.error)}</span>` : `${esc(u.status || '')} · ${u.added ?? 0} novo(s), ${u.updated ?? 0} atualizado(s)${u.errors ? `, <span class="err-t">${u.errors} erro(s)</span>` : ''}${u.warnings ? `, ${u.warnings} aviso(s)` : ''}`}</p>`).join('')}</div></div>`;
+  /* ---- Publicar ---- */
+  const up = (rs?.uploads || []).filter((u) => u.status || u.error).slice(-1)[0];
+  const publishTab = () => `<div class="ct-pnums"><div><span>Válidos</span><b>${num(cat.valid)}</b></div><div><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></div>${!local ? `<div><span>Enviados pela API</span><b>${num(cat.sent)}</b></div><div><span>Aprovados</span><b class="ok-t">${num(rs?.approved || 0)}</b></div>` : ''}<div><span>Moeda</span><b>${esc(cur)}</b></div></div>
+    ${local ? `<section class="ct-box ct-link"><div><span class="ct-lbl">Catálogo só no console</span><b>Ligar ao TikTok e enviar</b></div>
+      ${STATUS.tiktok && conns.bcs.length ? `${field('Business Center', `<select id="pushbc">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)}</option>`).join('')}</select>`)}
+        ${field('Catálogo no TikTok', `${seg('pushmode', [['new', 'Criar um novo'], ['old', 'Usar um existente']], 'new')}<input id="pushcat" class="mono" hidden aria-label="ID do catálogo no TikTok">`, 'Use um existente se o catálogo já foi criado no TikTok Ads Manager.')}
+        <button class="btn primary" id="push" ${cat.valid ? '' : 'disabled'}>${ic('upload')}Ligar e enviar ${num(cat.valid)}</button>`
+      : `<p class="small muted">${STATUS.tiktok ? 'Conecte um login do TikTok com Business Center em Conexões.' : 'Disponível quando o app do TikTok estiver configurado. Até lá, use o link de feed ou a planilha.'}</p>`}</section>` : ''}
+    <div class="ct-pub">${!local ? `<section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('upload')}</span><b>Pela API</b>${tip('Envio direto para o catálogo no Business Center. Depois do primeiro envio, manda só o que mudou.')}</div>
+        ${pill('ok', `ligado ao ${esc(bcName[cat.bc_id] || 'BC')}`)}
+        <div class="ct-pring">${ctRing([[cat.sent, 'ok']], Math.max(1, cat.valid), `${cat.valid ? Math.round((cat.sent / cat.valid) * 100) : 0}%`, 72)}<span><b class="mono">${num(cat.sent)}</b> de <b class="mono">${num(cat.valid)}</b> válidos já estão no TikTok<small>${changes ? `${ctPlural(changes, 'mudança esperando', 'mudanças esperando')} envio` : 'nada esperando envio'}</small></span></div>
+        ${up ? `<div class="ct-last"><span class="ct-lbl">Último envio</span>${up.error ? `<span class="err-t small">Não conseguimos ler o resultado deste envio.${tip(up.error)}</span>` : `<span class="small"><span class="ok-t">${esc(up.status === 'SUCCESS' || up.status === 'success' ? 'concluído' : (up.status || '').toLowerCase())}</span> · ${num(up.added ?? 0)} novos · ${num(up.updated ?? 0)} atualizados · ${num(up.errors ?? 0)} erros${up.warnings ? ` · ${num(up.warnings)} avisos` : ''}</span>`}</div>` : ''}
+        <div class="ct-pbf">${STATUS.tiktok ? `<button class="btn primary" id="push">${ic('upload')}Enviar o que mudou${changes ? ` (${num(changes)})` : ''}</button><button class="btn" id="feedApi">${ic('link')}Cadastrar o link de feed no TikTok</button>` : '<p class="small muted">Disponível quando o app do TikTok estiver configurado.</p>'}</div></section>` : ''}
+      <section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('link')}</span><b>Pelo link de feed</b>${tip('O TikTok relê o link sozinho todo dia: o que você mudar aqui chega lá no dia seguinte. Só produtos válidos entram.')}</div>
+        <span class="pill"><i></i>relido todo dia</span>
+        <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm primary" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
+        <ol class="ct-psteps"><li><i>1</i>Abra Ferramentas → Catálogos no TikTok Ads Manager</li><li><i>2</i>Crie ou abra um catálogo de e-commerce em ${esc(cur)}</li><li><i>3</i>Adicionar produtos → Feed de dados: cole o link e escolha diária</li></ol>
+        <span class="small faint ct-pbf">${ic('clock')}só válidos entram</span></section>
+      <section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('file')}</span><b>Pela planilha</b>${tip('Bom para mandar uma vez, sem conectar o BC.')}</div>
+        <span class="pill"><i></i>envio manual</span>
+        <div class="ct-fileb"><span class="ct-csv">CSV</span><div><b>${esc(cat.name.toLowerCase().replace(/[^\w]+/g, '-'))}-tiktok.csv</b><small class="mono">${ctPlural(cat.valid, 'produto', 'produtos')} · modelo do TikTok</small></div></div>
+        <p class="small muted">No Catalog Manager, use <b>Adicionar produtos → Planilha</b> com este arquivo.</p>
+        <a class="btn ct-pbtn" href="/api/catalogs/${enc}/export.csv">${ic('download')}Baixar planilha TikTok</a></section></div>`;
 
-  const configTab = () => `<div class="split"><div>
-      <h2>Catálogo</h2><div class="form" style="grid-template-columns:2fr 1fr 1fr"><label>Nome<input id="ename" value="${esc(cat.name)}"></label><label>Moeda<input id="ecur" value="${esc(cur)}"></label><label>País<input id="ereg" value="${esc(cat.region || 'BR')}"></label></div>
-      <h2 style="margin-top:26px">Categoria do Google</h2>
-      <p class="muted small">O TikTok usa a categoria para entender o produto e entregar melhor o anúncio. Produtos sem categoria própria herdam esta (no envio pela API, no feed e na planilha).</p>
-      <div class="form" style="grid-template-columns:1fr"><label>Categoria padrão<select id="egcat"><option value="">— sem categoria padrão —</option></select>
-        <span class="small faint" id="egpath">${cat.google_category ? esc(cat.google_category) : ''}</span></label>
-        <label>Ou outra (número ou caminho em inglês da lista do Google)<input id="egfree" placeholder="ex.: 5598 ou Apparel & Accessories > Clothing > Outerwear"></label></div>
-      <div class="row" style="margin-top:14px"><button class="btn primary" id="esavecat">${ic('check')}Salvar</button></div></div>
-    <div class="side-note danger-zone"><h3>Zona de cuidado</h3>
-      <p class="small muted">Trocar o link do feed faz o link antigo parar de funcionar: troque também no TikTok.</p><button class="btn sm" id="rotate">${ic('refresh')}Trocar link do feed</button>
-      <p class="small muted" style="margin-top:18px">Remover apaga o catálogo e os ${cat.products} produto(s) só do console. No TikTok nada muda.</p><button class="btn sm danger" id="delCat">${ic('trash')}Remover catálogo</button></div></div>`;
+  /* ---- Configurações ---- */
+  const configTab = () => `<div class="ct-cfg"><section class="ct-box"><h2>Catálogo</h2>
+      ${field('Nome', `<input id="ename" value="${esc(cat.name)}">`)}
+      <div class="ct-two2">${field('Moeda', `${seg('ecur', [...CT_CUR, ...(CT_CUR.includes(cur) ? [] : [cur])].map((c) => [c, c]), cur)}`)}
+        ${field('País', `<select id="ereg">${CT_COUNTRIES.map(([c, n]) => `<option value="${c}" ${cat.region === c ? 'selected' : ''}>${c} · ${n}</option>`).join('')}${CT_COUNTRIES.some((c) => c[0] === cat.region) ? '' : `<option value="${esc(cat.region || '')}" selected>${esc(cat.region || '')}</option>`}</select>`)}</div>
+      <div class="fld"><label>Categoria padrão do Google${tip('Produtos sem categoria própria herdam esta, no envio pela API, no feed e na planilha. Ajuda o TikTok a entregar melhor.')}</label>
+        <div class="ct-gcard" id="gcard"></div><input id="egcat" type="hidden" value="${esc(cat.google_category || '')}">
+        <span class="small faint ct-gcnt">${ic('package')}<b class="mono">${num(cnt.inherit_category ?? 0)}</b> produtos usam esta categoria · ${num(cat.products - (cnt.inherit_category ?? 0))} têm a própria</span></div>
+      <div class="ct-cfgf"><button class="btn primary" id="esave">${ic('check')}Salvar</button>${!local ? `<span class="small warn-t" id="gwarn" hidden>${ic('alert')}Mudou a categoria? Envie de novo para o TikTok receber.</span>` : ''}</div></section>
+    <section class="ct-box ct-danger"><h2>${ic('alert')}Zona de cuidado</h2>
+      <div class="ct-dz"><div><b>Trocar link do feed${tip('O link antigo para de funcionar na hora. Troque também no TikTok.')}</b><small>use se o link vazou</small></div><button class="btn sm" id="rotate">${ic('refresh')}Trocar</button></div>
+      <div class="ct-dz"><div><b>Remover catálogo${tip('Apaga o catálogo e os produtos só do Kardume. No TikTok nada muda.')}</b><small>${ctPlural(cat.products, 'produto', 'produtos')}, só daqui</small></div><button class="btn sm danger" id="delCat">${ic('trash')}Remover</button></div>
+      <div class="ct-delbox" id="delBox" hidden>${field(`Para confirmar, digite <b class="mono">${esc(cat.name)}</b>`, '<input id="delName" autocomplete="off">')}<div class="row"><button class="btn sm ghost" id="delNo">Cancelar</button><button class="btn sm danger" id="delYes" disabled>Remover de vez</button></div></div></section></div>`;
 
-  const body = { produtos: productsTab, importar: importTab, publicar: publishTab, config: configTab }[st.tab] || productsTab;
-  view().innerHTML = `<div class="head"><a class="eyebrow link" href="#catalogos">${ic('back')}Catálogos</a><h1>${esc(cat.name)}</h1>
-      <span class="sub">${local ? '<span class="tag">só no console</span>' : `<span class="tag info">TikTok</span> ${esc(bcName[cat.bc_id] || cat.bc_id)}`} · <span class="mono">${esc(cat.catalog_id)}</span>${cat.google_category ? ` · <span title="categoria do Google padrão">${esc(cat.google_category.split(' > ').pop())}</span>` : ''}</span>
-      <div class="push"><button class="btn" data-copy="${esc(cat.feed_url || '')}">${ic('link')}Copiar link do feed</button><a class="btn" href="/api/catalogs/${enc}/export.csv">${ic('download')}Planilha</a></div></div>
-    <div class="kpis">${kpi('package', 'Produtos', num(cat.products))}${kpi('check', 'Válidos', num(cat.valid), cat.valid ? 'ok' : '', cat.products ? `${Math.round((cat.valid / cat.products) * 100)}% do catálogo` : '')}
-      ${kpi('alert', 'Com erro', num(cat.invalid), cat.invalid ? 'err' : '', cat.invalid ? 'corrija ou remova' : 'nenhum')}
-      ${local ? kpi('link', 'Feed', 'ativo', '', 'o TikTok relê todo dia') : kpi('shield', 'Aprovados no TikTok', num(rs?.approved || 0), rs?.approved ? 'ok' : '', rs ? `${num(rs.processing || 0)} em análise · ${num(rs.rejected || 0)} reprovado(s)` : 'ainda não conferido')}</div>
-    <nav class="tabs" role="tablist">${TABS.map(([k, l, i]) => `<button role="tab" class="${st.tab === k ? 'on' : ''}" data-tab="${k}">${ic(i)}${l}${k === 'produtos' ? `<span class="count">${num(cat.products)}</span>` : ''}</button>`).join('')}</nav>
-    <div class="card tabbody">${body()}</div>`;
+  const body = { produtos: productsTab, conjuntos: setsTab, importar: importTab, publicar: publishTab, config: configTab }[st.tab] || productsTab;
+  view().innerHTML = `${top}<div class="ct-tabbody">${body()}</div>`;
 
-  /* ---- ações ---- */
+  /* ---- ações comuns ---- */
   const again = () => catalogPage(id);
-  $$('[data-tab]').forEach((b) => (b.onclick = () => { st.tab = b.dataset.tab; again().then(() => $('.tabbody')?.classList.add('swap')); }));
-  $$('[data-copy]').forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
+  $$('[data-tab]').forEach((b) => (b.onclick = () => { st.tab = b.dataset.tab; again(); }));
+  $$('[data-copy]').forEach((el) => (el.onclick = (e) => { e.stopPropagation(); copy(el.dataset.copy); }));
+  $$('[data-rv]').forEach((b) => (b.onclick = () => { st.review = st.review === b.dataset.rv ? '' : b.dataset.rv; st.tab = 'produtos'; st.page = 0; again(); }));
+  $$('[data-f2]').forEach((b) => (b.onclick = () => { st.filter = st.filter === b.dataset.f2 ? '' : b.dataset.f2; st.issue = ''; st.skus = null; st.tab = 'produtos'; st.page = 0; again(); }));
+  const doPush = async (body2 = {}) => { const r = await api('POST', `/api/catalogs/${enc}/push`, body2); toast(`${ctPlural(r.sent, 'produto enviado', 'produtos enviados')} ao TikTok`); return r; };
+  $('#pushTop') && ($('#pushTop').onclick = (e) => run(e.currentTarget, async () => { await doPush(); again(); }));
+  const doReview = async () => { const r = await api('POST', `/api/catalogs/${enc}/review`); AR[id] = Date.now(); toast(`${r.approved} aprovados, ${r.processing} em análise, ${r.rejected} reprovados`); again(); };
+  $('#review2') && ($('#review2').onclick = (e) => run(e.currentTarget, doReview));
+  $('#ctMore').onclick = async (e) => {
+    const k = await ctMenu(e.currentTarget, [['feed', 'link', 'Copiar link do feed'], ['csv', 'download', 'Baixar planilha TikTok'], ['rotate', 'refresh', 'Trocar link do feed'], ['del', 'trash', 'Remover catálogo', true]]);
+    if (k === 'feed') copy(cat.feed_url || '');
+    if (k === 'csv') location.href = `/api/catalogs/${enc}/export.csv`;
+    if (k === 'rotate' || k === 'del') { st.tab = 'config'; await again(); if (k === 'del') $('#delCat')?.click(); else $('#rotate')?.click(); }
+  };
 
+  /* ---- Produtos ---- */
   if (st.tab === 'produtos') {
-    $$('[data-f]').forEach((b) => (b.onclick = () => { st.filter = b.dataset.f; st.page = 0; again(); }));
-    $$('[data-rv]').forEach((b) => (b.onclick = () => { st.review = b.dataset.rv; st.page = 0; again(); }));
-    $$('[data-v]').forEach((b) => (b.onclick = () => { st.grid = b.dataset.v === '1'; again(); }));
+    $('#ctPf').addEventListener('change', () => { st.filter = segValue($('#ctPf')); st.page = 0; again(); });
+    $('#ctV').addEventListener('change', () => { st.grid = segValue($('#ctV')) === '1'; again(); });
+    $('#ctRv') && ($('#ctRv').onchange = (e) => { st.review = e.target.value; st.page = 0; again(); });
     $('#pq').onchange = (e) => { st.q = e.target.value.trim(); st.page = 0; again(); };
+    $('#clrIssue') && ($('#clrIssue').onclick = () => { st.issue = ''; st.skus = null; st.page = 0; again(); });
     $('#pprev') && ($('#pprev').onclick = () => { st.page--; again(); });
     $('#pnext') && ($('#pnext').onclick = () => { st.page++; again(); });
-    const marked = () => $$('[data-sku]').filter((c) => c.checked).map((c) => c.dataset.sku);
-    const bulk = () => { const n = marked().length; $('#bulk').classList.toggle('on', n > 0); $('#bulkn').textContent = `${n} marcado(s)`; $$('.pcard').forEach((c) => c.classList.toggle('sel', !!$('[data-sku]', c)?.checked)); };
-    $$('[data-sku]').forEach((c) => (c.onchange = bulk));
-    $('#pall') && ($('#pall').onchange = (e) => { $$('[data-sku]').forEach((c) => (c.checked = e.target.checked)); bulk(); });
-    $('#pnone').onclick = () => { $$('[data-sku]').forEach((c) => (c.checked = false)); bulk(); };
-    $('#pdel').onclick = (e) => { const s = marked(); confirm(`Remover ${s.length} produto(s)?`) && run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/products/delete`, { sku_ids: s }); toast('Produtos removidos'); again(); }); };
-    $('#pset') && ($('#pset').onclick = (e) => run(e.target, async () => {
-      const s = marked(); if (!$('#psname').value.trim()) throw new Error('dê um nome ao conjunto');
-      await api('POST', `/api/catalogs/${enc}/sets`, { name: $('#psname').value.trim(), sku_ids: s }); toast('Conjunto criado'); again();
+    const bulk = () => {
+      const n = st.sel.length; $('#bulk').classList.toggle('on', n > 0); $('#bulkn').textContent = num(n);
+      $$('[data-sku]').forEach((c) => { c.checked = st.sel.includes(c.dataset.sku); c.closest('tr, .ct-pc')?.classList.toggle('sel', c.checked); });
+      if ($('#pall')) { const all = $$('[data-sku]'); $('#pall').checked = all.length && all.every((c) => c.checked); }
+    };
+    $$('[data-sku]').forEach((c) => (c.onchange = () => { st.sel = c.checked ? [...new Set([...st.sel, c.dataset.sku])] : st.sel.filter((x) => x !== c.dataset.sku); bulk(); }));
+    $('#pall') && ($('#pall').onchange = (e) => { const page = $$('[data-sku]').map((c) => c.dataset.sku); st.sel = e.target.checked ? [...new Set([...st.sel, ...page])] : st.sel.filter((x) => !page.includes(x)); bulk(); });
+    $('#pnone').onclick = () => { st.sel = []; bulk(); };
+    bulk();
+    $('#pdel').onclick = async (e) => {
+      const b = e.currentTarget, s = [...st.sel];
+      if (!(await confirmBox(`Remover ${ctPlural(s.length, 'produto', 'produtos')}?`, 'Eles saem do catálogo no Kardume e do link de feed. Para tirar do TikTok, envie de novo depois.', 'Remover', true))) return;
+      run(b, async () => { await api('POST', `/api/catalogs/${enc}/products/delete`, { sku_ids: s }); st.sel = []; toast('Produtos removidos'); again(); });
+    };
+    $('#pset') && ($('#pset').onclick = () => { st.tab = 'conjuntos'; again().then(() => $('#setName')?.focus()); });
+    $('#pfield').onclick = () => bulkEdit([...st.sel]);
+    $$('[data-fix]').forEach((b) => (b.onclick = () => {
+      if (b.dataset.act === 'brand') return bulkBrand(b.dataset.fix);
+      st.issue = b.dataset.fix; st.skus = null; st.filter = ''; st.review = ''; st.page = 0; again();
     }));
-    const doReview = async () => { const r = await api('POST', `/api/catalogs/${enc}/review`); AR[id] = Date.now(); toast(`${r.approved} aprovado(s), ${r.processing} em análise, ${r.rejected} reprovado(s)`); again(); };
-    $('#review2') && ($('#review2').onclick = (e) => run(e.target, doReview));
+    $$('[data-todo]').forEach((b) => (b.onclick = () => {
+      const p = list.items.find((x) => x.sku_id === b.dataset.todo);
+      if (b.dataset.act === 'brand') return bulkBrand(null, [p.sku_id]);
+      productEditor(p, b.dataset.act === 'photo' || /foto/i.test(b.textContent) ? 'photo' : '');
+    }));
     $('#padd').onclick = () => productEditor(null);
     $$('[data-edit]').forEach((a) => {
       const openIt = (ev) => { if (ev.target.closest('[data-stop]')) return; ev.preventDefault(); productEditor(list.items.find((x) => x.sku_id === a.dataset.edit)); };
       a.onclick = openIt; a.onkeydown = (ev) => ev.key === 'Enter' && openIt(ev);
     });
   }
+
+  /* ---- Conjuntos ---- */
+  if (st.tab === 'conjuntos') {
+    $$('[data-sthumbs]').forEach(async (box) => {
+      if (!box.dataset.sthumbs) return;
+      const r = await api('GET', `/api/catalogs/${enc}/products?limit=4&skus=${encodeURIComponent(box.dataset.sthumbs)}`).catch(() => null);
+      if (r) box.innerHTML = r.items.map((p) => `<span>${p.data.image_link ? `<img src="${esc(p.data.image_link)}" alt="" data-err="remove">` : ''}</span>`).join('') || '<span></span>';
+    });
+    $$('[data-setview]').forEach((b) => (b.onclick = () => { const s = sets.find((x) => x.product_set_id === b.dataset.setview); st.skus = s.conditions?.conditions?.[0]?.values || []; st.issue = ''; st.tab = 'produtos'; st.page = 0; again(); }));
+    $$('[data-setmenu]').forEach((b) => (b.onclick = async () => {
+      const s = sets.find((x) => x.product_set_id === b.dataset.setmenu);
+      const k = await ctMenu(b, [['ren', 'pencil', 'Renomear'], ['del', 'trash', 'Apagar conjunto', true]]);
+      if (k === 'ren') modal('Renomear conjunto', field('Nome', `<input id="setRen" value="${esc(s.name)}">`), `<button class="btn primary" id="setRenOk">${ic('check')}Salvar</button>`, (m) => {
+        $('#setRen', m).focus();
+        $('#setRenOk', m).onclick = (e) => run(e.target, async () => { await api('PATCH', `/api/catalogs/${enc}/sets/${encodeURIComponent(s.product_set_id)}`, { name: $('#setRen', m).value.trim() }); m.close(); toast('Conjunto renomeado'); again(); });
+      });
+      if (k === 'del' && await confirmBox(`Apagar o conjunto "${esc(s.name)}"?`, 'Ele sai do TikTok também. Anúncios que usam este conjunto deixam de mostrar os produtos dele. Os produtos continuam no catálogo.', 'Apagar', true)) {
+        run(b, async () => { await api('DELETE', `/api/catalogs/${enc}/sets/${encodeURIComponent(s.product_set_id)}`); toast('Conjunto apagado'); again(); });
+      }
+    }));
+    $('#setCreate') && ($('#setCreate').onclick = (e) => run(e.currentTarget, async () => {
+      const name = $('#setName').value.trim(); if (!name) throw new Error('dê um nome ao conjunto');
+      await api('POST', `/api/catalogs/${enc}/sets`, { name, sku_ids: st.sel }); st.sel = []; toast('Conjunto criado no TikTok'); again();
+    }));
+  }
+
+  /* ---- Importar ---- */
   if (st.tab === 'importar') {
     const drop = $('#drop'), file = $('#pfile');
-    const pick = () => { $('#fname').textContent = file.files[0] ? `Escolhido: ${file.files[0].name}` : ''; drop.classList.toggle('has', !!file.files[0]); };
+    let mode = 'upsert', lines = 0;
+    const mapCols = async (headers) => {
+      const box = $('#colmap'); if (!headers.length) { box.hidden = true; return []; }
+      const cols = await api('POST', '/api/catalogs/columns', { headers });
+      box.hidden = false;
+      box.innerHTML = `<div class="ct-maph"><h2>Como lemos o seu arquivo${tip('Cada coluna do arquivo e o campo do TikTok que ela preenche. Colunas ignoradas não entram.')}</h2><span class="small faint">coluna do arquivo → campo do TikTok</span></div>
+        <div class="ct-mapg">${cols.map((c) => `<div class="${c.field ? 'ok' : 'off'}"><span class="mono">${esc(c.header)}</span>${ic('chevron')}<b>${c.field ? esc(CT_FIELD[c.field]?.[0] || MEDIA_FIELDS[c.field]?.[1] || c.field) : 'ignorada'}</b>${ic(c.field ? 'check' : 'x')}</div>`).join('')}</div>`;
+      return cols;
+    };
+    const pick = async () => {
+      const f = file.files[0]; drop.hidden = !!f; $('#fcard').hidden = !f; if (!f) return;
+      let headers = [];
+      if (!/\.(xml|json)$/i.test(f.name) && f.size < 60 * MB) {
+        const txt = await f.text(); const rows = txt.split(/\r?\n/).filter((l) => l.trim()); lines = Math.max(0, rows.length - 1);
+        const h = rows[0] || ''; const sep = [';', '\t', ','].sort((a, b) => h.split(b).length - h.split(a).length)[0];
+        headers = h.split(sep).map((x) => x.replace(/^"|"$/g, '').trim()).filter(Boolean);
+      }
+      const cols = await mapCols(headers);
+      const okN = cols.filter((c) => c.field).length, offN = cols.length - okN;
+      $('#fcard').innerHTML = `<span class="ct-csv">${esc((f.name.split('.').pop() || '').toUpperCase().slice(0, 4))}</span><div><b>${esc(f.name)}</b><small class="mono">${fmtBytes(f.size)}${lines ? ` · ${ctPlural(lines, 'linha', 'linhas')}` : ''}${cols.length ? ` · ${cols.length} colunas` : ''}</small>
+        ${cols.length ? `<div class="row">${pill('ok', `${okN} ${okN === 1 ? 'coluna reconhecida' : 'colunas reconhecidas'}`)}${offN ? pill('warn', `${offN} ${offN === 1 ? 'ignorada' : 'ignoradas'}`) : ''}</div>` : ''}</div><button class="btn sm ghost" id="fswap">${ic('refresh')}Trocar</button>`;
+      $('#fswap').onclick = () => file.click();
+      $('#pimport').innerHTML = `${ic('upload')}Importar${lines ? ` ${ctPlural(lines, 'linha', 'linhas')}` : ''}`;
+    };
     file.onchange = pick;
+    drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } };
     drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
     drop.ondragleave = () => drop.classList.remove('over');
     drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); file.files = e.dataTransfer.files; pick(); };
-    $('#pimport').onclick = (e) => run(e.target, async () => {
-      const mode = $('#pmode').value, url = $('#purl').value.trim(), f = file.files[0];
+    $('#purl').oninput = (e) => { const u = e.target.value.trim(); const t = /docs\.google\.com\/spreadsheets/.test(u) ? 'Google Planilhas' : /\.xml(\?|$)|feed/i.test(u) ? 'Feed XML' : /\.csv(\?|$)/i.test(u) ? 'CSV' : ''; $('#ltype').hidden = !t; $('#ltype').textContent = t; };
+    $$('[data-mode]').forEach((b) => (b.onclick = () => { mode = b.dataset.mode; $$('[data-mode]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); $('#repWarn').hidden = mode !== 'replace' || !cat.products; }));
+    $('#pimport').onclick = (e) => run(e.currentTarget, async () => {
+      const url = $('#purl').value.trim(), f = file.files[0];
       if (!f && !url) throw new Error('escolha o arquivo ou cole o link');
-      if (mode === 'replace' && !confirm('Substituir: os produtos que não estiverem no arquivo serão removidos. Continuar?')) return;
+      if (mode === 'replace' && cat.products && !(await confirmBox('Substituir o catálogo inteiro?', `Os produtos que não estiverem no arquivo saem do catálogo (hoje são ${num(cat.products)}).`, 'Substituir', true))) return;
       let r;
       if (url) r = await api('POST', `/api/catalogs/${enc}/products`, { url, mode });
       else {
         const parts = splitCsv(await f.text(), f.name);
-        r = null;
         for (let i = 0; i < parts.length; i++) {
           const x = await api('POST', `/api/catalogs/${enc}/products`, { text: parts[i], filename: f.name, mode: i === 0 ? mode : 'upsert' });
           r = r ? { ...x, received: r.received + x.received, saved: r.saved + x.saved, valid: r.valid + x.valid, invalid: r.invalid + x.invalid, errors: [...r.errors, ...x.errors].slice(0, 100), duplicates: [...r.duplicates, ...x.duplicates], ignored_columns: [...new Set([...r.ignored_columns, ...x.ignored_columns])] } : x;
         }
       }
-      ROUTES.catalogos.lastReport = r;
-      toast(`${r.valid} válidos, ${r.invalid} com erro`); again();
+      ROUTES.catalogos.lastReport = { id, r, at: new Date().toISOString() };
+      toast(`${num(r.valid)} válidos, ${num(r.invalid)} com erro`); again();
     });
-    const rep = ROUTES.catalogos.lastReport;
-    if (rep) {
-      ROUTES.catalogos.lastReport = null;
-      $('#report').innerHTML = `<div class="banner ${rep.invalid ? '' : 'info'}" style="margin-top:16px"><b>Importação:</b> ${rep.received} linha(s), ${rep.saved} produto(s) salvos: <span class="ok-t">${rep.valid} válidos</span>, <span class="${rep.invalid ? 'err-t' : ''}">${rep.invalid} com erro</span>.
-        ${rep.duplicates.length ? `<br>SKU repetido no arquivo (ficou a última linha): ${esc(rep.duplicates.slice(0, 10).join(', '))}${rep.duplicates.length > 10 ? '…' : ''}` : ''}
-        ${rep.ignored_columns.length ? `<br>Colunas ignoradas: ${esc(rep.ignored_columns.join(', '))}` : ''}
-        ${rep.errors.length ? `<ul class="small" style="margin:6px 0 0;padding-left:18px">${rep.errors.slice(0, 15).map((x) => `<li>linha ${x.line}${x.sku_id ? ` (${esc(x.sku_id)})` : ''}: ${esc(x.errors.join('; '))}</li>`).join('')}</ul>` : ''}
-        <div class="row" style="margin-top:8px"><button class="btn sm" data-tab="produtos">Ver produtos</button></div></div>`;
-      $$('#report [data-tab]').forEach((b) => (b.onclick = () => { st.tab = 'produtos'; st.filter = rep.invalid ? 'invalid' : ''; again(); }));
-    }
+    const goRep = () => {
+      $('[data-goerr]')?.addEventListener('click', () => { st.tab = 'produtos'; st.filter = 'invalid'; st.issue = ''; st.page = 0; again(); });
+      $('[data-goall]')?.addEventListener('click', () => { st.tab = 'produtos'; st.filter = ''; st.page = 0; again(); });
+    };
+    goRep();
   }
+
+  /* ---- Publicar ---- */
   if (st.tab === 'publicar') {
-    $('#push') && ($('#push').onclick = (e) => run(e.target, async () => {
-      const r = await api('POST', `/api/catalogs/${enc}/push`, local ? { bc_id: $('#pushbc').value, tiktok_catalog_id: $('#pushcat').value.trim() || undefined } : {});
-      toast(`${r.sent} produto(s) enviados ao TikTok`); st.tab = 'produtos';
-      if (r.catalog_id !== id) { st.open = r.catalog_id; location.hash = `#catalogos/${encodeURIComponent(r.catalog_id)}`; } else again();
+    $('#pushmode')?.addEventListener('change', () => { $('#pushcat').hidden = segValue($('#pushmode')) !== 'old'; if (!$('#pushcat').hidden) $('#pushcat').focus(); });
+    $('#push') && ($('#push').onclick = (e) => run(e.currentTarget, async () => {
+      const old = local && segValue($('#pushmode')) === 'old';
+      if (old && !$('#pushcat').value.trim()) throw new Error('informe o ID do catálogo no TikTok');
+      const r = await doPush(local ? { bc_id: $('#pushbc').value, tiktok_catalog_id: old ? $('#pushcat').value.trim() : undefined } : {});
+      st.tab = 'produtos';
+      if (r.catalog_id && r.catalog_id !== id) { st.open = r.catalog_id; location.hash = `#catalogos/${encodeURIComponent(r.catalog_id)}`; } else again();
     }));
-    $('#feedApi') && ($('#feedApi').onclick = (e) => run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/feed`, {}); toast('Feed cadastrado no TikTok (relê todo dia)'); }));
+    $('#feedApi') && ($('#feedApi').onclick = (e) => run(e.currentTarget, async () => { await api('POST', `/api/catalogs/${enc}/feed`, {}); toast('Link de feed cadastrado no TikTok (relê todo dia)'); }));
   }
+
+  /* ---- Configurações ---- */
   if (st.tab === 'config') {
-    googleCats().then((cats) => {
-      const sel = $('#egcat'); if (!sel) return;
-      const curPath = cat.google_category || '';
-      sel.innerHTML += cats.map((c) => `<option value="${c.id}" ${c.path === curPath ? 'selected' : ''}>${esc(c.label)} · ${c.id}</option>`).join('');
-      if (curPath && !cats.some((c) => c.path === curPath)) $('#egfree').value = curPath;
-      sel.onchange = () => { $('#egpath').textContent = cats.find((c) => String(c.id) === sel.value)?.path || ''; };
-    });
-    $('#esavecat').onclick = (e) => run(e.target, async () => {
-      const google = $('#egfree').value.trim() || $('#egcat').value;
-      const before = cat.google_category || '';
-      const r = await api('PATCH', `/api/catalogs/${enc}`, { name: $('#ename').value.trim(), currency: $('#ecur').value.trim(), region: $('#ereg').value.trim(), google_category: google });
-      toast(r.google_category !== (before || null) && !local && r.sent < r.valid ? 'Salvo. Envie de novo pela aba "Publicar" para o TikTok receber a categoria.' : 'Salvo', 5000);
+    const before = cat.google_category || '';
+    const paintG = () => {
+      const v = $('#egcat').value, c = cats.find((x) => x.path === v);
+      $('#gcard').innerHTML = v ? `<span class="ct-gi">${ic('catalogos')}</span><div><b>${esc(c?.label || v.split(' > ').pop())}</b><small>${esc(v.split(' > ').join(' › '))}</small></div>${c ? `<span class="mono small faint">${c.id}</span>` : ''}<button class="btn sm" id="gswap">${ic('search')}Trocar</button>`
+        : `<span class="ct-gi">${ic('catalogos')}</span><div><b>Sem categoria padrão</b><small>Escolha a categoria que mais combina com a loja</small></div><button class="btn sm" id="gswap">${ic('search')}Escolher</button>`;
+      $('#gwarn') && ($('#gwarn').hidden = v === before);
+      $('#gswap').onclick = () => gcatPicker(cats, v, { inherit: false }).then((p) => { if (p != null) { $('#egcat').value = p; paintG(); } });
+    };
+    paintG();
+    $('#esave').onclick = (e) => run(e.currentTarget, async () => {
+      const r = await api('PATCH', `/api/catalogs/${enc}`, { name: $('#ename').value.trim(), currency: segValue($('#ecur')), region: $('#ereg').value, google_category: $('#egcat').value });
+      toast(r.google_category !== (before || null) && !local && r.sent < r.valid ? 'Salvo. Envie de novo para o TikTok receber a categoria.' : 'Salvo', 5000);
       again();
     });
-    $('#rotate').onclick = (e) => confirm('Trocar o link? O link antigo para de funcionar e precisa ser trocado no TikTok.') && run(e.target, async () => { await api('POST', `/api/catalogs/${enc}/feed-token`); toast('Link trocado'); again(); });
-    $('#delCat').onclick = (e) => confirm(`Remover "${cat.name}" e os ${cat.products} produtos do console? No TikTok nada muda.`) && run(e.target, async () => { await api('DELETE', `/api/catalogs/${enc}`); st.open = null; location.hash = '#catalogos'; });
+    $('#rotate').onclick = async (e) => {
+      const b = e.currentTarget;
+      if (!(await confirmBox('Trocar o link do feed?', 'O link antigo para de funcionar na hora. Depois de trocar, cole o novo no TikTok.', 'Trocar link', true))) return;
+      run(b, async () => { await api('POST', `/api/catalogs/${enc}/feed-token`); toast('Link trocado'); again(); });
+    };
+    $('#delCat').onclick = () => { $('#delBox').hidden = false; $('#delName').focus(); };
+    $('#delNo').onclick = () => { $('#delBox').hidden = true; $('#delName').value = ''; $('#delYes').disabled = true; };
+    $('#delName').oninput = (e) => { $('#delYes').disabled = e.target.value.trim() !== cat.name.trim(); };
+    $('#delYes').onclick = (e) => run(e.currentTarget, async () => { await api('DELETE', `/api/catalogs/${enc}`); st.open = null; toast('Catálogo removido'); location.hash = '#catalogos'; });
   }
 
   // confere a aprovação sozinho ao abrir (no máximo a cada 10 min), sem travar a tela
@@ -254,39 +585,106 @@ async function catalogPage(id) {
     api('POST', `/api/catalogs/${enc}/review`).then(() => { if (st.open === id && st.tab === 'produtos' && view().dataset.route === 'catalogos') again(); }).catch(() => {});
   }
 
-  // editor do produto: painel lateral
-  async function productEditor(p) {
+  /* ---- edição em massa ---- */
+  async function bulkBrand(issueKey, skusIn) {
+    const r = skusIn ? { items: list.items.filter((p) => skusIn.includes(p.sku_id)), total: skusIn.length } : await api('GET', `/api/catalogs/${enc}/products?limit=500&issue=${encodeURIComponent(issueKey)}`);
+    const skus = r.items.map((p) => p.sku_id);
+    const brands = iss.brands || [];
+    modal(`Preencher a marca de ${ctPlural(skus.length, 'produto', 'produtos')}`, `<div class="ct-bb">${field('Marca', `<div class="ct-bbw"><input id="bbIn" list="bbList" autocomplete="off" value="${esc(brands[0]?.brand || '')}"><span class="mono small faint" id="bbUse"></span></div><datalist id="bbList">${brands.map((b) => `<option value="${esc(b.brand)}">`).join('')}</datalist>`, 'Sugestões das marcas que você já usa neste catálogo.')}
+      ${brands.length ? `<div class="ct-bbs">${brands.slice(0, 6).map((b) => `<button type="button" class="chip" data-bb="${esc(b.brand)}">${esc(b.brand)}</button>`).join('')}</div>` : ''}
+      <span class="ct-lbl">Prévia</span><ul class="ct-bbp">${r.items.slice(0, 5).map((p) => `<li><span>${esc(p.data.title || p.sku_id)}</span><s>${p.data.brand ? esc(p.data.brand) : 'sem marca'}</s>${ic('chevron')}<b data-bbv></b></li>`).join('')}${skus.length > 5 ? `<li class="faint">e mais ${skus.length - 5}</li>` : ''}</ul></div>`,
+    `${!local && STATUS.tiktok ? `<span class="ct-bbt">${toggle('bbPush', true, 'Enviar ao TikTok depois')}</span>` : ''}<button class="btn primary" id="bbOk">${ic('check')}Aplicar nos ${num(skus.length)}</button>`, (m) => {
+      const inp = $('#bbIn', m);
+      const sync = () => { const v = inp.value.trim(); $$('[data-bbv]', m).forEach((b) => (b.textContent = v || '—')); const n = brands.find((b) => b.brand === v)?.n; $('#bbUse', m).textContent = n ? `usada em ${num(n)}` : ''; };
+      inp.oninput = sync; sync(); inp.focus();
+      $$('[data-bb]', m).forEach((b) => (b.onclick = () => { inp.value = b.dataset.bb; sync(); }));
+      $('#bbOk', m).onclick = (e) => run(e.currentTarget, async () => {
+        const v = inp.value.trim(); if (!v) throw new Error('escreva a marca');
+        const x = await api('PATCH', `/api/catalogs/${enc}/products`, { sku_ids: skus, fields: { brand: v } });
+        let msg = `Marca preenchida em ${ctPlural(x.updated, 'produto', 'produtos')}`;
+        if ($('#bbPush', m)?.checked) { try { const pr = await doPush(); msg += ` e ${num(pr.sent)} enviados ao TikTok`; } catch (err) { msg += `, mas o envio falhou: ${err.message}`; } }
+        m.close(); toast(msg, 5000); st.issue = ''; again();
+      });
+    });
+  }
+  function bulkEdit(skus) {
+    const keys = ['brand', 'availability', 'condition', 'product_type', 'google_product_category', 'item_group_id', 'custom_label_0'];
+    modal(`Editar campo de ${ctPlural(skus.length, 'produto', 'produtos')}`, `<div class="ct-bb">${field('Campo', `<select id="beK">${keys.map((k) => `<option value="${k}">${CT_FIELD[k][0]}</option>`).join('')}</select>`)}<div id="beV"></div></div>`,
+      `<button class="btn primary" id="beOk">${ic('check')}Aplicar nos ${num(skus.length)}</button>`, (m) => {
+        const paint = () => { const k = $('#beK', m).value; $('#beV', m).innerHTML = k === 'availability' ? field('Valor', seg('beS', CT_AVAIL, 'in stock')) : k === 'condition' ? field('Valor', seg('beS', CT_COND, 'new')) : k === 'google_product_category' ? field('Valor', `<select id="beI">${cats.map((c) => `<option value="${esc(c.path)}">${esc(c.label)} · ${c.id}</option>`).join('')}</select>`) : field('Valor', '<input id="beI" autocomplete="off">'); };
+        $('#beK', m).onchange = paint; paint();
+        $('#beOk', m).onclick = (e) => run(e.currentTarget, async () => {
+          const k = $('#beK', m).value, v = $('#beS', m) ? segValue($('#beS', m)) : $('#beI', m).value.trim();
+          if (!v) throw new Error('preencha o valor');
+          const x = await api('PATCH', `/api/catalogs/${enc}/products`, { sku_ids: skus, fields: { [k]: v } });
+          m.close(); toast(`${ctPlural(x.updated, 'produto atualizado', 'produtos atualizados')}${x.invalid ? ` · ${num(x.invalid)} com erro` : ''}`); st.sel = []; again();
+        });
+      });
+  }
+
+  /* ---- editor do produto: painel lateral ---- */
+  async function productEditor(p, focus = '') {
     const data = p?.data || {};
-    const shown = fields.filter((f) => !/^custom_label_[1-4]$/.test(f.key));
-    const cats = await googleCats().catch(() => []);
-    const groups = [['Essencial', ['sku_id', 'title', 'description', 'price', 'sale_price', 'availability', 'condition']], ['Links e mídia', ['link', 'image_link', 'additional_image_link', 'video_link']],
-      ['Categoria', ['google_product_category', 'product_type', 'brand', 'item_group_id']]];
-    const inGroups = new Set(groups.flatMap((g) => g[1]));
-    groups.push(['Detalhes', shown.map((f) => f.key).filter((k) => !inGroups.has(k))]);
-    const fld = (k) => { const f = shown.find((x) => x.key === k); if (!f) return '';
-      if (MEDIA_FIELDS[k]) return mediaField(k, data[k] ?? '');
-      const val = k === 'sku_id' ? p?.sku_id || '' : data[k] ?? '';
-      const input = k === 'description' ? `<textarea data-k="${k}" style="font-family:inherit;min-height:84px">${esc(val)}</textarea>`
-        : `<input data-k="${k}" value="${esc(val)}" ${k === 'sku_id' && p ? 'readonly' : ''} ${k === 'google_product_category' ? `list="gcats" placeholder="${esc(cat.google_category ? `herda: ${cat.google_category}` : 'ex.: 201 ou Relógios')}"` : ''}>`;
-      return `<label class="${['description', 'title', 'link', 'image_link', 'additional_image_link', 'google_product_category'].includes(k) ? 'full' : ''}">${k}${f.req ? ' *' : ''}${input}${f.help ? `<span class="muted small">${esc(f.help)}</span>` : ''}</label>`; };
-    drawer(p ? esc(data.title || p.sku_id) : 'Novo produto', `${p?.data?.image_link ? `<img class="dr-img" src="${esc(p.data.image_link)}" alt="" data-err="remove">` : ''}
-      ${p && !p.valid ? `<div class="banner">${esc(p.issues.errors.join(' · '))}</div>` : ''}
-      ${p && why(p).length ? `<div class="banner info">${why(p).map(esc).join('<br>')}</div>` : ''}
-      <datalist id="gcats">${cats.map((c) => `<option value="${c.id}">${esc(c.label)} — ${esc(c.path)}</option>`).join('')}</datalist>
-      ${groups.map(([g, keys]) => `<h3>${g}</h3><div class="form" style="grid-template-columns:1fr 1fr">${keys.map(fld).join('')}</div>`).join('')}`,
-    `${cat.source === 'tiktok' ? '<label class="inline small" style="margin-right:auto"><input type="checkbox" id="epush" checked>Enviar ao TikTok ao salvar</label>' : ''}<button class="btn primary" id="esave">${ic('check')}Salvar</button>`, (dr) => {
+    const has = new Set(fields.map((f) => f.key));
+    const req = new Set(fields.filter((f) => f.req).map((f) => f.key));
+    const lbl = (k) => `${CT_FIELD[k]?.[0] || k}${req.has(k) ? ' <span class="ct-req">*</span>' : ''}`;
+    const inp = (k, extra = '') => `<input data-k="${k}" value="${esc(data[k] ?? '')}" ${extra}>`;
+    const fld = (k, control, cls = '') => (has.has(k) ? field(lbl(k), control, CT_FIELD[k]?.[1] || '', cls) : '');
+    const segF = (k, opts) => { const v = data[k] || opts[0][0]; return fld(k, `${seg(`sg-${k}`, opts, opts.some((o) => o[0] === v) ? v : opts[0][0])}<input data-k="${k}" type="hidden" value="${esc(opts.some((o) => o[0] === v) ? v : opts[0][0])}">`); };
+    const sym = money(0, cur).replace(/[\d.,\s]/g, '') || cur;
+    const disc = (a, b) => (a > 0 && b > 0 && b < a ? `−${Math.round((1 - b / a) * 100)}%` : '');
+    const w = p ? ctTodo(p) : null;
+    const reasons = p ? [...(p.issues?.errors || []), ...((p.review_info?.reasons || []).map((r) => r.reason)), ...(p.review_info?.image_problem ? [p.review_info.image_problem] : [])] : [];
+    const more = ['item_group_id', 'gtin', 'mpn', 'color', 'size', 'gender', 'age_group', 'material', 'pattern', 'shipping_weight', 'custom_label_0'].filter((k) => has.has(k));
+    const filled = more.filter((k) => data[k]).length;
+    drawer(`<span class="ct-edk">${p ? 'Editar produto' : 'Novo produto'}</span>${p ? esc(data.title || p.sku_id) : 'Novo produto'}`, `
+      ${p ? `<div class="ct-edtags"><span class="ct-chip mono">${esc(p.sku_id)}</span>${p.review_status ? `<span class="ct-rv"><i class="${(CT_RV[p.review_status] || [''])[0]}"></i>${(CT_RV[p.review_status] || ['', p.review_status])[1]}</span>` : ''}${okChip(p)}</div>` : ''}
+      ${reasons.length ? `<div class="ct-edwarn">${ic('alert')}<div><b>${p.review_status === 'rejected' ? 'O TikTok reprovou este produto' : 'Precisa de correção'}:</b> ${reasons.slice(0, 3).map(esc).join(' · ')}</div>${w?.[2] === 'photo' || p.review_info?.image_problem ? `<button class="btn sm" data-gophoto>${ic('image')}Trocar foto</button>` : ''}</div>` : ''}
+      <h3 class="ct-edh">Fotos e vídeo</h3><div class="form ct-edm">${['image_link', 'additional_image_link', 'video_link'].filter((k) => has.has(k)).map((k) => mediaField(k, data[k] ?? '')).join('')}</div>
+      <h3 class="ct-edh">Essencial</h3><div class="ct-edg">
+        ${!p ? fld('sku_id', '<input data-k="sku_id" class="mono" autocomplete="off">', 'full') : ''}
+        ${fld('title', `<div class="ct-cnt">${inp('title', 'maxlength="255"')}<span class="mono" data-cnt="title"></span></div>`, 'full')}
+        ${fld('description', `<div class="ct-cnt"><textarea data-k="description" maxlength="10000">${esc(data.description ?? '')}</textarea><span class="mono" data-cnt="description"></span></div>`, 'full')}
+        ${fld('price', `<div class="ct-money"><span>${esc(sym)}</span>${inp('price', 'inputmode="decimal"')}</div>`)}
+        ${fld('sale_price', `<div class="ct-money"><span>${esc(sym)}</span>${inp('sale_price', 'inputmode="decimal"')}<em id="disc">${disc(data.price, data.sale_price)}</em></div>`)}
+        <div class="full">${segF('availability', CT_AVAIL)}</div><div class="full">${segF('condition', CT_COND)}</div>
+        ${fld('link', `<div class="ct-linkin">${inp('link', 'type="url"')}<a class="btn sm ghost icon" id="openLink" target="_blank" rel="noopener" aria-label="Abrir a página">${ic('external')}</a></div>`, 'full')}</div>
+      <h3 class="ct-edh">Categoria e marca</h3><div class="ct-edg">
+        ${has.has('google_product_category') ? field(lbl('google_product_category'), `<button type="button" class="ct-gpick" id="gpick"></button><input data-k="google_product_category" type="hidden" value="${esc(data.google_product_category ?? '')}">`, `O TikTok usa a categoria para entender o produto e entregar melhor o anúncio. Sem categoria própria, o produto herda a do catálogo${cat.google_category ? ` (${gLabel(cat.google_category)})` : ''}.`, 'full') : ''}
+        ${fld('brand', `${inp('brand', 'list="ctBrands" autocomplete="off"')}<datalist id="ctBrands">${(iss.brands || []).map((b) => `<option value="${esc(b.brand)}">`).join('')}</datalist>`)}
+        ${fld('product_type', inp('product_type'))}</div>
+      ${more.length ? `<details class="ct-moredet"><summary>Mais detalhes<span class="small faint">variações, código de barras, cor, tamanho e mais${filled ? ` · ${filled} preenchidos` : ''}</span></summary><div class="ct-edg">${more.map((k) => fld(k, inp(k))).join('')}</div></details>` : ''}`,
+    `${cat.source === 'tiktok' && STATUS.tiktok ? `<span class="ct-edpush">${toggle('epush', true, 'Enviar ao TikTok ao salvar')}${tip('Depois de salvar, manda os produtos alterados para o TikTok analisar.')}</span>` : ''}<button class="btn primary" id="esave">${ic('check')}Salvar</button>`, (dr) => {
+      dr.classList.add('ct-editor');
       bindMediaFields(dr, () => $('[data-k=title]', dr)?.value || p?.sku_id || '');
-      $('#esave', dr).onclick = (e) => run(e.target, async () => {
+      $$('.seg[id^="sg-"]', dr).forEach((s) => s.addEventListener('change', () => { $(`[data-k="${s.id.slice(3)}"]`, dr).value = segValue(s); }));
+      const cnt = (k, max) => { const el = $(`[data-k=${k}]`, dr), out = $(`[data-cnt=${k}]`, dr); if (!el || !out) return; const f = () => (out.textContent = `${el.value.length}/${max}`); el.addEventListener('input', f); f(); };
+      cnt('title', 255); cnt('description', 10000);
+      const pr = $('[data-k=price]', dr), sp = $('[data-k=sale_price]', dr);
+      const nm = (v) => Number(String(v || '').replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+      const d2 = () => { if ($('#disc', dr)) $('#disc', dr).textContent = disc(nm(pr.value), nm(sp.value)); };
+      pr?.addEventListener('input', d2); sp?.addEventListener('input', d2);
+      const lk = $('[data-k=link]', dr), ol = $('#openLink', dr);
+      const syncLink = () => { if (ol) { ol.href = /^https?:\/\//.test(lk.value) ? lk.value : '#'; ol.hidden = !/^https?:\/\//.test(lk.value); } };
+      lk?.addEventListener('input', syncLink); lk && syncLink();
+      const gi = $('[data-k=google_product_category]', dr), gp = $('#gpick', dr);
+      const paintGp = () => { if (!gp) return; const v = gi.value, c = cats.find((x) => x.path === v || String(x.id) === v); gp.innerHTML = v ? `${ic('catalogos')}<span><b>${esc(c?.label || v.split(' > ').pop())}</b><small>${esc((c?.path || v).split(' > ').join(' › '))}</small></span>${ic('search')}` : `${ic('catalogos')}<span><b>Herdar do catálogo</b><small>${cat.google_category ? esc(gLabel(cat.google_category)) : 'o catálogo ainda não tem categoria padrão'}</small></span>${ic('search')}`; };
+      paintGp();
+      gp && (gp.onclick = () => gcatPicker(cats, gi.value, { inherit: true, inheritLabel: cat.google_category ? gLabel(cat.google_category) : '' }).then((v) => { if (v != null) { gi.value = v; paintGp(); } }));
+      const goPhoto = () => { const f = $('[data-mf="image_link"]', dr); f?.scrollIntoView({ behavior: 'smooth', block: 'center' }); f?.classList.add('ct-flash'); setTimeout(() => f?.classList.remove('ct-flash'), 1600); };
+      $('[data-gophoto]', dr) && ($('[data-gophoto]', dr).onclick = goPhoto);
+      if (focus === 'photo') setTimeout(goPhoto, 250);
+      $('#esave', dr).onclick = (e) => run(e.currentTarget, async () => {
         const body = {};
         $$('[data-k]', dr).forEach((el) => { if (el.dataset.k !== 'sku_id') body[el.dataset.k] = el.value.trim(); });
-        const sku = p?.sku_id || $('[data-k=sku_id]', dr).value.trim();
+        const sku = p?.sku_id || $('[data-k=sku_id]', dr)?.value.trim();
         if (!sku) throw new Error('informe o SKU');
         for (const k of Object.keys(body)) if (body[k] === '' && (data[k] === undefined || data[k] === '')) delete body[k];
         if ($('[data-mf][data-busy]', dr)) throw new Error('espere o envio da mídia terminar');
         const r = await api('PUT', `/api/catalogs/${enc}/products/${encodeURIComponent(sku)}`, body);
         let msg = r.valid ? 'Produto salvo e válido' : `Salvo com erro: ${r.errors[0]}`;
         if (r.valid && $('#epush', dr)?.checked) {
-          try { const pr = await api('POST', `/api/catalogs/${enc}/push`, {}); msg = `Produto salvo e enviado ao TikTok (${pr.sent} na fila de aprovação)`; }
+          try { const x = await api('POST', `/api/catalogs/${enc}/push`, {}); msg = `Produto salvo e enviado ao TikTok (${num(x.sent)} na fila de aprovação)`; }
           catch (err) { msg = `Produto salvo, mas o envio ao TikTok falhou: ${err.message}`; }
         }
         toast(msg, 6000); dr.close(); again();
@@ -294,4 +692,28 @@ async function catalogPage(id) {
     });
   }
 }
+// Busca da categoria do Google: nome em português, caminho em inglês e número; "Herdar do catálogo" no topo
+function gcatPicker(cats, current, { inherit = false, inheritLabel = '' } = {}) {
+  return new Promise((resolve) => {
+    let got = null;
+    modal('Categoria do Google', `<div class="ct-gp"><div class="search">${ic('search')}<input id="gq" autocomplete="off" aria-label="Buscar categoria"><span class="mono small faint" id="gn"></span></div><div class="ct-gl" id="gl" role="listbox"></div></div>`, '', (m) => {
+      m.classList.add('ct-gpdlg');
+      const q = $('#gq', m), box = $('#gl', m);
+      const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      const paint = () => {
+        const t = norm(q.value.trim());
+        const hits = cats.filter((c) => !t || norm(`${c.label} ${c.path} ${c.id}`).includes(t));
+        $('#gn', m).textContent = `${hits.length} de ${cats.length}`;
+        box.innerHTML = (inherit && !t ? `<button type="button" role="option" data-g="" class="inh ${!current ? 'on' : ''}">${ic('refresh')}<span><b>Herdar do catálogo</b><small>${esc(inheritLabel || 'sem categoria padrão')}</small></span></button>` : '')
+          + hits.map((c) => `<button type="button" role="option" data-g="${esc(c.path)}" class="${c.path === current ? 'on' : ''}"><span><b>${esc(c.label)}</b><small class="mono">${esc(c.path)}</small></span><em class="mono">${c.id}</em>${c.path === current ? ic('check') : ''}</button>`).join('')
+          + (t && /^\d+$/.test(t) && !hits.length ? `<button type="button" data-g="${esc(t)}"><span><b>Usar o número ${esc(t)}</b><small>categoria da lista completa do Google</small></span></button>` : '')
+          + (!hits.length && !/^\d+$/.test(t) ? '<p class="small muted ct-gpn">Nada com esse nome. Busque em português ou digite o número da categoria.</p>' : '');
+        $$('[data-g]', box).forEach((b) => (b.onclick = () => { got = b.dataset.g; m.close(); }));
+      };
+      q.oninput = paint; paint(); q.focus();
+      m.addEventListener('close', () => resolve(got));
+    });
+  });
+}
 const FIELDS_CACHE = {};
+const ctCats = () => (ctCats.v ||= api('GET', '/api/catalogs/google-categories').catch((e) => { ctCats.v = null; throw e; }));
