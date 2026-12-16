@@ -1,6 +1,6 @@
 {
   "regions": [
-    "gru1"
+    "iad1"
   ],
   "functions": {
     "api/index.js": {
