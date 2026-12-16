@@ -84,18 +84,52 @@ function shell() {
 const initials = (s) => String(s).replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 
 // Entrar / criar conta (7 dias grátis)
+// Tela de entrada em duas colunas: formulário à esquerda, quadro do produto (subir em massa) à direita. No celular só o formulário.
+const AUTH_ROWS = Array.from({ length: 12 }, (_, i) => 4 + i * 21);
+const AUTH_TH = [0, 1, 2, 3, 1, 0, 3, 2, 4, 1, 0, 3];
+const authFan = () => {
+  const W = 400, hub = 128, rowL = 246, end = rowL - 6, cy = 128;
+  const paths = AUTH_ROWS.map((y) => `M${hub} ${cy} C ${hub + 50} ${cy}, ${hub + 64} ${y + 10}, ${end} ${y + 10}`);
+  return `<div class="af" style="width:${W}px">
+  <div class="af-th">${AUTH_TH.map((g) => `<i class="af-g${g}"></i>`).join('')}</div>
+  <span class="af-cap mono">24 vídeos · 9:16</span>
+  <svg width="${W}" height="256" viewBox="0 0 ${W} 256" aria-hidden="true">${paths.map((d) => `<path class="af-flow" d="${d}"/>`).join('')}<circle cx="${hub}" cy="${cy}" r="4" class="af-hub"/><circle cx="${hub}" cy="${cy}" r="9" class="af-ring"/></svg>
+  ${paths.map((d, i) => `<i class="af-dot" style="offset-path:path('${d}');animation-delay:${(i * 0.14).toFixed(2)}s"></i>`).join('')}
+  ${AUTH_ROWS.map((y, i) => `<div class="af-row" style="left:${rowL}px;top:${y}px"><span><i class="af-sw af-s${[0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4, 0][i]}"></i>Conta ${String(i + 1).padStart(2, '0')}</span><span class="af-chk" style="animation-delay:${(i * 0.14).toFixed(2)}s"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg></span></div>`).join('')}
+</div>`;
+};
+const authSide = (signup) => `<div class="auth-side"><div class="auth-side-in">
+  <div class="af-card" role="img" aria-label="Exemplo: 24 vídeos sendo enviados para 12 contas de anúncio de uma vez">
+    <div class="af-head"><div><b>Subir em massa</b><span>24 vídeos para 12 contas, de uma vez</span></div><span class="af-pill mono"><i></i>288 anúncios</span></div>
+    <div class="af-box">${authFan()}</div>
+  </div>
+  <ul class="auth-points">
+    <li>${ic('check')}<span><b>Vários BCs, um login.</b> Todas as contas de anúncio na mesma tela.</span></li>
+    <li>${ic('check')}<span><b>Tudo nasce pausado.</b> Você confere antes de gastar um real.</span></li>
+    <li>${ic('check')}<span><b>Gasto × vendas por campanha.</b> Vendas atribuídas por UTM, sem planilha.</span></li>
+  </ul>
+  ${signup ? `<p class="auth-trial">${ic('sparkles')}<span>7 dias grátis do plano Pro. Sem cartão.</span></p>` : ''}
+</div></div>`;
+const authShell = (inner, { side = true, signup = false, foot = '' } = {}) => `<div class="auth${side ? '' : ' solo'}">
+  <div class="auth-main"><div class="auth-card">
+    <a class="auth-brand" href="/" aria-label="Kardume, página inicial"><img src="/app/mark.svg" alt="" width="32" height="32"><span>Kardume</span></a>
+    ${inner}
+    ${foot}
+  </div></div>
+  ${side ? authSide(signup) : ''}
+</div>`;
 function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'login') {
   const signup = mode === 'signup';
-  document.body.innerHTML = `<div class="login-wrap"><div class="login"><img src="/app/mark.svg" alt="Kardume" width="44" height="44" style="display:block;border-radius:12px">
-  <h1>${signup ? 'Criar sua conta' : 'Entrar no console'}</h1><p>${signup ? '7 dias grátis com tudo do plano Pro. Sem cartão.' : 'Kardume · escale no TikTok Ads em todas as suas contas.'}</p>
-  <div class="tabs auth-tabs"><button type="button" data-m="login" class="${signup ? '' : 'on'}">Entrar</button><button type="button" data-m="signup" class="${signup ? 'on' : ''}">Criar conta</button></div>
-  <form id="lf" class="form" style="grid-template-columns:1fr;gap:14px">
-    ${signup ? `<label>Seu nome<input id="nm" autocomplete="name" required></label><label>Empresa (opcional)<input id="co" autocomplete="organization"></label>` : ''}
+  document.body.innerHTML = authShell(`
+  <h1>${signup ? 'Criar sua conta' : 'Entrar no console'}</h1><p class="auth-lead">${signup ? '7 dias grátis com tudo do plano Pro. Sem cartão.' : 'Escale no TikTok Ads em todas as suas contas.'}</p>
+  <div class="auth-tabs" role="group" aria-label="Entrar ou criar conta"><button type="button" data-m="login" class="${signup ? '' : 'on'}" aria-pressed="${!signup}">Entrar</button><button type="button" data-m="signup" class="${signup ? 'on' : ''}" aria-pressed="${signup}">Criar conta</button></div>
+  <form id="lf" class="auth-form">
+    ${signup ? `<label>Seu nome<input id="nm" autocomplete="name" required></label><label><span>Empresa <span class="opt">opcional</span></span><input id="co" autocomplete="organization"></label>` : ''}
     <label>E-mail<input type="email" id="em" autocomplete="email" required ${signup ? '' : 'autofocus'}></label>
-    <label>Senha${signup ? ' (8 ou mais caracteres)' : ''}<input type="password" id="pw" minlength="${signup ? 8 : 1}" required autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
-    <button class="btn primary">${ic(signup ? 'sparkles' : 'lock')}${signup ? 'Começar teste grátis' : 'Entrar'}</button><p class="small err-t" id="lerr" style="margin:0"></p>
-    ${signup ? '<p class="small muted" style="margin:0">Ao criar a conta você aceita os <a href="/terms" target="_blank">termos</a> e a <a href="/privacy" target="_blank">política de privacidade</a>.</p>' : '<p class="small muted" style="margin:0"><a href="#esqueci" id="forgot">Esqueci a senha</a></p>'}
-  </form><p class="small muted" style="margin:18px 0 0;text-align:center"><a href="/precos">Ver planos e preços</a></p></div></div>`;
+    <label><span class="lbl-row">Senha${signup ? ' <span class="opt">8 ou mais caracteres</span>' : '<a href="#esqueci" id="forgot">Esqueci a senha</a>'}</span><input type="password" id="pw" minlength="${signup ? 8 : 1}" required autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
+    <button class="btn primary auth-go">${signup ? 'Começar teste grátis' : 'Entrar'}${ic('chevron')}</button><p class="auth-err" id="lerr" role="alert"></p>
+    ${signup ? '<p class="auth-legal">Ao criar a conta você aceita os <a href="/terms" target="_blank">termos</a> e a <a href="/privacy" target="_blank">política de privacidade</a>.</p>' : ''}
+  </form>`, { signup, foot: '<p class="auth-foot"><a href="/precos">Ver planos e preços</a></p>' });
   $$('[data-m]').forEach((b) => (b.onclick = () => { history.replaceState(null, '', b.dataset.m === 'signup' ? '#criar' : '#'); showLogin(b.dataset.m); }));
   if (signup) $('#nm').focus();
   $('#forgot') && ($('#forgot').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#esqueci'); showForgot($('#em').value); });
@@ -112,22 +146,22 @@ function showLogin(mode = /criar|cadastro/.test(location.hash) ? 'signup' : 'log
 }
 
 // Esqueci a senha: pede o link por e-mail (ou mostra o contato do suporte, se o envio não estiver ligado)
-const authCard = (inner) => { document.body.innerHTML = `<div class="login-wrap"><div class="login"><img src="/app/mark.svg" alt="Kardume" width="44" height="44" style="display:block;border-radius:12px">${inner}<p class="small muted" style="margin:18px 0 0;text-align:center"><a href="#" id="toLogin">Voltar para entrar</a></p></div></div>`; $('#toLogin').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#'); showLogin('login'); }; };
+const authCard = (inner) => { document.body.innerHTML = authShell(inner, { foot: '<p class="auth-foot"><a href="#" id="toLogin">Voltar para entrar</a></p>' }); $('#toLogin').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#'); showLogin('login'); }; };
 async function showForgot(email = '') {
   const info = await api('GET', '/api/password/info').catch(() => ({ mail: false }));
   if (!info.mail) {
-    authCard(`<h1>Esqueceu a senha?</h1><p>Fale com o suporte${info.contact ? ` em <a href="mailto:${esc(info.contact)}">${esc(info.contact)}</a>` : ''} pelo e-mail da sua conta. Mandamos um link para você criar uma senha nova.</p>`);
+    authCard(`<span class="auth-ico">${ic('lock')}</span><h1>Esqueceu a senha?</h1><p class="auth-lead">Fale com o suporte${info.contact ? ` em <a href="mailto:${esc(info.contact)}">${esc(info.contact)}</a>` : ''} pelo e-mail da sua conta. Mandamos um link para você criar uma senha nova.</p>`);
     return;
   }
-  authCard(`<h1>Esqueceu a senha?</h1><p>Digite o e-mail da conta. Mandamos um link para criar uma senha nova (vale 1 hora).</p>
-  <form id="ff" class="form" style="grid-template-columns:1fr;gap:14px"><label>E-mail<input type="email" id="em" autocomplete="email" required value="${esc(email)}"></label>
-  <button class="btn primary">${ic('external')}Enviar link</button><p class="small err-t" id="lerr" style="margin:0"></p></form>`);
+  authCard(`<span class="auth-ico">${ic('lock')}</span><h1>Esqueceu a senha?</h1><p class="auth-lead">Digite o e-mail da conta. Mandamos um link para criar uma senha nova (vale 1 hora).</p>
+  <form id="ff" class="auth-form"><label>E-mail<input type="email" id="em" autocomplete="email" required value="${esc(email)}"></label>
+  <button class="btn primary auth-go">Enviar link${ic('chevron')}</button><p class="auth-err" id="lerr" role="alert"></p></form>`);
   $('#em').focus();
   $('#ff').onsubmit = async (e) => {
     e.preventDefault(); const btn = e.submitter; btn.disabled = true; const em = $('#em').value;
     try {
       await api('POST', '/api/password/forgot', { email: em });
-      authCard(`<h1>Confira seu e-mail</h1><p>Se existir uma conta com <b>${esc(em)}</b>, o link chega em alguns minutos. Olhe também o spam.</p>`);
+      authCard(`<span class="auth-ico ok">${ic('check')}</span><h1>Confira seu e-mail</h1><p class="auth-lead">Se existir uma conta com <b>${esc(em)}</b>, o link chega em alguns minutos. Olhe também o spam.</p>`);
     } catch (err) { $('#lerr').textContent = err.message; btn.disabled = false; }
   };
 }
@@ -135,15 +169,15 @@ async function showForgot(email = '') {
 async function showReset(token) {
   let who;
   try { who = await api('POST', '/api/password/check', { token }); } catch (err) {
-    authCard(`<h1>Link vencido</h1><p>${esc(err.message)}</p><p><a href="#esqueci" id="again">Pedir outro link</a></p>`);
+    authCard(`<span class="auth-ico err">${ic('clock')}</span><h1>Link vencido</h1><p class="auth-lead">${esc(err.message)}</p><a class="btn primary auth-go" href="#esqueci" id="again">Pedir outro link${ic('chevron')}</a>`);
     $('#again').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', '#esqueci'); showForgot(); };
     return;
   }
-  authCard(`<h1>Senha nova</h1><p>Para <b>${esc(who.email)}</b>. Depois de salvar, os outros aparelhos saem da conta.</p>
-  <form id="rf" class="form" style="grid-template-columns:1fr;gap:14px"><input type="email" autocomplete="username" value="${esc(who.email)}" hidden>
-  <label>Senha nova (8 ou mais caracteres)<input type="password" id="pw" minlength="8" required autocomplete="new-password"></label>
+  authCard(`<span class="auth-ico">${ic('lock')}</span><h1>Senha nova</h1><p class="auth-lead">Para <b>${esc(who.email)}</b>. Depois de salvar, os outros aparelhos saem da conta.</p>
+  <form id="rf" class="auth-form"><input type="email" autocomplete="username" value="${esc(who.email)}" hidden>
+  <label><span class="lbl-row">Senha nova <span class="opt">8 ou mais caracteres</span></span><input type="password" id="pw" minlength="8" required autocomplete="new-password"></label>
   <label>Repita a senha<input type="password" id="pw2" minlength="8" required autocomplete="new-password"></label>
-  <button class="btn primary">${ic('lock')}Salvar e entrar</button><p class="small err-t" id="lerr" style="margin:0"></p></form>`);
+  <button class="btn primary auth-go">Salvar e entrar${ic('chevron')}</button><p class="auth-err" id="lerr" role="alert"></p></form>`);
   $('#pw').focus();
   $('#rf').onsubmit = async (e) => {
     e.preventDefault(); const btn = e.submitter;
@@ -385,9 +419,9 @@ ROUTES.painel = async () => {
   <div class="grid2">
     <div class="card"><div class="chart-head"><h2>Receita e gasto</h2><span class="small faint">últimos ${ser.length} dias</span>
       <div class="push legend"><span><i style="background:var(--s1)"></i>Receita</span><span><i style="background:var(--s2)"></i>Gasto</span></div></div>${lineChart(ser, 0.64)}</div>
-    ${done < steps.length ? `<div class="card setup"><div class="chart-head"><h2>Primeiros passos</h2><span class="small faint">${done} de ${steps.length}</span></div>
-      <div class="meter"><i style="width:${(done / steps.length) * 100}%"></i></div>
-      <ol class="checklist">${steps.map(([ok, l, h, go]) => `<li class="${ok ? 'done' : ''}"><a href="${go}"><span class="ck">${ok ? ic('check') : ''}</span><span><b>${l}</b><small>${h}</small></span>${ok ? '' : ic('chevron')}</a></li>`).join('')}</ol></div>`
+    ${done < steps.length ? `<div class="card setup"><div class="setup-head"><div><h2>Primeiros passos</h2><span class="small muted">${done ? 'Falta pouco para a primeira subida.' : 'Cinco passos e sua operação está no ar.'}</span></div><span class="setup-count mono" aria-label="${done} de ${steps.length} feitos"><b>${done}</b>/${steps.length}</span></div>
+      <div class="setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}" aria-label="Progresso dos primeiros passos"><i style="width:${(done / steps.length) * 100}%"></i></div>
+      <ol class="checklist">${(() => { const next = steps.findIndex((x) => !x[0]); return steps.map(([ok, l, h, go], i) => `<li class="${ok ? 'done' : i === next ? 'next' : ''}"><span class="ck" aria-hidden="true">${ok ? ic('check') : i + 1}</span><span class="ck-t"><b>${l}</b><small>${ok ? 'feito' : h}</small></span>${ok ? '' : `<a class="btn sm ${i === next ? 'primary' : 'ghost'}" href="${go}" aria-label="${i === next ? 'Começar' : 'Abrir'}: ${l}">${i === next ? 'Começar' : 'Abrir'}${ic('chevron')}</a>`}</li>`).join(''); })()}</ol></div>`
     : `<div class="card"><div class="chart-head"><h2>Operação</h2></div><ul class="facts"><li><span>Contas</span><b>${num(STATUS.accounts)}</b></li><li><span>Catálogos</span><b>${num(cats.catalogs.length)}</b></li><li><span>Modelos</span><b>${num(tpls.length)}</b></li><li><span>Lotes</span><b>${num(batches.length)}</b></li></ul></div>`}
   </div>
   <div class="grid2 rev">
@@ -1398,37 +1432,50 @@ ROUTES.assinatura = async () => {
   const b = await api('GET', '/api/billing');
   const a = b.access, cur = b.current;
   let period = ROUTES.assinatura.period || 'month';
-  const status = a.state === 'internal' ? ['ok', 'Plano interno', 'sem cobrança']
-    : a.state === 'trial' ? ['warn', `Teste grátis: faltam ${a.days_left} dia${a.days_left === 1 ? '' : 's'}`, `termina em ${new Date(a.until).toLocaleDateString('pt-BR')}`]
-    : a.state === 'paid' ? ['ok', `Plano ${cur.name} ativo`, `pago até ${new Date(a.until).toLocaleDateString('pt-BR')} (${a.days_left} dias)`]
-    : a.state === 'blocked' ? ['err', 'Acesso bloqueado', 'fale com o suporte']
-    : ['err', a.reason === 'teste grátis terminou' ? 'Seu teste grátis terminou' : 'Assinatura vencida', 'escolha um plano para voltar a usar o console: seus dados continuam guardados'];
-  const meter = (k, l) => { const lim = cur[k], used = b.usage[k] || 0; const pct = lim >= 1e6 ? 2 : Math.min(100, (used / Math.max(1, lim)) * 100);
-    return `<div class="use"><div class="use-h"><span>${l}</span><b>${num(used)}${lim >= 1e6 ? '' : ` <small>de ${num(lim)}</small>`}</b></div><div class="meter ${pct >= 90 ? 'hot' : ''}"><i style="width:${pct}%"></i></div></div>`; };
+  const until = a.until ? new Date(a.until).toLocaleDateString('pt-BR') : '';
+  const dias = (n) => `${n} dia${n === 1 ? '' : 's'}`;
+  const goPlans = (label, primary = true) => `<button type="button" class="btn ${primary ? 'primary' : ''}" data-goplans>${label}${ic('chevron')}</button>`;
+  // cartão de situação: teste (dias e barra dos 7 dias), pago (plano e validade), vencido (mensagem e escolher plano)
+  let hero;
+  if (a.state === 'internal') hero = `<div class="sub-hero ok"><span class="sub-ico">${ic('shield')}</span><div class="sub-txt"><span class="sub-k">Plano interno</span><b>Sem cobrança</b><span>Este espaço usa o console sem assinatura.</span></div></div>`;
+  else if (a.state === 'trial') {
+    const total = 7, used = Math.min(total, Math.max(0, total - a.days_left));
+    hero = `<div class="sub-hero trial"><div class="sub-txt"><span class="sub-k">Teste grátis · plano Pro</span><b class="sub-big"><span class="mono">${a.days_left}</span> ${a.days_left === 1 ? 'dia restante' : 'dias restantes'}</b><span>Termina em ${until}. Suas contas, catálogos e lotes continuam guardados quando você assinar.</span>
+      <div class="sub-prog" role="progressbar" aria-label="Dias de teste usados" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${used}"><i style="width:${Math.max(4, (used / total) * 100)}%"></i></div><span class="sub-scale mono"><span>dia ${Math.min(total, used + 1)} de ${total}</span><span>${until}</span></span></div>
+      <div class="sub-act">${goPlans('Escolher plano')}</div></div>`;
+  } else if (a.state === 'paid') hero = `<div class="sub-hero ok"><span class="sub-ico">${ic('check')}</span><div class="sub-txt"><span class="sub-k">Assinatura ativa</span><b>Plano ${esc(cur.name)}</b><span>Pago até ${until} · faltam ${dias(a.days_left)}. Cada pagamento soma dias, sem renovação automática.</span></div><div class="sub-act">${goPlans('Renovar', a.days_left <= 5)}</div></div>`;
+  else if (a.state === 'blocked') hero = `<div class="sub-hero err"><span class="sub-ico">${ic('lock')}</span><div class="sub-txt"><span class="sub-k">Acesso</span><b>Acesso bloqueado</b><span>Fale com o suporte${b.contact ? ` em <a href="mailto:${esc(b.contact)}">${esc(b.contact)}</a>` : ''} para liberar este espaço.</span></div></div>`;
+  else hero = `<div class="sub-hero err"><span class="sub-ico">${ic('clock')}</span><div class="sub-txt"><span class="sub-k">${a.reason === 'teste grátis terminou' ? 'Teste grátis' : 'Assinatura'}</span><b>${a.reason === 'teste grátis terminou' ? 'Seu teste grátis terminou' : 'Assinatura vencida'}</b><span>Escolha um plano para voltar a usar o console. Seus dados continuam guardados: contas, catálogos, modelos e lotes.</span></div><div class="sub-act">${goPlans('Escolher plano')}</div></div>`;
+  const meter = (k, l) => { const lim = cur[k], used = b.usage[k] || 0; const inf = lim >= 1e6; const pct = inf ? 2 : Math.min(100, (used / Math.max(1, lim)) * 100);
+    return `<div class="use"><div class="use-h"><span>${l}</span><b class="mono">${num(used)}${inf ? ' <small>sem limite</small>' : ` <small>/ ${num(lim)}</small>`}</b></div><div class="meter ${pct >= 90 ? 'hot' : ''}" role="progressbar" aria-label="${l}" aria-valuemin="0" aria-valuemax="${inf ? used : lim}" aria-valuenow="${used}"><i style="width:${pct}%"></i></div></div>`; };
   const card = (p) => {
     const price = period === 'year' ? p.price_year : p.price;
     const url = period === 'year' ? p.checkout_url_year : p.checkout_url;
     const isCur = a.state === 'paid' && b.workspace.plan === p.id;
-    return `<div class="plan ${p.highlight ? 'hl' : ''} ${isCur ? 'cur' : ''}">${p.highlight ? '<span class="ribbon">Mais escolhido</span>' : ''}
-      <h3>${esc(p.name)}</h3><p class="muted small">${esc(p.pitch || '')}</p>
-      <div class="price"><small>R$</small>${num(period === 'year' ? price / 12 : price, period === 'year' ? 2 : 0)}<span>/mês</span></div>
-      <div class="small muted">${period === 'year' ? `R$ ${num(price, 2)} por ano (2 meses grátis)` : 'cobrança mensal'}</div>
+    return `<div class="plan ${p.highlight ? 'hl' : ''} ${isCur ? 'cur' : ''}">
+      <div class="plan-h"><h3>${esc(p.name)}</h3>${isCur ? '<span class="tag ok">Seu plano</span>' : p.highlight ? '<span class="ribbon">Mais escolhido</span>' : ''}</div><p class="muted small">${esc(p.pitch || '')}</p>
+      <div class="price"><small>R$</small><b>${num(period === 'year' ? price / 12 : price, period === 'year' ? 2 : 0)}</b><span>/mês</span></div>
+      <div class="small muted price-note">${period === 'year' ? `R$ ${num(price, 2)} por ano (2 meses grátis)` : 'cobrança mensal'}</div>
       <ul>${FEATURES(p).map((f) => (Array.isArray(f) ? `<li class="${f[0] ? '' : 'off'}">${ic(f[0] ? 'check' : 'x')}${f[1]}</li>` : `<li>${ic('check')}${f}</li>`)).join('')}</ul>
-      ${b.pix ? `<button class="btn ${p.highlight || isCur ? 'primary' : ''}" data-buy="${esc(p.id)}">${ic(isCur ? 'refresh' : 'wallet')}${isCur ? 'Renovar' : `Assinar ${esc(p.name)}`} · Pix</button>`
+      ${b.pix ? `<button class="btn ${p.highlight || isCur ? 'primary' : ''}" data-buy="${esc(p.id)}">${isCur ? 'Renovar' : `Assinar ${esc(p.name)}`} · Pix</button>`
         : isCur ? `<a class="btn" ${url ? `href="${esc(url)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>${ic('refresh')}Renovar</a>`
-        : url ? `<a class="btn ${p.highlight ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">${ic('wallet')}Assinar ${esc(p.name)}</a>`
+        : url ? `<a class="btn ${p.highlight ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">Assinar ${esc(p.name)}${ic('external')}</a>`
         : `<button class="btn" disabled>Em breve</button>`}</div>`;
   };
+  const pending = (b.charges || []).filter((c) => c.status === 'pending');
+  const ST = { approved: ['ok', 'aprovado'], refunded: ['err', 'reembolsado'], pending: ['warn', 'pendente'], canceled: ['', 'cancelado'] };
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('wallet')}Conta</div><h1>Assinatura</h1><span class="sub">${esc(b.workspace.name)}</span></div>
-  <div class="statusline ${status[0]}"><span class="dot ${status[0]}"></span><div><b>${status[1]}</b><span>${status[2]}</span></div></div>
-  ${a.state === 'internal' ? '' : `<div class="card"><div class="chart-head"><h2>Uso do plano ${esc(cur.name)}</h2></div><div class="uses">${meter('accounts', 'Contas de anúncio ativas')}${meter('catalogs', 'Catálogos')}${meter('products', 'Produtos')}</div></div>
-  <div class="plans-head"><h2>Planos</h2><div class="seg"><button class="btn sm ${period === 'month' ? 'primary' : ''}" data-p="month">Mensal</button><button class="btn sm ${period === 'year' ? 'primary' : ''}" data-p="year">Anual · 2 meses grátis</button></div></div>
+  ${hero}
+  ${a.state === 'internal' ? '' : `
+  ${pending.map((c) => `<div class="pix-pending"><span class="pp-dot" aria-hidden="true"></span><div><b>Pix em aberto · ${money(c.amount)}</b><span>Plano ${esc(b.plans.find((p) => p.id === c.plan)?.name || c.plan)} (${c.period === 'year' ? 'anual' : 'mensal'}). Pague para liberar o acesso.</span></div><button class="btn sm primary" data-open="${c.id}">Ver Pix</button></div>`).join('')}
+  <div class="card use-card"><div class="chart-head"><h2>Uso do plano ${esc(cur.name)}</h2></div><div class="uses">${meter('accounts', 'Contas de anúncio ativas')}${meter('catalogs', 'Catálogos')}${meter('products', 'Produtos')}</div></div>
+  <div class="plans-head" id="planos"><div><h2>Planos</h2><span class="small muted">${b.pix ? 'Pague com Pix aqui mesmo. O acesso libera em segundos.' : 'Escolha o plano que cabe na sua operação.'}</span></div><div class="seg" role="group" aria-label="Período de cobrança"><button class="btn sm ${period === 'month' ? 'primary' : ''}" data-p="month" aria-pressed="${period === 'month'}">Mensal</button><button class="btn sm ${period === 'year' ? 'primary' : ''}" data-p="year" aria-pressed="${period === 'year'}">Anual <span class="seg-off">2 meses grátis</span></button></div></div>
   <div class="plans">${b.plans.map(card).join('')}</div>
   ${!b.pix && !b.plans.some((p) => p.checkout_url || p.checkout_url_year) ? `<div class="banner info"><span><b>A assinatura pelo console abre em breve.</b> ${a.ok ? 'Seu acesso continua normal até lá.' : 'Para liberar seu acesso agora,'} ${b.contact ? `fale com a gente em <a href="mailto:${esc(b.contact)}?subject=${encodeURIComponent('Assinatura Kardume: ' + b.workspace.name)}">${esc(b.contact)}</a>.` : 'fale com o suporte que te passou o acesso.'}</span></div>` : ''}
-  ${(b.charges || []).filter((c) => c.status === 'pending').map((c) => `<div class="banner warn"><span>Pix em aberto: plano ${esc(b.plans.find((p) => p.id === c.plan)?.name || c.plan)} (${c.period === 'year' ? 'anual' : 'mensal'}) · ${money(c.amount)}</span><button class="btn sm" data-open="${c.id}">Ver Pix</button></div>`).join('')}
-  ${b.pix || b.plans.some((p) => p.checkout_url || p.checkout_url_year) ? `<div class="banner info"><span>${b.pix ? `Pagamento por <b>Pix</b> aqui mesmo, processado pela <b>HubPay</b>. O acesso é liberado sozinho em segundos depois do pagamento. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias, sem renovação automática.`
-    : `O pagamento é feito pela <b>HubPay</b>. Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.`}</span></div>` : ''}
-  <div class="card"><h2>Pagamentos</h2>${b.history.length ? `<table><thead><tr><th>Data</th><th>Plano</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>${b.history.map((h) => `<tr><td>${when(h.received_at)}</td><td>${esc(h.plan || '—')}${h.days ? ` · ${h.days} dias` : ''}</td><td><span class="tag ${h.status === 'approved' ? 'ok' : h.status === 'refunded' ? 'err' : ''}">${esc({ approved: 'aprovado', refunded: 'reembolsado', pending: 'pendente', canceled: 'cancelado' }[h.status] || h.status)}</span></td><td class="n">${h.amount ? money(h.amount) : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum pagamento ainda.</div>'}</div>`}`;
+  ${b.pix || b.plans.some((p) => p.checkout_url || p.checkout_url_year) ? `<p class="pay-note">${ic('shield')}<span>${b.pix ? `Pagamento por <b>Pix</b> aqui mesmo, processado pela <b>HubPay</b>. O acesso é liberado sozinho em segundos depois do pagamento. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias, sem renovação automática.`
+    : `O pagamento é feito pela <b>HubPay</b>. Use no checkout o mesmo e-mail da sua conta: <b>${esc(b.email || '')}</b>. O acesso é liberado sozinho assim que o pagamento é aprovado. Cada pagamento soma ${period === 'year' ? '365' : '30'} dias.`}</span></p>` : ''}
+  <div class="card"><h2>Pagamentos</h2>${b.history.length ? `<table class="pay-hist"><thead><tr><th>Data</th><th>Plano</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>${b.history.map((h) => `<tr><td class="mono">${when(h.received_at)}</td><td>${esc(h.plan || '—')}${h.days ? ` <span class="muted">· ${h.days} dias</span>` : ''}</td><td><span class="tag ${(ST[h.status] || [''])[0]}">${esc((ST[h.status] || [0, h.status])[1])}</span></td><td class="n mono">${h.amount ? money(h.amount) : '—'}</td></tr>`).join('')}</tbody></table>` : `<div class="empty pay-empty">${ic('coins', 'lg')}<span>Nenhum pagamento ainda. Quando você assinar, o recibo aparece aqui.</span></div>`}</div>`}`;
+  $$('[data-goplans]').forEach((x) => (x.onclick = () => { const t = $('#planos'); if (t) t.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); }));
   $$('[data-p]').forEach((x) => (x.onclick = () => { ROUTES.assinatura.period = x.dataset.p; route(); }));
   $$('[data-buy]').forEach((x) => (x.onclick = () => run(x, async () => pixDrawer(await api('POST', '/api/billing/charge', { plan: x.dataset.buy, period }), b.plans))));
   $$('[data-open]').forEach((x) => (x.onclick = () => run(x, async () => pixDrawer(await api('GET', `/api/billing/charge/${x.dataset.open}`), b.plans))));
@@ -1438,13 +1485,14 @@ function pixDrawer(c, plans) {
   const plan = plans.find((p) => p.id === c.plan);
   let timer = null, done = false;
   const img = c.qr_base64 ? (c.qr_base64.startsWith('data:') ? c.qr_base64 : `data:image/png;base64,${c.qr_base64}`) : '';
+  const stHtml = (cls, title, sub) => `<span class="ps-ico" aria-hidden="true">${cls === 'ok' ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : cls === 'err' ? ic('x') : '<i></i>'}</span><div><b>${title}</b><span>${sub}</span></div>`;
   drawer(`Pagar com Pix · ${esc(plan?.name || c.plan)}`, `<div class="pix">
-      <div class="pix-amount"><small>${c.period === 'year' ? 'Plano anual · 365 dias' : 'Plano mensal · 30 dias'}</small><b>${money(c.amount)}</b></div>
-      ${img ? `<img class="pix-qr" src="${img}" alt="QR Code do Pix">` : ''}
-      <ol class="pix-steps small muted"><li>Abra o app do seu banco e escolha <b>Pix › Ler QR Code</b> ou <b>Pix copia e cola</b>.</li><li>Confira o valor e pague.</li><li>Esta tela confirma sozinha e libera o acesso.</li></ol>
-      <label class="small muted">Pix copia e cola<div class="pix-code mono">${esc(c.qr_code || '')}</div></label>
-      <button class="btn primary" id="pixcopy">${ic('copy')}Copiar código Pix</button>
-      <div class="statusline warn" id="pixst"><span class="dot warn"></span><div><b>Aguardando pagamento</b><span>${c.expires_at ? `vale até ${new Date(c.expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'confirmação automática'}</span></div></div>
+      <div class="pix-amount"><span class="small muted">${c.period === 'year' ? 'Plano anual · 365 dias' : 'Plano mensal · 30 dias'}</span><b class="mono">${money(c.amount)}</b></div>
+      ${img ? `<div class="pix-qr-tile"><img class="pix-qr" src="${img}" alt="QR Code do Pix" width="200" height="200"></div>` : ''}
+      <ol class="pix-steps"><li>Abra o app do seu banco e escolha <b>Pix › Ler QR Code</b> ou <b>Pix copia e cola</b>.</li><li>Confira o valor e pague.</li><li>Esta tela confirma sozinha e libera o acesso.</li></ol>
+      <div class="pix-cc"><span class="small muted">Pix copia e cola</span><div class="pix-code mono">${esc(c.qr_code || '')}</div></div>
+      <button class="btn primary pix-copy" id="pixcopy">${ic('copy')}Copiar código Pix</button>
+      <div class="pix-status wait" id="pixst" role="status" aria-live="polite">${stHtml('wait', 'Aguardando pagamento', c.expires_at ? `vale até ${new Date(c.expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · confirmação automática` : 'confirmação automática')}</div>
     </div>`, '', (dr) => {
     $('#pixcopy', dr).onclick = () => copy(c.qr_code || '');
     const st = $('#pixst', dr);
@@ -1454,13 +1502,13 @@ function pixDrawer(c, plans) {
         const r = await api('GET', `/api/billing/charge/${c.id}`);
         if (r.status === 'paid') {
           done = true; clearInterval(timer);
-          st.className = 'statusline ok'; st.innerHTML = `<span class="dot ok"></span><div><b>Pagamento confirmado</b><span>plano ${esc(plan?.name || c.plan)} liberado${r.access?.until ? ` até ${new Date(r.access.until).toLocaleDateString('pt-BR')}` : ''}</span></div>`;
+          st.className = 'pix-status ok'; st.innerHTML = stHtml('ok', 'Pagamento confirmado', `plano ${esc(plan?.name || c.plan)} liberado${r.access?.until ? ` até ${new Date(r.access.until).toLocaleDateString('pt-BR')}` : ''}`);
           toast('Pagamento confirmado. Obrigado!', 6000);
           ME = await api('GET', '/api/me'); if (typeof paintPlan === 'function') paintPlan();
           setTimeout(() => { if (dr.close) dr.close(); route(); }, 2500);
         } else if (r.status === 'expired') {
           done = true; clearInterval(timer);
-          st.className = 'statusline err'; st.innerHTML = '<span class="dot err"></span><div><b>Este Pix venceu</b><span>feche e gere outro</span></div>';
+          st.className = 'pix-status err'; st.innerHTML = stHtml('err', 'Este Pix venceu', 'feche e gere outro');
         }
       } catch { /* tenta de novo */ }
     };
