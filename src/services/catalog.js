@@ -369,6 +369,16 @@ async function feedLog(cat, token, feedLogId) {
   } catch (e) { return { feed_log_id: feedLogId, error: e.message }; }
 }
 
+function rawStatus(p) {
+  const out = { keys: Object.keys(p).slice(0, 80) };
+  for (const [k, v] of Object.entries(p)) {
+    if (!/status|audit|review|reject|eligib|active|approv|qualit|issue|diagnos/i.test(k)) continue;
+    const j = JSON.stringify(v ?? null);
+    out[k] = j.length <= 800 ? v : j.slice(0, 800);
+  }
+  return out;
+}
+
 export async function syncProductReview(catalogId, { quiet = false } = {}) {
   await ensureReviewColumns();
   const cat = await getCatalog(catalogId);
@@ -402,6 +412,8 @@ export async function syncProductReview(catalogId, { quiet = false } = {}) {
         product_id: p.product_id || null, active: p.active_status || null, image_status: image,
         image_problem: IMAGE_PROBLEM[image] || null, eligible: p.ad_creation_eligible === 'AVAILABLE',
         reasons, upload_issues: uploadIssues.get(r.sku_id) || [],
+        // campos de situação como o TikTok mandou, para conferir o formato real da resposta
+        raw: rawStatus(p),
       };
       if (info.eligible) count.eligible++;
     } else {
