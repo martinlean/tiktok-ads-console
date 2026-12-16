@@ -72,7 +72,7 @@ const timers = [
   every(5 * 60e3, 'catalogo-aprovacao', perWorkspace('catalogo-aprovacao', async () => {
     const r = await autoReview();
     for (const c of r.done) {
-      await telegram(`Catálogo "${c.name}": análise do TikTok terminou. ${c.approved} aprovado(s)${c.rejected ? `, ${c.rejected} reprovado(s): veja o motivo no catálogo` : ''}.`);
+      await telegram(`Catálogo "${c.name}": análise do TikTok terminou. ${c.approved} disponível(is) no TikTok${c.rejected ? `, ${c.rejected} reprovado(s): veja o motivo no catálogo` : ''}.`);
       await catalogoAnalisado(ws(), c).catch(() => {});
     }
     return r.checked;

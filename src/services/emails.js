@@ -98,10 +98,10 @@ ${v.erros ? `<p><b style="color:#FA7F75">${v.erros} campanha${v.erros === 1 ? ''
     botao: 'Reconectar', link: app('conexoes'),
   }),
   catalogo: (v) => ({
-    assunto: v.reprovados ? `Catálogo "${v.catalogo}": ${v.aprovados} aprovados, ${v.reprovados} reprovados` : `Catálogo "${v.catalogo}" aprovado no TikTok`,
-    titulo: v.reprovados ? 'O TikTok terminou de analisar seu catálogo' : 'Seu catálogo foi aprovado',
-    corpo: `<p>O TikTok terminou a análise do catálogo <b>${v.catalogo}</b>: <b>${v.aprovados} produto${v.aprovados === 1 ? '' : 's'} aprovado${v.aprovados === 1 ? '' : 's'}</b>${v.reprovados ? ` e <b style="color:#FA7F75">${v.reprovados} reprovado${v.reprovados === 1 ? '' : 's'}</b>` : ''}.</p>
-${v.reprovados ? `<p>No catálogo, o filtro "Reprovados" mostra o motivo e a sugestão do TikTok para cada produto.${v.motivos ? '</p>' + v.motivos + '<p>' : ''}</p>` : '<p>Os produtos aprovados já podem ir para anúncios de catálogo.</p>'}`,
+    assunto: v.reprovados ? `Catálogo "${v.catalogo}": ${v.aprovados} disponíveis, ${v.reprovados} reprovados` : `Catálogo "${v.catalogo}" disponível no TikTok`,
+    titulo: v.reprovados ? 'O TikTok terminou de analisar seu catálogo' : 'Seu catálogo está disponível no TikTok',
+    corpo: `<p>O TikTok terminou a análise do catálogo <b>${v.catalogo}</b>: <b>${v.aprovados} produto${v.aprovados === 1 ? '' : 's'} disponíve${v.aprovados === 1 ? 'l' : 'is'}</b>${v.reprovados ? ` e <b style="color:#FA7F75">${v.reprovados} reprovado${v.reprovados === 1 ? '' : 's'}</b>` : ''}.</p>
+${v.reprovados ? `<p>No catálogo, o filtro "Reprovados" mostra o motivo e a sugestão do TikTok para cada produto.${v.motivos ? '</p>' + v.motivos + '<p>' : ''}</p>` : '<p>Os produtos disponíveis já podem ir para anúncios de catálogo.</p>'}`,
     botao: 'Abrir o catálogo', link: app(`catalogos/${v.id}`),
   }),
   resumo: (v) => ({
@@ -118,7 +118,7 @@ export const AVISOS = {
   lote: 'Lote pronto (com ou sem erros)',
   regra: 'Regra automática pausou ou religou conjuntos (no máximo 1 por hora)',
   conexao: 'Conexão com o TikTok caiu (no máximo 1 por dia)',
-  catalogo: 'Catálogo terminou a análise do TikTok (aprovados e reprovados)',
+  catalogo: 'Catálogo terminou a análise do TikTok (disponíveis e reprovados)',
   resumo: 'Resumo da semana, segunda de manhã',
 };
 export const RESUMO_HORA = 8; // segunda-feira, horário de Brasília

@@ -85,7 +85,7 @@ ROUTES.catalogos = async (arg) => {
     const ring = local ? ctRing([[c.valid, 'ok'], [c.invalid, 'err']], c.products, `${pct}%`)
       : rs ? ctRing([[rs.approved || 0, 'ok'], [rs.processing || 0, 'mid'], [rs.rejected || 0, 'err']], (rs.approved || 0) + (rs.processing || 0) + (rs.rejected || 0), `${pct}%`) : ctRing([], 0, '—');
     const legend = local ? [['ok', 'válidos', c.valid], ['err', 'com erro', c.invalid], ['mid', 'no feed hoje', c.valid]]
-      : rs ? [['ok', 'aprovados', rs.approved || 0], ['mid', 'em análise', rs.processing || 0], ['err', 'reprovados', rs.rejected || 0]] : [['ok', 'válidos', c.valid], ['err', 'com erro', c.invalid], ['mid', 'enviados', c.sent]];
+      : rs ? [['ok', 'disponíveis', rs.approved || 0], ['mid', 'em análise', rs.processing || 0], ['err', 'reprovados', rs.rejected || 0]] : [['ok', 'válidos', c.valid], ['err', 'com erro', c.invalid], ['mid', 'enviados', c.sent]];
     const ti = c.top_issue;
     return `<article class="ct-card" data-cat="${esc(c.catalog_id)}" tabindex="0">
       <div class="ct-mwrap">${ctMosaic(c.thumbs || [], c.products)}<span class="ct-origin">${ic(local ? 'link' : 'check')}${local ? 'Só no console · feed' : `TikTok · ${esc(bcName[c.bc_id] || 'BC')}`}</span></div>
@@ -109,7 +109,7 @@ ROUTES.catalogos = async (arg) => {
   ${cats.length ? `<div class="ct-kpis">
     <div class="ct-kpi"><span class="l">Catálogos</span><div class="v"><b>${cats.length}</b><small>${tt.length} no TikTok · ${loc.length} só no console</small></div></div>
     <div class="ct-kpi"><span class="l">Produtos</span><div class="v"><b>${num(total)}</b><small class="mono">${total ? num((valid / total) * 100, 1) : 0}% válidos</small></div>${ctStack([[valid, 'ok'], [invalid, 'err']], total)}</div>
-    <div class="ct-kpi"><span class="l">Aprovados no TikTok${tip('Produtos enviados pela API que o TikTok já aprovou. Barra: aprovados, em análise e reprovados.')}</span><div class="v"><b>${num(ap)}</b><small class="mono ok-t">de ${num(sent)} enviados</small></div>${ctStack([[ap, 'ok'], [pr, 'mid'], [rj, 'err']], ap + pr + rj)}</div>
+    <div class="ct-kpi"><span class="l">Disponíveis no TikTok${tip('Produtos enviados pela API que estão ligados e disponíveis no TikTok (podem rodar anúncio). Barra: disponíveis, em análise e reprovados.')}</span><div class="v"><b>${num(ap)}</b><small class="mono ok-t">de ${num(sent)} enviados</small></div>${ctStack([[ap, 'ok'], [pr, 'mid'], [rj, 'err']], ap + pr + rj)}</div>
     <div class="ct-kpi"><span class="l">Precisam de atenção</span><div class="v"><b class="${invalid + rj ? 'err-t' : ''}">${num(invalid + rj)}</b>${firstBad ? `<a href="#catalogos/${encodeURIComponent(firstBad.catalog_id)}" class="small">ver e corrigir</a>` : '<small>tudo certo</small>'}</div><small class="ct-kd"><span class="err-t">${num(invalid)}</span> com erro <span class="err-t">${num(rj)}</span> reprovados</small></div></div>
   <div class="toolbar">${seg('ctF', [['all', `Todos <small>${cats.length}</small>`], ['tt', `No TikTok <small>${tt.length}</small>`], ['local', `Só no console <small>${loc.length}</small>`]], st.lf)}
     <div class="search">${ic('search')}<input id="ctQ" placeholder="Buscar catálogo ou BC" value="${esc(st.lq)}"></div>
@@ -225,7 +225,7 @@ const CT_FIELD = {
 };
 const CT_AVAIL = [['in stock', 'Em estoque'], ['out of stock', 'Esgotado'], ['preorder', 'Pré-venda'], ['available for order', 'Sob encomenda']];
 const CT_COND = [['new', 'Novo'], ['refurbished', 'Recondicionado'], ['used', 'Usado']];
-const CT_RV = { approved: ['ok', 'aprovado'], rejected: ['err', 'reprovado'], processing: ['mid', 'em análise'], sent: ['mid', 'enviado'], not_found: ['err', 'fora do TikTok'], not_sent: ['', 'não enviado'] };
+const CT_RV = { approved: ['ok', 'disponível'], unavailable: ['off', 'indisponível'], rejected: ['err', 'reprovado'], processing: ['mid', 'em análise'], sent: ['mid', 'enviado'], not_found: ['err', 'fora do TikTok'], not_sent: ['', 'não enviado'] };
 // o que fazer com cada produto, em português, com o botão da linha
 function ctTodo(p) {
   const e = p.issues?.errors || [], w = p.issues?.warnings || [], i = p.review_info || {};
@@ -286,16 +286,16 @@ async function catalogPage(id) {
       <button class="btn icon ct-more" id="ctMore" aria-label="Mais ações">${ic('menu')}</button></div></div>
   <div class="ct-top">
     <section class="ct-box ct-health">${ctRing([[score, score >= 90 ? 'ok' : score >= 70 ? 'mid' : 'err']], 100, `${score}<small>de 100</small>`, 92)}
-      <div><span class="ct-lbl">Saúde${tip('Média de produtos válidos, aprovados no TikTok, com foto boa (500 × 500 ou mais) e com marca.')}</span><b class="ct-phrase">${phrase}</b>
+      <div><span class="ct-lbl">Saúde${tip('Média de produtos válidos, disponíveis no TikTok, com foto boa (500 × 500 ou mais) e com marca.')}</span><b class="ct-phrase">${phrase}</b>
         <ul class="ct-bars">${health.map(([l, v]) => `<li><span>${l}</span><i><em class="${v >= 90 ? 'ok' : v >= 70 ? 'mid' : 'err'}" style="width:${v}%"></em></i><b class="mono">${v}%</b></li>`).join('')}</ul></div></section>
     ${local ? `<section class="ct-box ct-appr"><div class="ct-bh"><span class="ct-lbl">No feed hoje${tip('O TikTok relê o link de feed sozinho todo dia. Só produtos válidos entram.')}</span></div>
         <div class="ct-big"><b>${num(cat.valid)}</b><span>produtos válidos vão no link de feed</span></div>${ctStack([[cat.valid, 'ok'], [cat.invalid, 'err']], cat.products)}
         <div class="ct-filters"><button data-f2="valid"><i class="ok"></i><b>${num(cat.valid)}</b>válidos</button><button data-f2="invalid"><i class="err"></i><b>${num(cat.invalid)}</b>com erro</button></div></section>`
-    : `<section class="ct-box ct-appr"><div class="ct-bh"><span class="ct-lbl">Aprovação no TikTok${tip('O TikTok analisa cada produto enviado. Só os aprovados, ativos e em estoque podem ir para anúncio.')}</span>
+    : `<section class="ct-box ct-appr"><div class="ct-bh"><span class="ct-lbl">Situação no TikTok${tip('Como aparece no Gerente de Catálogo do TikTok: disponível (ligado e em estoque, pode rodar anúncio), em análise, reprovado (com o motivo) ou indisponível.')}</span>
           <span class="small faint">${ic('clock')}conferido ${ctAgo(cat.review_checked_at)}</span>${STATUS.tiktok && cat.sent ? `<button class="btn sm icon" id="review2" aria-label="Conferir agora">${ic('refresh')}</button>` : ''}</div>
-        <div class="ct-big"><b>${num(rs?.eligible || 0)}</b><span>podem ir para anúncio agora</span></div>
+        <div class="ct-big"><b>${num(rs?.approved || 0)}</b><span>disponíveis para anúncio</span></div>
         ${ctStack([[rs?.approved || 0, 'ok'], [rs?.processing || 0, 'mid'], [rs?.rejected || 0, 'err'], [(rs?.not_sent || 0) + (rs?.not_found || 0), 'off']], cat.products)}
-        <div class="ct-filters">${[['approved', 'ok', 'aprovados'], ['processing', 'mid', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_sent', 'off', 'não enviados']].map(([k, c, l]) => `<button data-rv="${k}" class="${st.review === k ? 'on' : ''}"><i class="${c}"></i><b>${num(rs?.[k] || (k === 'not_sent' && !rs ? cat.products - cat.sent : 0))}</b>${l}</button>`).join('')}</div></section>`}
+        <div class="ct-filters">${[['approved', 'ok', 'disponíveis'], ['processing', 'mid', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_sent', 'off', 'não enviados']].map(([k, c, l]) => `<button data-rv="${k}" class="${st.review === k ? 'on' : ''}"><i class="${c}"></i><b>${num(rs?.[k] || (k === 'not_sent' && !rs ? cat.products - cat.sent : 0))}</b>${l}</button>`).join('')}</div></section>`}
     <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : `<button class="btn primary ct-send" id="pushTop" ${STATUS.tiktok ? '' : 'disabled'}>${ic('upload')}Enviar ao TikTok${changes ? `<span class="ct-badge">${ctPlural(changes, 'mudança', 'mudanças')}</span>` : ''}</button>`}
       <span class="ct-lbl">Link do feed${tip('Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados. O TikTok relê sozinho todo dia.')}</span>
       <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
@@ -314,7 +314,7 @@ async function catalogPage(id) {
       <button class="btn sm" data-fix="${esc(g.key)}" data-act="${g.action}">${ic(actLabel[g.action][1])}${actLabel[g.action][0]}</button></div>`).join('')}</div></section>` : '');
   const priceCell = (d) => (d.sale_price != null ? `<s>${money(d.price, cur)}</s><b>${money(d.sale_price, cur)}</b>` : d.price != null ? `<b>${money(d.price, cur)}</b>` : '—');
   const okChip = (p) => (p.valid ? (p.issues?.warnings?.length ? pill('warn', ctPlural(p.issues.warnings.length, 'aviso', 'avisos')) : pill('ok', 'válido')) : pill('err', 'com erro'));
-  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = CT_RV[k] || ['', k]; const t = k === 'processing' && p.review_info?.active === 'ACTIVATED' ? ' title="Ligado no catálogo do TikTok, mas a análise ainda não terminou: só pode ir para anúncio depois de aprovado"' : ''; return `<span class="ct-rv"${t}><i class="${c}"></i>${l}${t ? ' · ligado' : ''}</span>${p.review_info?.eligible ? '<span class="ct-elig">pode anunciar</span>' : ''}`; };
+  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = CT_RV[k] || ['', k]; return `<span class="ct-rv"><i class="${c}"></i>${l}</span>`; };
   const stockCell = (d) => (d.availability === 'out of stock' ? '<span class="err-t">Esgotado</span>' : CT_AVAIL.find((a) => a[0] === d.availability)?.[1] || 'Em estoque');
   const counts = { '': cat.products, valid: cat.valid, invalid: cat.invalid, unsent: changes };
   const activeIssue = st.issue ? groups.find((g) => g.key === st.issue) : null;
@@ -377,7 +377,7 @@ async function catalogPage(id) {
 
   /* ---- Publicar ---- */
   const up = (rs?.uploads || []).filter((u) => u.status || u.error).slice(-1)[0];
-  const publishTab = () => `<div class="ct-pnums"><div><span>Válidos</span><b>${num(cat.valid)}</b></div><div><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></div>${!local ? `<div><span>Enviados pela API</span><b>${num(cat.sent)}</b></div><div><span>Aprovados</span><b class="ok-t">${num(rs?.approved || 0)}</b></div>` : ''}<div><span>Moeda</span><b>${esc(cur)}</b></div></div>
+  const publishTab = () => `<div class="ct-pnums"><div><span>Válidos</span><b>${num(cat.valid)}</b></div><div><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></div>${!local ? `<div><span>Enviados pela API</span><b>${num(cat.sent)}</b></div><div><span>Disponíveis</span><b class="ok-t">${num(rs?.approved || 0)}</b></div>` : ''}<div><span>Moeda</span><b>${esc(cur)}</b></div></div>
     ${local ? `<section class="ct-box ct-link"><div><span class="ct-lbl">Catálogo só no console</span><b>Ligar ao TikTok e enviar</b></div>
       ${STATUS.tiktok && conns.bcs.length ? `${field('Business Center', `<select id="pushbc">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)}</option>`).join('')}</select>`)}
         ${field('Catálogo no TikTok', `${seg('pushmode', [['new', 'Criar um novo'], ['old', 'Usar um existente']], 'new')}<input id="pushcat" class="mono" hidden aria-label="ID do catálogo no TikTok">`, 'Use um existente se o catálogo já foi criado no TikTok Ads Manager.')}
@@ -424,7 +424,7 @@ async function catalogPage(id) {
   $$('[data-f2]').forEach((b) => (b.onclick = () => { st.filter = st.filter === b.dataset.f2 ? '' : b.dataset.f2; st.issue = ''; st.skus = null; st.tab = 'produtos'; st.page = 0; again(); }));
   const doPush = async (body2 = {}) => { const r = await api('POST', `/api/catalogs/${enc}/push`, body2); toast(`${ctPlural(r.sent, 'produto enviado', 'produtos enviados')} ao TikTok`); return r; };
   $('#pushTop') && ($('#pushTop').onclick = (e) => run(e.currentTarget, async () => { await doPush(); again(); }));
-  const doReview = async () => { const r = await api('POST', `/api/catalogs/${enc}/review`); AR[id] = Date.now(); toast(`${r.approved} aprovados, ${r.processing} em análise, ${r.rejected} reprovados`); again(); };
+  const doReview = async () => { const r = await api('POST', `/api/catalogs/${enc}/review`); AR[id] = Date.now(); toast(`${r.approved} disponíveis, ${r.processing} em análise, ${r.rejected} reprovados`); again(); };
   $('#review2') && ($('#review2').onclick = (e) => run(e.currentTarget, doReview));
   $('#ctMore').onclick = async (e) => {
     const k = await ctMenu(e.currentTarget, [['feed', 'link', 'Copiar link do feed'], ['csv', 'download', 'Baixar planilha TikTok'], ['rotate', 'refresh', 'Trocar link do feed'], ['del', 'trash', 'Remover catálogo', true]]);

@@ -358,7 +358,7 @@ export async function deleteProductSet(catalogId, setId) {
 
 // Situação de cada produto no TikTok: aprovado, reprovado (com motivo e sugestão), em análise, imagem com problema,
 // se já pode ir para anúncio. Junta também o relatório do último envio (erros por campo).
-const REVIEW_LABEL = { approved: 'aprovado', rejected: 'reprovado', processing: 'em análise', sent: 'enviado (aguardando o TikTok)', not_found: 'não está no TikTok', not_sent: 'não enviado' };
+const REVIEW_LABEL = { approved: 'disponível no TikTok', unavailable: 'indisponível no TikTok', rejected: 'reprovado', processing: 'em análise', sent: 'enviado (aguardando o TikTok)', not_found: 'não está no TikTok', not_sent: 'não enviado' };
 const IMAGE_PROBLEM = { FAIL: 'o TikTok não conseguiu baixar a imagem', FILTERED: 'imagem menor que 500x500', NOT_SUPPORTED: 'formato de imagem não aceito (use JPG ou PNG)', NO_FOUND: 'imagem não encontrada no link' };
 
 async function feedLog(cat, token, feedLogId) {
@@ -403,14 +403,20 @@ export async function syncProductReview(catalogId, { quiet = false } = {}) {
   for (const u of uploads) for (const i of u.issues || []) if (i.sku_id) uploadIssues.set(i.sku_id, [...(uploadIssues.get(i.sku_id) || []), i]);
 
   const rows = await all('SELECT sku_id, sent_at FROM catalog_products WHERE catalog_id=$1', [catalogId]);
-  const count = { approved: 0, rejected: 0, processing: 0, sent: 0, not_found: 0, not_sent: 0, eligible: 0 };
+  const count = { approved: 0, rejected: 0, processing: 0, unavailable: 0, sent: 0, not_found: 0, not_sent: 0, eligible: 0 };
   const problems = [];
   for (const r of rows) {
     const p = seen.get(r.sku_id);
     let status, info;
     if (p) {
       const audit = p.audit || {};
-      status = String(audit.audit_status || p.audit_status || 'processing').toLowerCase();
+      // Como o Gerente de Catálogo do TikTok mostra: reprovado na análise → reprovado; ligado e disponível →
+      // "disponível no TikTok" (na prática já roda anúncio, mesmo com a análise da API ainda "processing");
+      // desligado ou indisponível → indisponível. Só fica "em análise" o que o TikTok ainda não processou.
+      const audit_ = String(audit.audit_status || p.audit_status || '').toLowerCase();
+      const off = p.active_status === 'DEACTIVATED' || p.available === false;
+      status = audit_ === 'rejected' ? 'rejected' : audit_ === 'approved' ? 'approved'
+        : off ? 'unavailable' : p.active_status === 'ACTIVATED' ? 'approved' : 'processing';
       const reasons = (audit.reject_info || p.reject_info || []).map((x) => ({ reason: x.reason, suggestion: x.suggestion, placements: x.affected_placement, countries: x.affected_country }));
       const image = p.image_status || null;
       info = {
@@ -432,7 +438,7 @@ export async function syncProductReview(catalogId, { quiet = false } = {}) {
   }
   const summary = { checked_at: new Date().toISOString(), total: rows.length, in_tiktok: seen.size, ...count, uploads };
   await q('UPDATE catalogs SET review_summary=$2, review_checked_at=now() WHERE catalog_id=$1', [catalogId, JSON.stringify(summary)]);
-  if (!quiet) await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} aprovado(s), ${count.rejected} reprovado(s), ${count.processing} em análise`, 'catalogo.aprovacao',
+  if (!quiet) await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} disponível(is), ${count.rejected} reprovado(s), ${count.processing} em análise`, 'catalogo.aprovacao',
     { catalog_id: cat.catalog_id, catalog: cat.name, approved: count.approved, rejected: count.rejected, processing: count.processing });
   return { catalog_id: catalogId, name: cat.name, ...summary, labels: REVIEW_LABEL, problems: problems.slice(0, 200) };
 }
@@ -454,7 +460,7 @@ export async function autoReview({ max = 3 } = {}) {
       const r = await syncProductReview(c.catalog_id, { quiet: true });
       const left = await one(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND ${PENDING_SQL}`, [c.catalog_id]);
       if (!left.n) {
-        await logEvent(r.rejected ? 'warn' : 'info', 'catalogo', `análise do catálogo ${r.name} terminou: ${r.approved} aprovado(s), ${r.rejected} reprovado(s)`, 'catalogo.analise_concluida',
+        await logEvent(r.rejected ? 'warn' : 'info', 'catalogo', `análise do catálogo ${r.name} terminou: ${r.approved} disponível(is), ${r.rejected} reprovado(s)`, 'catalogo.analise_concluida',
           { catalog_id: c.catalog_id, catalog: r.name, approved: r.approved, rejected: r.rejected, eligible: r.eligible });
         done.push({ catalog_id: c.catalog_id, name: r.name, approved: r.approved, rejected: r.rejected, eligible: r.eligible, checked_at: r.checked_at, problems: r.problems.slice(0, 5) });
       }
