@@ -1,3 +1,4 @@
+import { paymentConfirmed } from './emails.js';
 // Planos, limites e acesso de cada cliente (espaço de trabalho). Cobrança: HubPay (pagamento a cada mês ou ano).
 import { one, all, q, getAppSetting, setAppSetting, logEvent } from '../db.js';
 import { ws } from '../tenant.js';
@@ -111,6 +112,7 @@ export function matchPlan(body, plans) {
 export async function applyPayment({ workspaceId, plan, days }) {
   await q(`UPDATE workspaces SET plan=$2, status='active', paid_until = GREATEST(COALESCE(paid_until, now()), now()) + ($3 || ' days')::interval WHERE id=$1`,
     [workspaceId, plan, String(days)]);
+  await paymentConfirmed(workspaceId).catch(() => {}); // e-mail "pagamento confirmado"
 }
 
 export async function recordBilling(body) {

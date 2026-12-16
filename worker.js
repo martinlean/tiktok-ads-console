@@ -9,6 +9,7 @@ import { syncSpend, syncAdgroups } from './src/services/spend.js';
 import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { checkAlerts } from './src/services/alerts.js';
+import { checkLifecycle } from './src/services/emails.js';
 import { sleep } from './src/util.js';
 
 const PARALLEL = Number(process.env.WORKER_PARALLEL || 3);
@@ -61,6 +62,7 @@ const timers = [
   every(60e3, 'regra', perWorkspace('regra', () => runRules().then((r) => r.acted), 'rules')),
   every(5 * 60e3, 'revisao', perWorkspace('revisao', () => syncReview())),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
+  every(30 * 60e3, 'emails', () => checkLifecycle()), // avisos de teste/plano acabando (uma vez por ciclo)
 ];
 const loops = Array.from({ length: PARALLEL }, (_, i) => queueLoop(i + 1));
 

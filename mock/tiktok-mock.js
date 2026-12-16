@@ -274,6 +274,7 @@ routes['smart_plus/adgroup/update/'] = (p) => setGroupBudget(p.advertiser_id, p.
 routes['adgroup/budget/update/'] = (p) => { for (const b of p.budget || []) { const e = setGroupBudget(p.advertiser_id, b.adgroup_id, b.budget); if (e) return e; } return [0, 'OK', {}]; };
 
 const HP = { charges: {}, keys: {}, n: 0 };
+const MAILS = [];
 const HP_KEY = 'hp_live_chave_de_teste_9f3a';
 async function hubpay(req, res, u) {
   const out = (st, body) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -307,6 +308,14 @@ const server = http.createServer(async (req, res) => {
     back.searchParams.set('state', u.searchParams.get('state'));
     res.writeHead(302, { Location: back.toString() }); return res.end();
   }
+  // Resend simulado: guarda os e-mails para o teste conferir em /__mails
+  if (u.pathname === '/resend/emails' && req.method === 'POST') {
+    let raw = ''; for await (const ch of req) raw += ch;
+    if (req.headers.authorization !== 'Bearer re_teste_123') { res.writeHead(401); return res.end('{}'); }
+    const b = JSON.parse(raw || '{}'); MAILS.push({ to: b.to, subject: b.subject, from: b.from, html: b.html, text: b.text });
+    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ id: `em_${MAILS.length}` }));
+  }
+  if (u.pathname === '/__mails') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(MAILS)); }
   // HubPay simulada (API v1 de cobranças)
   if (u.pathname.startsWith('/hubpay/') || u.pathname.startsWith('/__hubpay/')) return hubpay(req, res, u);
   if (u.pathname === '/__state') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ...S, videos: Object.keys(S.videos).length })); }

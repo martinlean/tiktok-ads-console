@@ -120,6 +120,19 @@ CREATE INDEX IF NOT EXISTS campaigns_ws ON campaigns(workspace_id);
 ALTER TABLE adgroups ADD COLUMN IF NOT EXISTS budget numeric;
 ALTER TABLE adgroups ADD COLUMN IF NOT EXISTS budget_mode text;`,
   },
+  {
+    v: 6,
+    sql: `
+CREATE TABLE IF NOT EXISTS email_log (
+  id serial PRIMARY KEY,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  kind text NOT NULL,
+  ref text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz,
+  UNIQUE (workspace_id, kind, ref)
+);`,
+  },
 ];
 
 let done = null;

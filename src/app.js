@@ -30,6 +30,7 @@ import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
 import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
 import { createCharge, getCharge, refreshPending, chargeFromWebhook, chargesOf, hubpayStatus, saveHubpayKey, testHubpay } from './services/hubpay.js';
 import { uploadToken, registerMedia, listMedia, deleteMedia } from './services/media.js';
+import { mailReady, sendMail, TEXTOS, render, welcome } from './services/emails.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const secure = () => config.publicUrl.startsWith('https');
@@ -111,6 +112,7 @@ r.on('POST', '/api/signup', async (req, res) => {
   const applied = await applyPendingFor(email, w.id);
   await withWs(w.id, () => logEvent('info', 'conta', `conta criada por ${email}${applied ? ` (${applied} pagamento(s) aplicados)` : ''}`));
   await t.ok();
+  await welcome(w.id).catch(() => {}); // e-mail de boas-vindas (falha não impede o cadastro)
   await startSession(res, u.id, w.id);
   send(res, 200, { ok: true });
 }, { public: true });
@@ -120,19 +122,9 @@ r.on('POST', '/api/signup', async (req, res) => {
 const RESET_MIN = 60;
 const resetToken = (u) => sign(`p:${u.id}:${Date.now() + RESET_MIN * 6e4}:${String(u.pass_hash).slice(-16)}`);
 const resetLink = (u) => `${config.publicUrl}/app#redefinir/${encodeURIComponent(resetToken(u))}`;
-const mailReady = () => Boolean(config.mail.resendKey && config.mail.from);
 async function sendResetMail(u) {
-  const link = resetLink(u);
-  const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;color:#14110F">
-<h2 style="margin:0 0 12px">Redefinir sua senha do Kardume</h2>
-<p>Recebemos um pedido para trocar a senha da conta <b>${u.email.replace(/[<>&"]/g, '')}</b>.</p>
-<p><a href="${link}" style="display:inline-block;background:#2B59FF;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Criar senha nova</a></p>
-<p style="color:#615B52;font-size:13px">O link vale por ${RESET_MIN} minutos e só funciona uma vez. Se não foi você, ignore este e-mail: a senha atual continua valendo.</p></div>`;
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST', headers: { authorization: `Bearer ${config.mail.resendKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: config.mail.from, to: [u.email], subject: 'Redefinir sua senha do Kardume', html, text: `Crie uma senha nova (vale ${RESET_MIN} min): ${link}` }),
-  });
-  if (!r.ok) throw new Error(`envio de e-mail falhou (${r.status})`);
+  const esc = (x) => String(x).replace(/[<>&"]/g, '');
+  await sendMail(u.email, TEXTOS.senha({ email: esc(u.email), link: resetLink(u), minutos: RESET_MIN }));
 }
 r.on('GET', '/api/password/info', (req, res) => send(res, 200, { mail: mailReady(), contact: config.company.email || '' }), { public: true });
 // Resposta igual exista ou não a conta (não revela quem é cliente)
@@ -309,6 +301,15 @@ r.on('POST', '/api/admin/users/:id/reset-link', async (req, res, p) => {
   send(res, 200, { link: resetLink(u), minutes: RESET_MIN });
 }, { open: true });
 r.on('PUT', '/api/admin/plans', async (req, res) => { await superAdmin(req); send(res, 200, await savePlans((await readBody(req)).plans)); }, { open: true });
+// Prévia dos e-mails automáticos (só admin): /api/admin/emails/<tipo>
+r.on('GET', '/api/admin/emails/:kind', async (req, res, p) => {
+  await superAdmin(req);
+  const f = TEXTOS[p.kind];
+  if (!f) throw new HttpError(404, `tipos: ${Object.keys(TEXTOS).join(', ')}`);
+  const t = f({ nome: 'Ana', empresa: 'Loja Exemplo', plano: 'Pro', ate: '23/12/2026', dias: 2, email: 'voce@exemplo.com', link: `${config.publicUrl}/app`, minutos: 60 });
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(render(t).html);
+}, { open: true });
 r.on('GET', '/api/admin/billing', async (req, res) => {
   await superAdmin(req);
   const b = await billingConfig();

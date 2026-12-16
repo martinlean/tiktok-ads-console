@@ -12,6 +12,7 @@ const env = {
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
   MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
+  RESEND_API_KEY: 're_teste_123', MAIL_FROM: 'Kardume <nao-responda@exemplo.com>', RESEND_API_BASE: `http://localhost:${MOCK}/resend`,
 };
 Object.assign(process.env, env);
 const procs = [];
@@ -595,6 +596,41 @@ try {
   assert.equal(ov2.totals.paying, 1); assert.equal(ov2.totals.mrr, 197);
   ok('HubPay: pagamento aprovado libera 30 dias do plano certo, repetido não soma, pagamento antes do cadastro vale quando a conta nasce (anual = 365 dias), reembolso corta, produto desconhecido fica para o admin; MRR no admin');
 
+  // E-mails automáticos: boas-vindas, pagamento, senha, teste/plano acabando (uma vez por ciclo)
+  {
+    const mails = async () => (await fetch(`http://localhost:${MOCK}/__mails`)).json();
+    const sentTo = (ms, to, re) => ms.filter((m) => m.to.includes(to) && re.test(m.subject));
+    let ms = await mails();
+    assert.equal(sentTo(ms, 'cliente@b.com', /Bem-vindo/).length, 1, 'boas-vindas no cadastro');
+    assert.equal(sentTo(ms, 'cliente@b.com', /Pagamento confirmado: plano Start/).length, 1, 'pagamento confirmado');
+    assert.equal(sentTo(ms, 'novo@c.com', /Pagamento confirmado/).length, 1, 'pagamento feito antes do cadastro também avisa');
+    const w1 = sentTo(ms, 'cliente@b.com', /Bem-vindo/)[0];
+    assert.match(w1.html, /C8FF4D/); assert.match(w1.text, /\/app#painel/); assert.match(w1.from, /Kardume/);
+    await http('POST', '/api/password/forgot', { email: 'novo@c.com' });
+    ms = await mails();
+    const reset = sentTo(ms, 'novo@c.com', /Redefinir/)[0];
+    assert.ok(reset && /#redefinir\//.test(reset.text), 'link de senha nova por e-mail');
+    assert.equal((await http('GET', '/api/password/info')).mail, true);
+    const { checkLifecycle } = await import('../src/services/emails.js');
+    const wsOf = async (email) => (await q('SELECT workspace_id FROM users WHERE email=$1', [email])).rows[0].workspace_id;
+    const jarD = {};
+    await as(jarD, () => http('POST', '/api/signup', { name: 'Dora Teste', email: 'teste@d.com', password: 'senha-do-d-1' }));
+    await q(`UPDATE workspaces SET trial_ends_at = now() + interval '30 hours' WHERE id=$1`, [await wsOf('teste@d.com')]);
+    await q(`UPDATE workspaces SET plan='pro', paid_until = now() + interval '2 days' WHERE id=$1`, [await wsOf('novo@c.com')]);
+    await checkLifecycle(); await checkLifecycle(); // a segunda volta não repete nada
+    ms = await mails();
+    assert.equal(sentTo(ms, 'teste@d.com', /teste do Kardume acaba em 2 dias/).length, 1, 'teste acabando');
+    assert.equal(sentTo(ms, 'novo@c.com', /plano do Kardume vence em 2 dias/).length, 1, 'plano vencendo');
+    assert.equal(sentTo(ms, 'cliente@b.com', /plano do Kardume venceu/).length, 1, 'reembolso = plano vencido avisa uma vez');
+    await q(`UPDATE workspaces SET trial_ends_at = now() - interval '1 hour' WHERE id=$1`, [await wsOf('teste@d.com')]);
+    await checkLifecycle();
+    assert.equal(sentTo(await mails(), 'teste@d.com', /teste do Kardume terminou/).length, 1, 'teste terminou');
+    const prev = await http('GET', '/api/admin/emails/plano_vence', null, { raw: true });
+    assert.equal(prev.status, 200); assert.match(await prev.text(), /Renovar com Pix/);
+    await as(jarD, async () => assert.equal((await http('GET', '/api/admin/emails/boas_vindas', null, { raw: true })).status, 403));
+  }
+  ok('e-mails automáticos: boas-vindas, pagamento confirmado (inclusive pago antes do cadastro), senha, teste acabando/terminou, plano vencendo/venceu, sem repetir; prévia só para o admin');
+
   // Pix pela API da HubPay (sem checkout): chave no admin, QR no console, confirmação pela consulta
   await as(jarB, async () => {
     assert.equal((await http('GET', '/api/billing')).pix, false);
@@ -738,8 +774,10 @@ try {
   step('Recuperar senha');
   {
     const info = await http('GET', '/api/password/info');
-    assert.equal(info.mail, false);
-    await assert.rejects(http('POST', '/api/password/forgot', { email: 'cliente@b.com' }), /503/);
+    assert.equal(info.mail, true);
+    const before = (await (await fetch(`http://localhost:${MOCK}/__mails`)).json()).length;
+    assert.equal((await http('POST', '/api/password/forgot', { email: 'ninguem@nao-existe.com' })).ok, true, 'mesma resposta para e-mail sem conta');
+    assert.equal((await (await fetch(`http://localhost:${MOCK}/__mails`)).json()).length, before, 'e-mail sem conta não recebe nada');
     const [{ id: uidB }] = (await q("SELECT id FROM users WHERE email='cliente@b.com'")).rows;
     const { link } = await as(adminJar, () => http('POST', `/api/admin/users/${uidB}/reset-link`));
     const token = decodeURIComponent(link.split('#redefinir/')[1]);
@@ -755,7 +793,7 @@ try {
     });
     await as({}, () => http('POST', '/api/login', { email: 'cliente@b.com', password: 'senha-pelo-link-9' }));
   }
-  ok('link de nova senha: só o admin gera, vale uma vez, adulterado ou curto é recusado, entra com a senha nova; sem e-mail ligado o pedido diz para falar com o suporte');
+  ok('link de nova senha: só o admin gera, vale uma vez, adulterado ou curto é recusado, entra com a senha nova; pedido para e-mail sem conta responde igual e não envia nada');
 
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);
