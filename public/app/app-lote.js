@@ -20,6 +20,15 @@ const LOT_ERR = {
   other: { t: 'Outro erro do TikTok', d: 'Veja o detalhe técnico abaixo. Se não for algo do modelo, refazer costuma resolver.', a: [] },
 };
 
+// Tempo que falta, pelo ritmo real dos itens já terminados (o servidor calcula em d.eta)
+function lotEta(eta) {
+  if (!eta) return '';
+  if (!eta.seconds) return `<span class="lt-eta">${ic('clock')}<span>Calculando o tempo que falta…</span></span>`;
+  const m = Math.round(eta.seconds / 60), at = new Date(Date.now() + eta.seconds * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const left = eta.seconds < 60 ? 'menos de 1 min' : m < 60 ? `~${m} min` : `~${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  return `<span class="lt-eta">${ic('clock')}<span>Termina em <b>${left}</b>${eta.seconds >= 60 ? ` · por volta das ${at}` : ''}</span>${tip(`Pelo ritmo real das últimas ${eta.basis} campanhas terminadas: ${num(eta.per_min, 1)} por minuto.`)}</span>`;
+}
+
 ROUTES.lote = async (id) => {
   const d = await api('GET', `/api/batches/${id}`);
   const b = d.batch, items = d.items, cfg = b.config || {};
@@ -73,7 +82,7 @@ ROUTES.lote = async (id) => {
   <div class="card lt-prog"><div class="lt-prog-l"><div class="lt-big"><b class="mono">${done.length}</b><span>de ${items.length} campanha${items.length === 1 ? '' : 's'} criada${items.length === 1 ? '' : 's'}</span></div>
       ${splitBar([[done.length, 'ok'], [working.length, 'run'], [pending.length, 'wait'], [err.length, 'err']], items.length)}
       <div class="legend"><span><i class="ok"></i>Criadas <b>${done.length}</b></span><span><i class="run"></i>Subindo agora <b>${working.length}</b></span><span><i></i>Na fila <b>${pending.length}</b></span><span><i class="err"></i>Com erro <b>${err.length}</b></span></div>
-      ${running ? `<div class="lt-now">${now ? `<span>${pill('ok', 'Agora')}<span class="mono">${esc(now.account || now.advertiser_id)} · campanha ${now.seq} · ${esc(lotStepTxt(now.step) || 'começando')}</span></span>` : '<span class="mono faint">Aguardando a vez na fila…</span>'}<small class="faint">Pode fechar a página: a fila continua no servidor. Ativar agora liga só o que já foi criado.</small></div>` : ''}</div>
+      ${running ? `<div class="lt-now">${lotEta(d.eta)}${now ? `<span>${pill('ok', 'Agora')}<span class="mono">${esc(now.account || now.advertiser_id)} · campanha ${now.seq} · ${esc(lotStepTxt(now.step) || 'começando')}</span></span>` : '<span class="mono faint">Aguardando a vez na fila…</span>'}<small class="faint">Pode fechar a página: a fila continua no servidor. Ativar agora liga só o que já foi criado.</small></div>` : ''}</div>
     <div class="lt-kpis"><div><small>Anúncios</small><b class="mono">${num(createdAds)}</b><span class="faint">de ${num(plannedAds)} planejados</span></div>
       <div><small>Aprovados${tip('Anúncios que o TikTok já aprovou na revisão. A revisão é lida de tempos em tempos.')}</small><b class="mono ok-t">${num(approved)}</b><span class="faint">${inReview} em análise</span></div>
       <div><small>Reprovados</small><b class="mono${rejectedL.length ? ' err-t' : ''}">${rejectedL.length}</b><span class="faint">${rejectedL.length ? 'veja o motivo abaixo' : 'nenhum'}</span></div>
@@ -104,13 +113,24 @@ ROUTES.lote = async (id) => {
       const stepTxt = i.state === 'done' ? (b.activated_at ? 'criado e ativado' : 'criado (pausado)') : i.state === 'error' ? `parou em: ${esc(LOT_STEPS[Math.min(sx, 4)].toLowerCase())}` : i.state === 'pending' ? 'esperando a vez' : i.state === 'canceled' ? 'cancelada' : esc(lotStepTxt(i.step));
       const sit = { pending: pill('off', 'na fila'), working: '<span class="pill info live"><i></i>subindo</span>', done: pill('ok', 'criada'), error: pill('err', 'erro'), canceled: pill('off', 'cancelada') }[i.state] || esc(i.state);
       const why = i.state === 'error' ? `<small class="err-t lt-why" title="${esc(i.error || '')}">${esc((LOT_ERR[i.error_kind] || LOT_ERR.other).t)}</small>` : i.state === 'pending' && i.error ? '<small class="faint lt-why">tenta de novo em 1 min</small>' : '';
+      const fix = i.state === 'error' ? `<span class="lt-fix">${(i.video_errors || []).slice(0, 3).map((v) => `<button type="button" class="btn sm" data-rv="${v.video_id}" data-adv="${esc(i.advertiser_id)}" title="${esc(`${v.name}: ${v.error || ''}`)}">${ic('video')}Refazer vídeo${(i.video_errors || []).length > 1 ? ` ${esc(String(v.name).slice(0, 14))}` : ''}</button>`).join('')}<button type="button" class="btn sm" data-ri="${i.id}" aria-label="Refazer a campanha ${i.seq}">${ic('refresh')}Refazer</button></span>` : '';
       return `<tr><td class="mono faint">${i.seq}</td><td class="nowrap">${esc(i.account || i.advertiser_id)}</td><td><code class="mono lt-cn">${esc(i.campaign_name)}</code><small class="mono faint">${i.campaign_id ? esc(i.campaign_id) : 'ainda sem ID'}</small></td>
-        <td>${bar}<small class="faint">${stepTxt}</small></td><td class="small nowrap${rej ? ' err-t' : ''}">${ads.length ? `${ok}/${ads.length} ${rej ? `· ${rej} reprovado${rej === 1 ? '' : 's'}` : i.review?.pending ? `· ${i.review.pending} em análise` : 'aprovados'}` : '—'}</td><td>${sit}${why}</td></tr>`; }).join('')}</tbody></table>
+        <td>${bar}<small class="faint">${stepTxt}</small></td><td class="small nowrap${rej ? ' err-t' : ''}">${ads.length ? `${ok}/${ads.length} ${rej ? `· ${rej} reprovado${rej === 1 ? '' : 's'}` : i.review?.pending ? `· ${i.review.pending} em análise` : 'aprovados'}` : '—'}</td><td>${sit}${why}${fix}</td></tr>`; }).join('')}</tbody></table>
       <div class="lt-pg"><span class="faint small">${page.length} de ${rows.length} campanha${rows.length === 1 ? '' : 's'} nesta página</span>${pages > 1 ? `<div class="row"><span class="mono faint small">${st.page + 1}/${pages}</span><button class="btn icon sm" data-pg="-1" aria-label="Página anterior"${st.page ? '' : ' disabled'}>${ic('back')}</button><button class="btn icon sm" data-pg="1" aria-label="Próxima página"${st.page < pages - 1 ? '' : ' disabled'}>${ic('arrow')}</button></div>` : ''}</div>`
       : `<div class="tpl-none">${ic('search')}<div><b>Nenhuma campanha neste filtro</b></div></div>`;
   };
   drawRows();
-  $('#rows').onclick = (e) => { const p = e.target.closest('[data-pg]'); if (p) { st.page += Number(p.dataset.pg); drawRows(); } };
+  $('#rows').onclick = (e) => {
+    const p = e.target.closest('[data-pg]'); if (p) { st.page += Number(p.dataset.pg); drawRows(); return; }
+    const ri = e.target.closest('[data-ri]');
+    if (ri) return run(ri, async () => { await api('POST', `/api/batches/${id}/items/${ri.dataset.ri}/retry`); toast('Campanha de volta na fila'); route(); });
+    const rv = e.target.closest('[data-rv]');
+    if (rv) return run(rv, async () => {
+      const r = await api('POST', `/api/videos/${rv.dataset.rv}/retry`, { advertiser_id: rv.dataset.adv });
+      if (!r.ok) throw new Error(`o vídeo falhou de novo: ${r.error}`);
+      toast(`Vídeo enviado à conta${r.requeued ? ` · ${r.requeued} campanha${r.requeued === 1 ? '' : 's'} de volta na fila` : ''}`); route();
+    });
+  };
   $('#tf').onchange = (e) => { if (e.target.id === 'tf2') { st.f = segValue(e.target); st.page = 0; drawRows(); } };
   $('#accf').onchange = (e) => { st.acc = segValue(e.currentTarget); $('#accRows').innerHTML = accRows(st.acc); };
   $('#iq').oninput = (e) => { st.q = e.target.value; st.page = 0; drawRows(); };

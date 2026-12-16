@@ -135,3 +135,11 @@
   .lt-act-k { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .lt-mbar .btn:not(.primary) { display:none; }
 }
+
+/* tempo que falta e refazer por linha */
+.lt-eta { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
+.lt-eta svg { width:14px; height:14px; flex:none; }
+.lt-eta b { color:var(--text); font-weight:600; }
+.lt-fix { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.lt-fix .btn { padding:3px 8px; font-size:12px; }
+.lt-fix .btn svg { width:13px; height:13px; }

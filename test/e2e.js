@@ -12,6 +12,7 @@ const env = {
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
   MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
+  TELEGRAM_BOT_TOKEN: '123:tg-teste', TELEGRAM_API_BASE: `http://localhost:${MOCK}/telegram`, CDN_URL: `http://localhost:${MOCK}/cdn`, CDN_PASSWORD: 'cdn-teste',
   RESEND_API_KEY: 're_teste_123', MAIL_FROM: 'Kardume <nao-responda@exemplo.com>', RESEND_API_BASE: `http://localhost:${MOCK}/resend`,
 };
 Object.assign(process.env, env);
@@ -142,6 +143,17 @@ try {
   assert.equal((await http('POST', '/api/videos/delete', { ids: [extra.id] })).deleted, 1);
   assert.equal((await http('GET', '/api/videos')).length, 3);
   ok('3 vídeos na biblioteca');
+  {
+    // capa e duração: guardadas quando já se sabe no envio; medidas no navegador preenchem só o vazio
+    const [wm] = await http('POST', '/api/videos', { url: 'https://ypsxykj7bzueafg0.public.blob.vercel-storage.com/videos/meta-77.mp4', duration: 21.5, poster_url: 'https://ypsxykj7bzueafg0.public.blob.vercel-storage.com/capas/meta-77.jpg', width: 1080, height: 1920 });
+    assert.equal(Number(wm.duration), 21.5); assert.match(wm.poster_url, /meta-77\.jpg$/); assert.equal(wm.height, 1920);
+    const fm = await http('PATCH', '/api/videos/meta', { items: [{ id: videos[0].id, duration: 9.8, width: 720, height: 1280 }, { id: wm.id, duration: 99 }] });
+    assert.equal(fm.updated, 1, 'não sobrescreve duração já guardada');
+    const vs = await http('GET', '/api/videos');
+    assert.equal(Number(vs.find((v) => v.id === videos[0].id).duration), 9.8); assert.equal(Number(vs.find((v) => v.id === wm.id).duration), 21.5);
+    await http('POST', '/api/videos/delete', { ids: [wm.id] });
+  }
+  ok('vídeos com capa e duração no servidor (no envio ou medidos depois, sem sobrescrever)');
 
   step('Modelos');
   const base = {
@@ -336,6 +348,41 @@ try {
   assert.equal(errorKind('TikTok 0.1: conta 7 sem pixel com o nome "X"'), 'pixel');
   assert.equal(errorKind('TikTok 40100: too many requests'), 'rate');
   ok('rodízio na ordem marcada; modelos com contagem de uso; lotes com nº de contas; erro com causa (error_kind)');
+  {
+    // Antes de criar: pixel e identidade conta por conta
+    const ck = await http('POST', '/api/batches/check', { template_id: tWeb.id, advertiser_ids: active.slice(0, 2) });
+    assert.equal(ck.failing, 0); assert.ok(ck.accounts.every((a) => a.ok && a.pixel.ok && a.identity.ok && a.pixel.name === 'Pixel Loja'));
+    const tPix = await http('POST', '/api/templates', { name: 'Pixel errado', kind: 'web', config: { ...base, product: 'semPixel', pixel: { mode: 'name', name: 'Pixel Que Nao Existe' } } });
+    const ck2 = await http('POST', '/api/batches/check', { template_id: tPix.id, advertiser_ids: [...active.slice(0, 2), '7200000000000000006'] });
+    assert.equal(ck2.failing, 3); assert.ok(ck2.accounts.slice(0, 2).every((a) => a.problems[0].kind === 'pixel' && /Pixel Que Nao Existe/.test(a.problems[0].text)));
+    assert.equal(ck2.accounts[2].problems[0].kind, 'account', 'conta suspensa avisada');
+    await assert.rejects(http('POST', '/api/batches/check', { template_id: 999999, advertiser_ids: active }), /404/);
+    // Refazer um item só e tempo estimado
+    const b4 = await http('POST', '/api/batches', { template_id: tPix.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[0].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Sem pixel' });
+    const d4 = await waitBatch(b4.batch.id);
+    assert.equal(d4.items.filter((i) => i.state === 'error').length, 2); assert.equal(d4.eta, null);
+    assert.ok(d4.items.every((i) => Array.isArray(i.video_errors)), 'item com erro lista os vídeos que falharam na conta');
+    const it4 = d4.items[0];
+    assert.equal((await http('POST', `/api/batches/${b4.batch.id}/items/${it4.id}/retry`)).ok, true);
+    const d4b = await http('GET', `/api/batches/${b4.batch.id}`);
+    assert.ok(['pending', 'working', 'error'].includes(d4b.items.find((i) => i.id === it4.id).state));
+    assert.equal(d4b.items.find((i) => i.id === d4.items[1].id).state, 'error', 'o outro erro continua parado');
+    await assert.rejects(http('POST', `/api/batches/${b1.batch.id}/items/${d1.items[0].id}/retry`), /400/);
+    await assert.rejects(http('POST', `/api/batches/${b1.batch.id}/items/${it4.id}/retry`), /400/);
+    await waitBatch(b4.batch.id);
+    const { etaOf } = await import('../src/services/bulk.js');
+    const t = Date.now(), at = (s) => new Date(t - s * 1000).toISOString();
+    const eta = etaOf([{ state: 'done', updated_at: at(60) }, { state: 'done', updated_at: at(40) }, { state: 'error', updated_at: at(20) }, { state: 'done', updated_at: at(0) }, { state: 'pending' }, { state: 'pending' }, { state: 'working' }], t);
+    assert.equal(eta.open, 3); assert.equal(eta.per_min, 3); assert.equal(eta.seconds, 60);
+    assert.equal(etaOf([{ state: 'pending' }]).seconds, null); assert.equal(etaOf([{ state: 'done', updated_at: at(1) }]), null);
+    // Refazer um vídeo numa conta
+    const rv = await http('POST', `/api/videos/${videos[0].id}/retry`, { advertiser_id: active[0] });
+    assert.equal(rv.ok, true); assert.equal(typeof rv.requeued, 'number');
+    await assert.rejects(http('POST', '/api/videos/999999/retry', { advertiser_id: active[0] }), /404/);
+    await assert.rejects(http('POST', `/api/videos/${videos[0].id}/retry`, { advertiser_id: 'nao-existe' }), /404/);
+    await waitBatch(b4.batch.id);
+  }
+  ok('antes de criar: pixel e identidade por conta (pixel faltando e conta suspensa avisados); refazer um item só; tempo estimado pelo ritmo real; refazer um vídeo numa conta');
 
   step('Revisão dos anúncios e ativação');
   await sleep(3500);
@@ -391,6 +438,69 @@ try {
     assert.equal(unattributedReason({ utm_source: 'ig' }), 'other_source'); assert.equal(unattributedReason({ utm_source: 'tiktok' }), 'no_id');
   }
   ok('vendas: totais do recorte, filtros (aba, busca, período, gateway, página), origem, motivo sem atribuição, produto e última venda por gateway');
+  {
+    // Chargeback separado do reembolso, venda de teste (gateway, botão e manual) e envio ao TikTok com resultado
+    const url = gw.url.replace(env.PUBLIC_URL, '');
+    const { statusOf, isTestSale, utmIssues } = await import('../src/services/sales.js');
+    assert.equal(statusOf({ order_status: 'chargedback' }, true), 'chargeback'); assert.equal(statusOf({ event: 'PURCHASE_CHARGEBACK' }, true), 'chargeback');
+    assert.equal(statusOf({ order_status: 'chargedback' }), 'refunded', 'cobrança do plano continua tratando chargeback como reembolso');
+    assert.equal(statusOf({ status: 'refunded' }, true), 'refunded'); assert.equal(statusOf({ sale_status_enum: 7 }, true), 'refunded');
+    assert.ok(isTestSale({ data: { test: true } }) && isTestSale({ is_test: 'true' }) && isTestSale({ livemode: false }) && isTestSale({ environment: 'sandbox' }));
+    assert.ok(!isTestSale({ code: 1, test: false }) && !isTestSale({ product: { name: 'Teste de produto' } }));
+    await http('POST', url, sale('PPV5', 120, g2));
+    await http('POST', url, sale('PPV5', 120, g2, 9));
+    await http('POST', url, sale('PPV5', 120, g2, 2)); // aprovação atrasada não desfaz o chargeback
+    assert.equal((await http('GET', '/api/sales?q=PPV5'))[0].status, 'chargeback');
+    // venda de teste avisada pelo gateway, com UTM de um conjunto: aparece, mas fora de receita, ROI e regra
+    const rt = await http('POST', url, { ...sale('PPT1', 5000, g1), test: true });
+    assert.equal(rt.attributed, true);
+    // botão "Enviar venda de teste": passa pelo próprio link do webhook
+    const bt = await http('POST', '/api/gateways/perfectpay/test', {});
+    assert.ok(bt.ok && /^TESTE-/.test(bt.order) && bt.id === `perfectpay:${bt.order}`);
+    await assert.rejects(http('POST', '/api/gateways/naoexiste/test', {}), /404/);
+    const sumT = await http('GET', '/api/sales/summary');
+    assert.equal(sumT.approved, 2, 'teste não conta como aprovada'); assert.equal(Number(sumT.approved_amount), 394);
+    assert.equal(sumT.test, 2); assert.equal(sumT.refunded, 2); assert.equal(sumT.chargeback, 1); assert.equal(Number(sumT.chargeback_amount), 120);
+    const tests = await http('GET', '/api/sales?filter=test');
+    assert.equal(tests.length, 2); assert.ok(tests.every((x) => x.is_test));
+    assert.equal(tests.find((x) => x.id === 'perfectpay:PPT1').test_source, 'gateway'); assert.equal(tests.find((x) => x.id === bt.id).test_source, 'kardume');
+    assert.equal((await http('GET', '/api/sales?filter=attributed')).length, 1, 'teste fora da aba Atribuídas');
+    assert.equal((await http('GET', '/api/sales?filter=refunded')).length, 2, 'Estornos inclui chargeback');
+    // marcação manual (e o webhook repetido não desfaz)
+    const id2 = encodeURIComponent('perfectpay:PPV2');
+    assert.equal((await http('PATCH', `/api/sales/${id2}`, { is_test: true })).test_source, 'manual');
+    assert.equal((await http('GET', '/api/sales/summary')).unattributed, 0);
+    await http('POST', url, sale('PPV2', 97, null));
+    assert.equal((await http('GET', '/api/sales?q=PPV2'))[0].is_test, true, 'webhook repetido não desfaz a marca manual');
+    await http('PATCH', `/api/sales/${id2}`, { is_test: false });
+    assert.equal((await http('GET', '/api/sales/summary')).unattributed, 1);
+    await assert.rejects(http('PATCH', `/api/sales/${id2}`, { is_test: 'sim' }), /400/);
+    await assert.rejects(http('PATCH', `/api/sales/${encodeURIComponent('perfectpay:NADA')}`, { is_test: true }), /404/);
+    // Events API: venda real enviada com horário e resultado; venda de teste sem código de teste não vai ao TikTok
+    await http('PUT', '/api/settings', { events: { enabled: true, pixel_code: 'PIXELTESTE', token: 'tok-eventos-1234', test_event_code: '' } });
+    const ev0 = (await mock()).events.length;
+    await http('POST', url, sale('PPE1', 10, g1)); await http('POST', url, { ...sale('PPE2', 10, g1), sandbox: 1 });
+    let e1, e2;
+    for (let i = 0; i < 40 && !(e1?.event_status && e2?.event_status); i++) { await sleep(150); const l = await http('GET', '/api/sales?q=PPE'); e1 = l.find((x) => x.id === 'perfectpay:PPE1'); e2 = l.find((x) => x.id === 'perfectpay:PPE2'); }
+    assert.equal(e1.event_status, 'sent'); assert.ok(e1.event_sent && e1.event_at);
+    assert.equal(e2.event_status, 'skipped'); assert.ok(!e2.event_sent);
+    const evs = (await mock()).events.slice(ev0);
+    assert.ok(evs.some((x) => x.data?.[0]?.event_id === 'perfectpay:PPE1') && !evs.some((x) => x.data?.[0]?.event_id === 'perfectpay:PPE2'));
+    // tira as vendas do teste de eventos e volta a configuração de eventos ao estado de antes
+    await W(() => q(`DELETE FROM sales WHERE workspace_id=1 AND id IN ('perfectpay:PPE1','perfectpay:PPE2')`));
+    await W(() => q(`DELETE FROM settings WHERE workspace_id=1 AND key='events'`));
+    // Verificação de UTM dos modelos e lotes
+    assert.deepEqual(utmIssues({ ad: { landing_page_url: 'https://loja.exemplo.com/p', utm: true } }, 'web').status, 'ok');
+    const off = utmIssues({ ad: { landing_page_url: 'https://loja.exemplo.com/p', utm: false } }, 'web');
+    assert.equal(off.status, 'off'); assert.deepEqual(off.missing, ['utm_campaign', 'utm_medium', 'utm_content']);
+    const part = utmIssues({ ad: { landing_page_url: 'https://loja.exemplo.com/p?utm_campaign=__CAMPAIGN_ID__&utm_content=__CID__', utm: true } }, 'web');
+    assert.equal(part.status, 'partial'); assert.deepEqual(part.missing, ['utm_medium']);
+    assert.equal(utmIssues({ ad: {} }, 'catalog_smart').status, 'skip'); assert.equal(utmIssues({ ad: {} }, 'web').status, 'no_url');
+    const uc = await http('GET', '/api/utm-check');
+    assert.ok(Array.isArray(uc.templates) && Array.isArray(uc.batches) && uc.summary.templates.total >= 0 && 'problems' in uc.summary);
+    assert.ok(uc.batches.every((x) => x.kind === 'batch' && x.status), 'cada lote com a situação da UTM');
+  }
+  ok('vendas: chargeback separado do reembolso, venda de teste (gateway, botão pelo próprio link e manual) fora da receita, envio ao TikTok com horário e resultado, verificação de UTM');
 
   step('Gasto e regra automática');
   const { syncSpend, syncAdgroups } = await import('../src/services/spend.js');
@@ -410,6 +520,19 @@ try {
     assert.ok((await http('GET', '/api/overview?level=campaign')).attention.nosale.every((x) => x.days >= 1 && x.spend > 0 && x.name !== undefined));
   }
   ok('painel: totais do período anterior, série com vendas por dia, gasto de hoje por linha, faixa "Atenção" e regra por hora');
+  {
+    // Vendas: filtro por BC e conta (o mesmo do Painel); sem atribuição fica de fora
+    const v1 = (await http('GET', '/api/sales')).find((x) => x.id === 'perfectpay:PPV1');
+    assert.ok(v1.advertiser_id, 'venda atribuída com a conta');
+    const accRow = (await http('GET', '/api/connections')).accounts.find((a) => a.advertiser_id === v1.advertiser_id);
+    const byAcc = await http('GET', `/api/sales?acc=${v1.advertiser_id}`);
+    assert.ok(byAcc.some((x) => x.id === v1.id) && byAcc.every((x) => x.advertiser_id === v1.advertiser_id));
+    assert.equal((await http('GET', `/api/sales/summary?acc=${v1.advertiser_id}`)).unattributed, 0);
+    assert.equal((await http('GET', '/api/sales?acc=000000000')).length, 0);
+    const bcq = accRow?.bc_id ? accRow.bc_id : 'manual';
+    assert.ok((await http('GET', `/api/sales?bc=${encodeURIComponent(bcq)}`)).some((x) => x.id === v1.id));
+  }
+  ok('vendas: filtro por BC e conta');
   // Gestão na tabela: orçamento e ligar/pausar pelo painel
   {
     const groups = (await http('GET', '/api/overview?level=adgroup')).rows;
@@ -432,6 +555,56 @@ try {
   }
   assert.ok((await http('GET', '/api/events')).some((e) => /^(ligou|pausou) a campanha .+ · /.test(e.message)), 'atividade com nome da campanha e da conta');
   ok('painel: orçamento do conjunto muda no TikTok (aceita vírgula; mínimo, negativo e ID de fora recusados); campanha avisa "nos conjuntos" e o TikTok recusa orçamento nela; pausar e religar campanha');
+  // Anúncios: gasto por anúncio (AUCTION_AD), venda pelo ID do anúncio, ligar/pausar; ordem e página no servidor; orçamento em massa; colunas por usuário
+  {
+    const { syncAds } = await import('../src/services/spend.js');
+    const sa = await W(() => syncAds());
+    assert.equal(sa.errors, 0); assert.ok(sa.rows >= 50 && sa.ads >= 50, `anúncios lidos: ${sa.rows} linhas, ${sa.ads} status`);
+    const adv = await http('GET', '/api/overview?level=ad');
+    assert.equal(adv.level, 'ad'); assert.ok(adv.rows.length >= 50 && adv.rows.every((r) => r.advertiser_id && r.adgroup_id && r.campaign_name && 'spend_today' in r));
+    const sold = adv.rows.find((r) => r.id === g1.ads[0].ad_id);
+    const soldGroup = (await http('GET', '/api/overview?level=adgroup')).rows.find((r) => r.id === g1.adgroup_id);
+    assert.ok(sold, 'anúncio vendido na lista'); assert.ok(sold.sales >= 1 && Number(sold.revenue) >= 297);
+    assert.equal(sold.sales, soldGroup.sales, 'conjunto de 1 anúncio: vendas do anúncio = do conjunto'); assert.equal(Number(sold.revenue), Number(soldGroup.revenue));
+    const on = adv.rows.find((r) => r.active === true && r.id !== sold.id);
+    assert.ok(on, 'anúncio ligado (lote ativado)');
+    await http('POST', '/api/status-update', { advertiser_id: on.advertiser_id, level: 'ad', ids: [on.id], status: 'DISABLE' });
+    let ms2 = await mock();
+    assert.equal(ms2.ads.find((a) => String(a.smart_plus_ad_id || a.ad_id) === on.id).operation_status, 'DISABLE');
+    assert.equal((await http('GET', '/api/overview?level=ad')).rows.find((r) => r.id === on.id).active, false);
+    await http('POST', '/api/status-update', { advertiser_id: on.advertiser_id, level: 'ad', ids: [on.id], status: 'ENABLE' });
+    // página, ordem, busca e status no servidor
+    const p1 = await http('GET', '/api/overview?level=ad&limit=10&offset=0&sort=spend&dir=asc');
+    assert.equal(p1.rows.length, 10); assert.equal(p1.total, adv.rows.length); assert.equal(p1.counts.all, adv.rows.length);
+    assert.ok(p1.rows.every((r, i) => !i || Number(p1.rows[i - 1].spend) <= Number(r.spend)), 'ordem crescente por gasto');
+    const p2 = await http('GET', '/api/overview?level=ad&limit=10&offset=10&sort=spend&dir=asc');
+    assert.ok(p2.rows.every((r) => !p1.rows.some((x) => x.id === r.id)), 'páginas sem repetição');
+    assert.ok(Math.abs(p1.sum.spend - adv.rows.reduce((x, r) => x + Number(r.spend), 0)) < 0.01, 'soma de todas as linhas, não só da página');
+    const pq = await http('GET', `/api/overview?level=ad&limit=5&q=${encodeURIComponent(sold.id)}`);
+    assert.equal(pq.total, 1); assert.equal(pq.rows[0].id, sold.id);
+    const pn = await http('GET', '/api/overview?level=campaign&limit=3&sort=name&dir=asc');
+    assert.ok(pn.rows.length === 3 && pn.rows[0].name.localeCompare(pn.rows[1].name, 'pt-BR') <= 0 && 'roi' in pn.rows[0]);
+    const poff = await http('GET', '/api/overview?level=adgroup&limit=500&status=on');
+    assert.ok(poff.rows.every((r) => r.active === true) && poff.total === poff.counts.on);
+    const pc = await http('GET', `/api/overview?level=adgroup&limit=50&campaign_id=${sold.campaign_id}`);
+    assert.ok(pc.total >= 1 && pc.rows.every((r) => r.campaign_id === sold.campaign_id));
+    // orçamento em massa: resultado por item
+    const gs = (await http('GET', '/api/overview?level=adgroup')).rows.filter((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20).slice(0, 2);
+    assert.equal(gs.length, 2);
+    const bb = await http('POST', '/api/budget-update/bulk', { items: [...gs.map((g) => ({ advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: 60 })), { advertiser_id: gs[0].advertiser_id, level: 'adgroup', id: gs[0].id, budget: 5 }, { advertiser_id: gs[0].advertiser_id, level: 'adgroup', id: '999', budget: 50 }] });
+    assert.equal(bb.ok, 2); assert.equal(bb.failed, 2); assert.equal(bb.results.length, 4);
+    assert.match(bb.results[2].error, /20/); assert.match(bb.results[3].error, /não encontrado/);
+    ms2 = await mock();
+    assert.ok(gs.every((g) => ms2.adgroups.find((x) => x.adgroup_id === g.id).budget === 60), 'orçamentos chegaram ao TikTok');
+    await assert.rejects(http('POST', '/api/budget-update/bulk', { items: [] }), /400/);
+    // colunas escolhidas por usuário (no servidor)
+    assert.deepEqual(await http('GET', '/api/prefs/campanhas'), {});
+    await http('PUT', '/api/prefs/campanhas', { cols: ['cpa', 'ctr'] });
+    assert.deepEqual((await http('GET', '/api/prefs/campanhas')).cols, ['cpa', 'ctr']);
+    await assert.rejects(http('GET', '/api/prefs/outra'), /404/);
+    await assert.rejects(http('PUT', '/api/prefs/campanhas', { x: 'a'.repeat(5000) }), /400/);
+  }
+  ok('anúncios: gasto e venda por anúncio, pausar e religar; tabela com ordem, página, busca e status no servidor; orçamento em massa com resultado por item; colunas salvas por usuário');
   // Por BC e por conta, e filtro: a soma das partes bate com o total; filtrado não conta venda sem atribuição
   {
     const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.01;
@@ -869,6 +1042,7 @@ try {
   assert.equal(lib.items.length, 2); assert.ok(lib.used_bytes >= 3 * 1048576);
   assert.equal((await http('GET', '/api/media?kind=image')).items.length, 1);
   assert.ok((await http('GET', '/api/videos')).some((v) => v.url === mv.url), 'vídeo enviado vira criativo');
+  { const cv = (await http('GET', '/api/videos')).find((v) => v.url === mv.url); assert.equal(Number(cv.duration), 14.2); assert.match(cv.poster_url, /Relogio-capa-x\.jpg$/); assert.equal(cv.width, 1080); }
   await as(jarB, async () => {
     await assert.rejects(http('POST', '/api/media', { kind: 'image', url: `${BL}console/ws-1/fotos/foto-Zz.jpg`, size: 1 }), /403/);
     assert.equal((await http('GET', '/api/media')).items.length, 0, 'cliente não vê mídia de outro');
@@ -966,6 +1140,140 @@ try {
     await as({}, () => http('POST', '/api/login', { email: 'cliente@b.com', password: 'senha-pelo-link-9' }));
   }
   ok('link de nova senha: só o admin gera, vale uma vez, adulterado ou curto é recusado, entra com a senha nova; pedido para e-mail sem conta responde igual e não envia nada');
+
+  step('Conta, registro, catálogo, mídia e CDN (rodada 2)');
+  {
+    // registro: código estável e dados do evento (o texto continua como reserva)
+    const evc = await http('GET', '/api/events?limit=1000');
+    assert.ok(evc.some((e) => e.code === 'lote.criado' && e.meta?.batch_id > 0 && e.meta.campaigns > 0), 'lote criado com código e dados');
+    assert.ok(evc.some((e) => e.code === 'catalogo.importado' && Number.isFinite(e.meta?.valid) && e.message.includes('importados')), 'importação com contagens e frase');
+    // sessões por aparelho
+    const jarS1 = {}, jarS2 = {};
+    await as(jarS1, () => http('POST', '/api/signup', { name: 'Sessões', email: 'sessoes@teste.com', password: 'senha-sessoes-1' }));
+    await as(jarS2, () => http('POST', '/api/login', { email: 'sessoes@teste.com', password: 'senha-sessoes-1' }));
+    const ss = await as(jarS1, () => http('GET', '/api/sessions'));
+    assert.equal(ss.length, 2); assert.equal(ss.filter((s) => s.current).length, 1);
+    assert.ok(ss.every((s) => s.created_at && s.last_seen_at && !('token' in s)), 'sessão sem o segredo');
+    const other = ss.find((s) => !s.current);
+    await as(jarS1, () => http('DELETE', `/api/sessions/${other.id}`));
+    await as(jarS2, async () => { assert.equal((await http('GET', '/api/me')).user, null); await assert.rejects(http('GET', '/api/catalogs'), /401/); });
+    await as(jarS1, async () => {
+      assert.equal((await http('GET', '/api/sessions')).length, 1);
+      await assert.rejects(http('DELETE', `/api/sessions/${other.id}`), /404/);
+    });
+    // cookie antigo (sem sessão por aparelho) continua valendo e ganha uma sessão em /api/me
+    const { sessionValue } = await import('../src/auth.js');
+    const [{ id: uidS, workspace_id: wsS }] = (await q("SELECT id, workspace_id FROM users WHERE email='sessoes@teste.com'")).rows;
+    const jarLegacy = { sess: sessionValue(uidS, wsS, 0) };
+    await as(jarLegacy, async () => {
+      assert.equal((await http('GET', '/api/me')).user.email, 'sessoes@teste.com');
+      assert.ok((await http('GET', '/api/sessions')).some((s) => s.current), 'cookie antigo ganhou sessão');
+    });
+    ok('registro com código e dados; sessões por aparelho: lista, encerrar uma derruba só aquele aparelho, cookie antigo ganha sessão');
+    // conector do Claude: criação e último uso
+    await as(jarS1, async () => {
+      assert.equal((await http('GET', '/api/mcp')).used_at, null);
+      const { url } = await http('POST', '/api/mcp/rotate');
+      const m1 = await http('GET', '/api/mcp');
+      assert.ok(m1.created_at && !m1.used_at && !m1.server_token);
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+      assert.equal(r.status, 200);
+      await sleep(300);
+      assert.ok((await http('GET', '/api/mcp')).used_at, 'último uso do link');
+    });
+    assert.equal((await http('GET', '/api/mcp')).server_token, true, 'espaço 1 usa o link do servidor');
+    // Telegram: nome do bot (getMe, guardado); Events API: horário da última venda enviada (campo presente)
+    const stg = await http('GET', '/api/settings');
+    assert.equal(stg.telegram_bot?.username, 'kardume_teste_bot'); assert.ok('last_sent_at' in stg.events);
+    ok('link do Claude com data de criação e último uso; nome do bot do Telegram; última venda enviada ao TikTok');
+    // catálogo: prévia de "Substituir tudo" e leituras do feed
+    await as(jarS1, async () => {
+      const c = await http('POST', '/api/catalogs', { name: 'Prévia', currency: 'BRL' });
+      const row = (s) => `${s};Produto ${s};desc;19,90;;https://img.ex.com/${s}.jpg;https://loja.ex.com/${s};Marca;em estoque`;
+      const head = 'Código;Nome;Descrição;Preço;Preço promocional;Imagem;URL;Marca;Disponibilidade\n';
+      await http('POST', `/api/catalogs/${c.catalog_id}/products`, { csv: head + ['P1', 'P2', 'P3'].map(row).join('\n') });
+      const dry = await http('POST', `/api/catalogs/${c.catalog_id}/products`, { csv: head + ['P1', 'P9'].map(row).join('\n'), mode: 'replace', dry_run: true });
+      assert.equal(dry.dry_run, true); assert.deepEqual([dry.current, dry.update, dry.remove, dry.add], [3, 1, 2, 1]); assert.deepEqual(dry.skus, ['P1', 'P9']);
+      assert.equal((await http('GET', `/api/catalogs/${c.catalog_id}`)).products, 3, 'prévia não grava');
+      assert.deepEqual(await http('POST', `/api/catalogs/${c.catalog_id}/products/compare`, { skus: ['P1', 'P2', 'P7'] }), { current: 3, update: 2, remove: 1, add: 1 });
+      const cat = await http('GET', `/api/catalogs/${c.catalog_id}`);
+      const fr = await fetch(cat.feed_url, { headers: { 'User-Agent': 'TikTok-Feed-Fetcher/1.0' } });
+      assert.equal(fr.status, 200);
+      const reads = await http('GET', `/api/catalogs/${c.catalog_id}/feed-reads`);
+      assert.equal(reads.reads[0].status, 200); assert.equal(reads.reads[0].products, 3); assert.equal(reads.reads[0].tiktok, true);
+      assert.ok(reads.last_ok_at && reads.n_7d >= 1);
+    });
+    await as({}, async () => assert.rejects(http('GET', '/api/catalogs/x/feed-reads'), /401/));
+    ok('catálogo: prévia exata de "Substituir tudo" sem gravar; leituras do link do feed com status e produtos');
+    // mídia: ordem e formato no servidor
+    const BLc = 'https://lojateste.public.blob.vercel-storage.com/console/ws-1/fotos/';
+    const mq = await http('POST', '/api/media', { kind: 'image', url: `${BLc}ordem-quadrada-Q1.jpg`, name: 'quadrada.jpg', size: 111111, width: 900, height: 900 });
+    const mh = await http('POST', '/api/media', { kind: 'image', url: `${BLc}ordem-horizontal-H1.jpg`, name: 'horizontal.jpg', size: 999999, width: 1600, height: 900 });
+    const big = await http('GET', '/api/media?sort=big'), small = await http('GET', '/api/media?sort=small');
+    assert.ok(big.items.length >= 2 && Number(big.items[0].size) >= Number(big.items.at(-1).size));
+    assert.equal(small.items[0].id, big.items.at(-1).id); assert.equal(big.total, big.items.length);
+    const sq = await http('GET', '/api/media?shape=square');
+    assert.ok(sq.items.length >= 1 && sq.items.every((m) => m.width === m.height)); assert.equal(sq.total, sq.items.length);
+    assert.ok((await http('GET', '/api/media?shape=vertical')).items.every((m) => m.height > m.width));
+    assert.ok((await http('GET', '/api/media?shape=horizontal')).items.some((m) => m.id === mh.id) && sq.items.some((m) => m.id === mq.id));
+    await http('DELETE', `/api/media/${mq.id}`); await http('DELETE', `/api/media/${mh.id}`);
+    // CDN em fatias (progresso ao vivo)
+    let off = 0, added = 0, total = 0, calls = 0;
+    for (;;) { const r = await http('POST', '/api/videos/import-cdn', { offset: off, limit: 40 }); added += r.added; total = r.total; calls++; if (r.next === null) break; off = r.next; }
+    assert.equal(total, 95); assert.equal(added, 95); assert.equal(calls, 3);
+    assert.equal((await http('POST', '/api/videos/import-cdn', { offset: 0, limit: 40 })).added, 0, 'não duplica');
+    const cdnIds = (await http('GET', '/api/videos')).filter((v) => v.url.includes('cdn.exemplo.com')).map((v) => v.id);
+    assert.equal(cdnIds.length, 95);
+    await http('POST', '/api/videos/delete', { ids: cdnIds });
+    ok('mídia ordenada e filtrada por formato no servidor; CDN importado em fatias sem duplicar');
+  }
+
+  step('Público avançado do modelo (listas do TikTok e públicos por conta)');
+  {
+    const reg = await http('GET', '/api/targeting/regions');
+    assert.equal(reg.source, 'tiktok');
+    assert.deepEqual(reg.list.find((c) => c.code === 'BR'), { id: '3469034', code: 'BR', name: 'Brasil' });
+    assert.ok(reg.list.length > 30 && !reg.list.some((c) => c.id === '3448433'), 'só países, sem estados');
+    const opt = await http('GET', '/api/targeting/options');
+    assert.equal(opt.source, 'tiktok');
+    assert.equal(opt.languages.find((l) => l.code === 'pt').name, 'Português');
+    assert.equal(opt.interests.find((i) => i.id === '1001').parent, '10');
+    assert.equal(opt.actions.find((i) => i.id === '30').scene, 'CREATOR_RELATED');
+    assert.ok(opt.os_versions.ANDROID.some((v) => v.version === '9.0') && opt.os_versions.IOS.length);
+    const aud = await http('GET', '/api/targeting/audiences');
+    const byName = (n) => aud.list.find((x) => x.name === n);
+    const accN = (n) => aud.accounts.find((x) => x.name === n)?.advertiser_id;
+    const [a1, a2, a3] = ['Conta 01', 'Conta 02', 'Conta 03'].map(accN);
+    assert.ok(a1 && a2 && a3, 'contas 01 a 03 ativas');
+    assert.ok(byName('Compradores 180 dias').accounts.includes(a1) && !byName('Compradores 180 dias').accounts.includes(a2));
+    assert.equal(byName('Semelhante compradores 3%').lookalike, true);
+    assert.deepEqual(byName('Visitantes do site 30 dias').accounts, [a1]);
+    const tAud = await http('POST', '/api/templates', { name: 'Público avançado', kind: 'web', config: { ...base, product: 'aud', targeting: { ...base.targeting,
+      languages: ['pt'], interest_category_ids: ['1001', '14'], operating_systems: ['ANDROID'], min_android_version: '9.0', min_ios_version: '15.0',
+      actions: [{ action_scene: 'VIDEO_RELATED', action_period: 15, video_user_actions: ['WATCHED_TO_END', 'LIKED'], action_category_ids: ['2001'] }, { action_scene: 'CREATOR_RELATED', action_period: 15, video_user_actions: ['FOLLOWING', 'VIEW_HOMEPAGE'], action_category_ids: ['30'] }],
+      audience_names: ['Compradores 180 dias'], excluded_audience_names: ['Visitantes do site 30 dias'] } } });
+    const vid = (await http('GET', '/api/videos'))[0].id;
+    const reqA = { template_id: tAud.id, advertiser_ids: [a1, a2, a3], video_ids: [vid], campaigns_per_account: 1, name: 'Público por conta' };
+    const pv = await http('POST', '/api/batches/preview', reqA);
+    assert.ok(pv.warnings.some((w) => /Conta 02/.test(w) && /Compradores 180 dias/.test(w) && /erro/.test(w)), 'aviso da conta sem o público');
+    assert.ok(pv.warnings.some((w) => /Conta 03/.test(w) && /Visitantes do site 30 dias/.test(w) && /sem essa exclusão/.test(w)), 'aviso da exclusão que falta');
+    const bA = await http('POST', '/api/batches', reqA);
+    const dA = await waitBatch(bA.batch.id);
+    const itOf = (adv) => dA.items.find((i) => i.advertiser_id === adv);
+    assert.equal(itOf(a1).state, 'done'); assert.equal(itOf(a3).state, 'done');
+    assert.equal(itOf(a2).state, 'error'); assert.match(itOf(a2).error, /público "Compradores 180 dias" não existe nesta conta/);
+    const mA = await mock();
+    const audId = (adv, n) => mA.audiences[adv].find((x) => x.name === n).audience_id;
+    const gOf = (adv) => mA.adgroups.find((g) => g.advertiser_id === adv && g.campaign_id === itOf(adv).campaign_id).targeting_spec;
+    const g1 = gOf(a1), g3 = gOf(a3);
+    assert.deepEqual(g1.audience_ids, [audId(a1, 'Compradores 180 dias')]); assert.deepEqual(g1.excluded_audience_ids, [audId(a1, 'Visitantes do site 30 dias')]);
+    assert.deepEqual(g3.audience_ids, [audId(a3, 'Compradores 180 dias')]); assert.equal(g3.excluded_audience_ids, undefined);
+    assert.notEqual(g1.audience_ids[0], g3.audience_ids[0], 'cada conta com o seu ID');
+    assert.deepEqual(g1.languages, ['pt']); assert.deepEqual(g1.interest_category_ids, ['1001', '14']);
+    assert.deepEqual(g1.operating_systems, ['ANDROID']); assert.equal(g1.min_android_version, '9.0'); assert.equal(g1.min_ios_version, undefined);
+    assert.deepEqual(g1.actions.map((x) => [x.action_scene, x.action_category_ids]), [['VIDEO_RELATED', ['2001']], ['CREATOR_RELATED', ['30']]]);
+    ok('países, idiomas, interesses, comportamentos e sistema vêm do TikTok; público por nome vira o ID de cada conta; conta sem o público avisa na prévia e dá erro; exclusão que falta é ignorada');
+  }
 
   step('Telas (status)');
   for (const p of ['/api/status', '/api/templates', '/api/batches', '/api/events', '/api/settings', '/api/catalogs', '/api/gateways']) await http('GET', p);

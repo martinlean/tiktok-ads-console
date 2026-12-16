@@ -120,7 +120,7 @@ export async function createCharge({ workspace, user, plan, period, document }) 
   const d = j.data || j;
   const upd = await one(`UPDATE billing_charges SET hubpay_id=$2, status='pending', qr_code=$3, qr_base64=$4, expires_at=$5, raw=$6 WHERE id=$1 RETURNING *`,
     [row.id, String(d.id), d.pix?.qr_code || null, d.pix?.qr_code_base64 || null, d.pix?.expires_at || null, JSON.stringify(d)]);
-  await logEvent('info', 'cobranca', `Pix do plano ${p.name} (${PERIODS[period].label}) gerado: R$ ${amount.toFixed(2)}`);
+  await logEvent('info', 'cobranca', `Pix do plano ${p.name} (${PERIODS[period].label}) gerado: R$ ${amount.toFixed(2)}`, 'cobranca.pix_gerado', { plan: p.id, period, amount });
   return view(upd);
 }
 
@@ -133,7 +133,7 @@ async function markPaid(row, d) {
   await q(`INSERT INTO billing_events(event_key, email, status, amount, plan, days, raw, applied, workspace_id, note)
       VALUES ($1,$2,'approved',$3,$4,$5,$6,true,$7,$8) ON CONFLICT (event_key) DO NOTHING`,
     [`charge:${row.hubpay_id}:approved`, email, row.amount, row.plan, row.days, JSON.stringify(d || {}), row.workspace_id, `Pix pago pela API: plano ${row.plan} + ${row.days} dias`]);
-  await logEvent('info', 'cobranca', `Pix pago: plano ${row.plan} + ${row.days} dias (workspace ${row.workspace_id})`);
+  await logEvent('info', 'cobranca', `Pix pago: plano ${row.plan} + ${row.days} dias (workspace ${row.workspace_id})`, 'cobranca.pix_pago', { plan: row.plan, days: row.days });
   return true;
 }
 

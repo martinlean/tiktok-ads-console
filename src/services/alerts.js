@@ -13,7 +13,7 @@ export async function checkAlerts() {
     out.push(`🚫 Conta suspensa (STATUS_LIMIT): ${a.name}`);
   }
   const today = await one(`SELECT count(*) FILTER (WHERE adgroup_id IS NULL)::int AS sem, count(*)::int AS total
-    FROM sales WHERE workspace_id=$1 AND status='approved' AND sold_at > now() - interval '24 hours'`, [ws()]);
+    FROM sales WHERE workspace_id=$1 AND status='approved' AND NOT is_test AND sold_at > now() - interval '24 hours'`, [ws()]);
   const key = `noutm:${new Date().toISOString().slice(0, 10)}`;
   if (today.total >= 5 && today.sem / today.total > 0.3 && !state[key]) {
     state[key] = Date.now();

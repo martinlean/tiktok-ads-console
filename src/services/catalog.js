@@ -84,7 +84,7 @@ export async function createCatalog({ bc_id, name, region = 'BR', currency = 'BR
   if (!bc_id) {
     const id = `loc_${randomId(9)}`;
     await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token, workspace_id) VALUES ($1,NULL,$2,$3,$4,'local',$5,$6)`, [id, name, region, currency, randomId(18), ws()]);
-    await logEvent('info', 'catalogo', `catálogo local "${name}" criado`);
+    await logEvent('info', 'catalogo', `catálogo local "${name}" criado`, 'catalogo.criado', { catalog_id: id, catalog: name });
     return id;
   }
   const id = await createTikTokCatalog({ bc_id, name, region, currency });
@@ -100,7 +100,7 @@ export async function updateCatalog(id, b) {
   if (google !== (c.google_category || null)) {
     // produtos que herdam a categoria mudaram: entram de novo em "Enviar o que mudou"
     const r = await q(`UPDATE catalog_products SET sent_at=NULL WHERE catalog_id=$1 AND sent_at IS NOT NULL AND COALESCE(data->>'google_product_category','')=''`, [id]);
-    await logEvent('info', 'catalogo', `catálogo ${c.name}: categoria do Google ${google ? `"${google}"` : 'removida'} (${r.rowCount} produto(s) para reenviar)`);
+    await logEvent('info', 'catalogo', `catálogo ${c.name}: categoria do Google ${google ? `"${google}"` : 'removida'} (${r.rowCount} produto(s) para reenviar)`, 'catalogo.categoria', { catalog_id: c.catalog_id, catalog: c.name, category: google || null, products: r.rowCount });
   }
   return getCatalog(id);
 }
@@ -108,7 +108,7 @@ export async function updateCatalog(id, b) {
 export async function deleteCatalog(id) {
   await getCatalog(id);
   await q('DELETE FROM catalogs WHERE catalog_id=$1', [id]);
-  await logEvent('info', 'catalogo', `catálogo ${id} removido do console (no TikTok nada muda)`);
+  await logEvent('info', 'catalogo', `catálogo ${id} removido do console (no TikTok nada muda)`, 'catalogo.removido', { catalog_id: id });
   return { ok: true };
 }
 
@@ -122,7 +122,15 @@ export async function rotateFeedToken(id) {
  * Importa produtos (planilha, XML ou lista). mode: 'upsert' (padrão: atualiza e acrescenta) ou 'replace'
  * (o catálogo fica só com o que veio). Produtos com erro ficam guardados como inválidos, para corrigir.
  */
-export async function importProducts(catalogId, { csv, text, products, mode = 'upsert', filename = '' } = {}) {
+// Quantos produtos do catálogo ficam, saem ou entram se o catálogo passar a ter só estes SKUs ("Substituir tudo")
+export async function compareSkus(catalogId, skus) {
+  await getCatalog(catalogId);
+  const list = [...new Set((skus || []).map(String).filter(Boolean))].slice(0, 200000);
+  const r = await one('SELECT count(*)::int AS total, count(*) FILTER (WHERE sku_id = ANY($2))::int AS kept FROM catalog_products WHERE catalog_id=$1', [catalogId, list]);
+  return { current: r.total, update: r.kept, remove: r.total - r.kept, add: list.length - r.kept };
+}
+
+export async function importProducts(catalogId, { csv, text, products, mode = 'upsert', filename = '', dry_run = false } = {}) {
   const cat = await getCatalog(catalogId);
   const currency = cat.currency || 'BRL';
   const rows = products || parseProductsFile(text ?? csv ?? '', filename);
@@ -145,6 +153,11 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
     if (r.warnings.length) report.warnings++;
   }
   const keep = list.filter((r) => r.product.sku_id);
+  // prévia (dry_run): lê o arquivo e conta o que mudaria, sem gravar nada
+  if (dry_run) {
+    const skus = keep.map((r) => r.product.sku_id);
+    return { ...report, duplicates: [...new Set(report.duplicates)], ignored_columns: [...ignoredCols], dry_run: true, skus, ...(await compareSkus(catalogId, skus)) };
+  }
   // limite do plano: conta só os SKUs novos (os que já existem são atualizados)
   const existing = mode === 'replace' ? cat.products : (await one('SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, keep.map((r) => r.product.sku_id)])).n;
   await checkLimit('products', mode === 'replace' ? keep.length - cat.products : keep.length - existing);
@@ -166,12 +179,13 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
   report.ignored_columns = [...ignoredCols];
   report.duplicates = [...new Set(report.duplicates)];
   await q('UPDATE catalogs SET updated_at=now() WHERE catalog_id=$1', [catalogId]);
-  await logEvent(report.invalid ? 'warn' : 'info', 'catalogo', `${cat.name}: ${report.saved} produto(s) importados (${report.valid} válidos, ${report.invalid} com erro)`);
+  await logEvent(report.invalid ? 'warn' : 'info', 'catalogo', `${cat.name}: ${report.saved} produto(s) importados (${report.valid} válidos, ${report.invalid} com erro)`, 'catalogo.importado',
+    { catalog_id: catalogId, catalog: cat.name, saved: report.saved, valid: report.valid, invalid: report.invalid, mode });
   return report;
 }
 
 // Busca a planilha/feed num link (Google Planilhas publicado como CSV, feed XML da loja, etc.)
-export async function importFromUrl(catalogId, { url, mode = 'upsert' }) {
+export async function importFromUrl(catalogId, { url, mode = 'upsert', dry_run = false }) {
   let u;
   try { u = new URL(url); } catch { throw Object.assign(new Error('link inválido'), { status: 400 }); }
   if (!/^https?:$/.test(u.protocol)) throw Object.assign(new Error('use um link http(s)'), { status: 400 });
@@ -186,7 +200,7 @@ export async function importFromUrl(catalogId, { url, mode = 'upsert' }) {
   const text = await res.text();
   if (text.length > 40 * 1024 * 1024) throw Object.assign(new Error('arquivo grande demais (máx. 40 MB)'), { status: 400 });
   if (/^\s*<!doctype html|^\s*<html/i.test(text)) throw Object.assign(new Error('o link abriu uma página, não uma planilha (no Google Planilhas use Arquivo → Compartilhar → Publicar na Web → CSV, ou deixe o link aberto para leitura)'), { status: 400 });
-  return importProducts(catalogId, { text, mode, filename: u.pathname });
+  return importProducts(catalogId, { text, mode, filename: u.pathname, dry_run });
 }
 
 export async function listProducts(catalogId, { status, review, search, skus, limit = 200, offset = 0 } = {}) {
@@ -261,7 +275,7 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
         await c.query(`UPDATE catalogs SET catalog_id=$2, bc_id=$3, source='tiktok', updated_at=now() WHERE catalog_id=$1`, [catalogId, target, bc_id]);
       }
     });
-    await logEvent('info', 'catalogo', `catálogo "${cat.name}" ligado ao TikTok (${target})`);
+    await logEvent('info', 'catalogo', `catálogo "${cat.name}" ligado ao TikTok (${target})`, 'catalogo.ligado', { catalog_id: target, catalog: cat.name });
     catalogId = target;
     cat = await getCatalog(catalogId);
   }
@@ -275,7 +289,7 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
     await q('UPDATE catalog_products SET sent_at=now() WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, part.map((x) => x.sku_id)]);
     sent += part.length;
   }
-  await logEvent('info', 'catalogo', `${sent} produto(s) enviados ao catálogo ${cat.name} no TikTok`);
+  await logEvent('info', 'catalogo', `${sent} produto(s) enviados ao catálogo ${cat.name} no TikTok`, 'catalogo.enviado', { catalog_id: cat.catalog_id, catalog: cat.name, sent });
   if (logs.some(Boolean)) {
     await ensureReviewColumns();
     await q('UPDATE catalogs SET last_feed_log_ids=$2 WHERE catalog_id=$1', [catalogId, JSON.stringify(logs.filter(Boolean))]);
@@ -333,7 +347,7 @@ export async function deleteProductSet(catalogId, setId) {
   const { cat, s, token } = await setOf(catalogId, setId);
   await post('catalog/set/delete/', { bc_id: cat.bc_id, catalog_id: catalogId, product_set_ids: [s.product_set_id] }, { token, noRetryOnNetwork: true });
   await q('DELETE FROM product_sets WHERE catalog_id=$1 AND product_set_id=$2', [catalogId, s.product_set_id]);
-  await logEvent('info', 'catalogo', `conjunto "${s.name}" apagado do catálogo ${cat.name}`);
+  await logEvent('info', 'catalogo', `conjunto "${s.name}" apagado do catálogo ${cat.name}`, 'catalogo.conjunto_apagado', { catalog_id: cat.catalog_id, catalog: cat.name, set: s.name });
   return { ok: true };
 }
 
@@ -401,6 +415,7 @@ export async function syncProductReview(catalogId) {
   }
   const summary = { checked_at: new Date().toISOString(), total: rows.length, in_tiktok: seen.size, ...count, uploads };
   await q('UPDATE catalogs SET review_summary=$2, review_checked_at=now() WHERE catalog_id=$1', [catalogId, JSON.stringify(summary)]);
-  await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} aprovado(s), ${count.rejected} reprovado(s), ${count.processing} em análise`);
+  await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} aprovado(s), ${count.rejected} reprovado(s), ${count.processing} em análise`, 'catalogo.aprovacao',
+    { catalog_id: cat.catalog_id, catalog: cat.name, approved: count.approved, rejected: count.rejected, processing: count.processing });
   return { catalog_id: catalogId, name: cat.name, ...summary, labels: REVIEW_LABEL, problems: problems.slice(0, 200) };
 }

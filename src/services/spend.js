@@ -41,7 +41,7 @@ export async function syncSpend({ days = 1, includeInactive = false } = {}) {
       }
     } catch (e) {
       errors++;
-      await logEvent('error', 'gasto', `${acc.name}: ${e.message}`);
+      await logEvent('error', 'gasto', `${acc.name}: ${e.message}`, 'gasto.erro', { account: acc.name, advertiser_id: acc.advertiser_id, tiktok_code: e.code ?? null });
     }
   }
   return { rows, errors, accounts: accounts.length };
@@ -80,8 +80,71 @@ export async function syncAdgroups() {
                  ON CONFLICT (campaign_id) DO UPDATE SET name=$3, status=$4, budget=$5, budget_mode=$6, cbo=$7, updated_at=now() WHERE campaigns.workspace_id = $8`,
         [String(c.campaign_id), acc.advertiser_id, c.campaign_name, c.operation_status, num(c.budget), c.budget_mode || null, c.budget_optimize_on ?? (num(c.budget) > 0), ws()]);
       }
-    } catch (e) { await logEvent('warn', 'conjuntos', `${acc.name}: ${e.message}`); }
+    } catch (e) { await logEvent('warn', 'conjuntos', `${acc.name}: ${e.message}`, 'conjuntos.erro', { account: acc.name, advertiser_id: acc.advertiser_id }); }
   }
+}
+
+// Gasto por anúncio (relatório AUCTION_AD) e status atual dos anúncios. Roda a cada 5 min (não a cada minuto como o
+// gasto por conjunto) e só nas contas que gastaram nos últimos dias, para não pesar no limite de chamadas por segundo.
+const adIdOf = (a) => String(a?.smart_plus_ad_id ?? a?.ad_id ?? '');
+export async function syncAds({ days = 1 } = {}) {
+  const accounts = await all(`SELECT a.* FROM accounts a JOIN connections c ON c.id = a.connection_id AND NOT c.revoked
+    WHERE a.workspace_id=$1 AND a.enabled AND EXISTS (SELECT 1 FROM spend_daily s WHERE s.workspace_id = a.workspace_id AND s.advertiser_id = a.advertiser_id
+      AND s.day >= CURRENT_DATE - ($2::int + 1) AND s.spend > 0)`, [ws(), days]);
+  let rows = 0, ads = 0, errors = 0;
+  for (const acc of accounts) {
+    if (!isActive(acc.status)) continue;
+    const end = dayIn(acc.timezone);
+    const start = dayIn(acc.timezone, new Date(Date.now() - (days - 1) * 864e5));
+    try {
+      const token = await tokenOf(acc.connection_id);
+      const base = {
+        advertiser_id: acc.advertiser_id, report_type: 'BASIC', data_level: 'AUCTION_AD',
+        dimensions: ['ad_id', 'stat_time_day'], start_date: start, end_date: end, page_size: 1000,
+      };
+      const attrs = ['ad_name', 'adgroup_id', 'adgroup_name', 'campaign_id', 'campaign_name'];
+      let list;
+      try { list = await getAll('report/integrated/get/', { ...base, metrics: ['spend', 'impressions', 'clicks', 'complete_payment', ...attrs] }, { token }); }
+      catch { list = await getAll('report/integrated/get/', { ...base, metrics: ['spend', 'impressions', 'clicks', ...attrs] }, { token }); }
+      const groups = new Set();
+      for (const r of list) {
+        const m = r.metrics || {}, d = r.dimensions || {};
+        if (!d.ad_id) continue;
+        if (m.adgroup_id) groups.add(String(m.adgroup_id));
+        await q(`INSERT INTO ad_spend_daily(ad_id, day, workspace_id, advertiser_id, adgroup_id, campaign_id, ad_name, adgroup_name, campaign_name, spend, impressions, clicks, conversions, read_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
+                 ON CONFLICT (workspace_id, ad_id, day) DO UPDATE SET
+                   spend = GREATEST(ad_spend_daily.spend, EXCLUDED.spend), impressions = GREATEST(ad_spend_daily.impressions, EXCLUDED.impressions),
+                   clicks = GREATEST(ad_spend_daily.clicks, EXCLUDED.clicks), conversions = GREATEST(ad_spend_daily.conversions, EXCLUDED.conversions),
+                   adgroup_id = COALESCE(EXCLUDED.adgroup_id, ad_spend_daily.adgroup_id), campaign_id = COALESCE(EXCLUDED.campaign_id, ad_spend_daily.campaign_id),
+                   ad_name = COALESCE(EXCLUDED.ad_name, ad_spend_daily.ad_name), adgroup_name = COALESCE(EXCLUDED.adgroup_name, ad_spend_daily.adgroup_name),
+                   campaign_name = COALESCE(EXCLUDED.campaign_name, ad_spend_daily.campaign_name), read_at = now()`,
+        [String(d.ad_id), String(d.stat_time_day).slice(0, 10), ws(), acc.advertiser_id, m.adgroup_id ? String(m.adgroup_id) : null, m.campaign_id ? String(m.campaign_id) : null,
+          m.ad_name || null, m.adgroup_name || null, m.campaign_name || null, Number(m.spend) || 0, Number(m.impressions) || 0, Number(m.clicks) || 0, Number(m.complete_payment) || 0]);
+        rows++;
+      }
+      // Status dos anúncios dos conjuntos que gastaram: rota Smart+ e antiga, juntas pelo ID (até 100 conjuntos por chamada)
+      for (const part of chunk([...groups], 100)) {
+        const byId = new Map(); let ok = 0, lastErr = null;
+        for (const path of ['smart_plus/ad/get/', 'ad/get/']) {
+          try { for (const a of await getAll(path, { advertiser_id: acc.advertiser_id, filtering: { adgroup_ids: part } }, { token })) { const k = adIdOf(a); if (k) byId.set(k, { ...a, ...(byId.get(k) || {}) }); } ok++; }
+          catch (e) { lastErr = e; }
+        }
+        if (!ok && lastErr) throw lastErr;
+        for (const [k, a] of byId) {
+          await q(`INSERT INTO ads(ad_id, workspace_id, advertiser_id, adgroup_id, campaign_id, name, status, secondary_status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                   ON CONFLICT (workspace_id, ad_id) DO UPDATE SET adgroup_id = COALESCE(EXCLUDED.adgroup_id, ads.adgroup_id), campaign_id = COALESCE(EXCLUDED.campaign_id, ads.campaign_id),
+                     name = COALESCE(EXCLUDED.name, ads.name), status = COALESCE(EXCLUDED.status, ads.status), secondary_status = EXCLUDED.secondary_status, updated_at = now()`,
+          [k, ws(), acc.advertiser_id, a.adgroup_id ? String(a.adgroup_id) : null, a.campaign_id ? String(a.campaign_id) : null, a.ad_name || null, a.operation_status || null, a.secondary_status || null]);
+          ads++;
+        }
+      }
+    } catch (e) {
+      errors++;
+      await logEvent('warn', 'anuncios', `${acc.name}: ${e.message}`, 'anuncios.erro', { account: acc.name, advertiser_id: acc.advertiser_id });
+    }
+  }
+  return { rows, ads, errors, accounts: accounts.length };
 }
 
 export { chunk };

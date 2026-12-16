@@ -18,7 +18,7 @@ export const config = {
   cdn: { url: env('CDN_URL', 'https://cdn-videos-eight.vercel.app').replace(/\/$/, ''), password: env('CDN_PASSWORD') },
   // e-mail transacional (recuperar senha). Sem chave, o painel diz para falar com o suporte.
   mail: { resendKey: env('RESEND_API_KEY'), from: env('MAIL_FROM') },
-  telegram: { token: env('TELEGRAM_BOT_TOKEN'), chatId: env('TELEGRAM_CHAT_ID') },
+  telegram: { token: env('TELEGRAM_BOT_TOKEN'), chatId: env('TELEGRAM_CHAT_ID'), apiBase: env('TELEGRAM_API_BASE', 'https://api.telegram.org').replace(/\/$/, '') },
   company: {
     name: env('COMPANY_NAME', '[Razão social]'),
     cnpj: env('COMPANY_CNPJ', '[CNPJ]'),

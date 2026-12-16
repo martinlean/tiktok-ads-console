@@ -67,7 +67,7 @@ export async function setBudget({ advertiser_id, level, id, budget }) {
   if (level === 'campaign') await q('UPDATE campaigns SET budget=$3, updated_at=now() WHERE workspace_id=$1 AND campaign_id=$2', [ws(), oid, value]);
   else await q('UPDATE adgroups SET budget=$3, updated_at=now() WHERE workspace_id=$1 AND adgroup_id=$2', [ws(), oid, value]);
   const nm = await namesOf(level, [oid], adv);
-  await logEvent('info', 'gestao', `orçamento de ${nm.what.replace(/^(a|o) /, '')} mudou para ${value.toFixed(2).replace('.', ',')} · ${nm.acc}`);
+  await logEvent('info', 'gestao', `orçamento de ${nm.what.replace(/^(a|o) /, '')} mudou para ${value.toFixed(2).replace('.', ',')} · ${nm.acc}`, 'gestao.orcamento', { what: nm.what, account: nm.acc, value });
   return { ok: true, level, id: oid, budget: value };
 }
 
@@ -83,7 +83,28 @@ export async function setStatus({ advertiser_id, level, ids, status, smart = tru
     catch (e) { throw e.temporary ? e : refused(e); }
   }
   if (level === 'adgroup') await q(`UPDATE adgroups SET status=$2, paused_by_rule = CASE WHEN $2='ENABLE' THEN false ELSE paused_by_rule END, updated_at=now() WHERE workspace_id=$3 AND adgroup_id = ANY($1)`, [list, op, ws()]);
+  if (level === 'ad') await q('UPDATE ads SET status=$2, updated_at=now() WHERE workspace_id=$3 AND ad_id = ANY($1)', [list, op, ws()]);
   const nm = await namesOf(level, list, advertiser_id);
-  await logEvent('info', 'gestao', `${op === 'ENABLE' ? 'ligou' : 'pausou'} ${nm.what} · ${nm.acc}`);
+  await logEvent('info', 'gestao', `${op === 'ENABLE' ? 'ligou' : 'pausou'} ${nm.what} · ${nm.acc}`, 'gestao.status', { what: nm.what, account: nm.acc, op });
   return { ok: true, level, status: op, count: list.length };
+}
+
+/**
+ * Orçamento em massa: várias campanhas e conjuntos num pedido só. Cada item tem o próprio resultado
+ * (um recusado pelo TikTok não para os outros). items: [{ advertiser_id, level, id, budget }], até 200.
+ */
+export async function setBudgets(items) {
+  if (!Array.isArray(items) || !items.length) throw Object.assign(new Error('informe ao menos um item'), { status: 400 });
+  if (items.length > 200) throw Object.assign(new Error('no máximo 200 por vez'), { status: 400 });
+  const results = [];
+  for (const it of items) {
+    const base = { advertiser_id: String(it?.advertiser_id ?? ''), level: it?.level, id: String(it?.id ?? '') };
+    try { const r = await setBudget(it || {}); results.push({ ...base, ok: true, budget: r.budget }); }
+    catch (e) {
+      if (e.temporary) results.push({ ...base, ok: false, error: 'o TikTok pediu para esperar: tente de novo em instantes' });
+      else results.push({ ...base, ok: false, error: String(e.message || e) });
+    }
+  }
+  const done = results.filter((r) => r.ok).length;
+  return { ok: done, failed: results.length - done, results };
 }

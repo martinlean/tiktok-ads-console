@@ -452,3 +452,13 @@ dialog.ct-gpdlg { width:min(560px,96vw); }
   .ct-ptb .push { margin-left:0; }
 }
 .ct-pbtn { margin-top:auto; }
+
+/* Leituras do link do feed */
+.ct-fread { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+.ct-fread .i { width:14px; height:14px; color:var(--faint); }
+.ct-fread.bad { color:var(--err); }
+.ct-reads { display:grid; gap:8px; margin-top:auto; padding-top:10px; border-top:1px solid var(--line-soft); }
+.ct-reads ul { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.ct-reads li { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; }
+.ct-reads p { display:flex; align-items:center; gap:6px; margin:0; }
+.ct-warn .spin { width:12px; height:12px; margin-right:6px; vertical-align:-2px; }

@@ -24,10 +24,33 @@ const S = {
   campaigns: [], adgroups: [], ads: [], catalogs: [], products: [], sets: [], events: [],
   calls: 0, perPath: {},
 };
+const REGIONS = [['BR', '3469034', 'Brazil'], ['PT', '2264397', 'Portugal'], ['US', '6252001', 'United States'], ['MX', '3996063', 'Mexico'], ['AR', '3865483', 'Argentina'],
+  ['CO', '3686110', 'Colombia'], ['CL', '3895114', 'Chile'], ['PE', '3932488', 'Peru'], ['ES', '2510769', 'Spain'], ['UY', '3439705', 'Uruguay'], ['PY', '3437598', 'Paraguay'],
+  ['EC', '3658394', 'Ecuador'], ['BO', '3923057', 'Bolivia'], ['CR', '3624060', 'Costa Rica'], ['PA', '3703430', 'Panama'], ['GT', '3595528', 'Guatemala'],
+  ['DO', '3508796', 'Dominican Republic'], ['CA', '6251999', 'Canada'], ['GB', '2635167', 'United Kingdom'], ['FR', '3017382', 'France'], ['DE', '2921044', 'Germany'],
+  ['IT', '3175395', 'Italy'], ['AO', '3351879', 'Angola'], ['MZ', '1036973', 'Mozambique'], ['JP', '1861060', 'Japan'], ['AU', '2077456', 'Australia'],
+  ['IE', '2963597', 'Ireland'], ['NL', '2750405', 'Netherlands'], ['BE', '2802361', 'Belgium'], ['CH', '2658434', 'Switzerland'], ['AT', '2782113', 'Austria'],
+  ['PL', '798544', 'Poland'], ['SE', '2661886', 'Sweden'], ['NZ', '2186224', 'New Zealand'], ['ZA', '953987', 'South Africa'], ['PH', '1694008', 'Philippines']];
+const INTERESTS = [['10', 'Beleza e cuidados pessoais', 1, ['1001', '1002', '1003']], ['1001', 'Maquiagem', 2], ['1002', 'Cuidados com a pele', 2], ['1003', 'Cabelo', 2],
+  ['11', 'Casa e decoração', 1, ['1101', '1102']], ['1101', 'Cozinha', 2], ['1102', 'Móveis', 2], ['12', 'Esportes e atividades ao ar livre', 1, ['1201', '1202']],
+  ['1201', 'Academia e fitness', 2], ['1202', 'Corrida', 2], ['13', 'Moda e acessórios', 1, ['1301', '1302']], ['1301', 'Roupas femininas', 2], ['1302', 'Calçados', 2],
+  ['14', 'Saúde e bem-estar', 1], ['15', 'Tecnologia e eletrônicos', 1, ['1501']], ['1501', 'Celulares', 2], ['16', 'Animais de estimação', 1], ['17', 'Bebês e crianças', 1]];
+const ACTIONS = [['20', 'Beleza', 'VIDEO_RELATED', 1, ['2001', '2002']], ['2001', 'Maquiagem', 'VIDEO_RELATED', 2], ['2002', 'Cuidados com a pele', 'VIDEO_RELATED', 2],
+  ['21', 'Culinária', 'VIDEO_RELATED', 1], ['22', 'Fitness', 'VIDEO_RELATED', 1], ['23', 'Moda', 'VIDEO_RELATED', 1], ['24', 'Compras e varejo', 'VIDEO_RELATED', 1],
+  ['30', 'Criadores de beleza', 'CREATOR_RELATED', 1], ['31', 'Criadores de culinária', 'CREATOR_RELATED', 1], ['32', 'Criadores de fitness', 'CREATOR_RELATED', 1]];
 for (const a of S.advertisers) {
   S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_name: 'Pixel Loja' }];
   S.identities[a.advertiser_id] = [];
 }
+// Públicos personalizados por conta: o mesmo nome tem um ID diferente em cada conta; nem toda conta tem todos
+S.audiences = {};
+S.advertisers.forEach((a, i) => {
+  const L = S.audiences[a.advertiser_id] = [];
+  const add = (name, audience_type, cover_num) => L.push({ audience_id: id(), name, audience_type, cover_num, is_valid: true, is_expired: false, create_time: '2026-11-01 10:00:00' });
+  if (i !== 1) add('Compradores 180 dias', 'Customer File Audience', 18400 + i * 1300);
+  add('Semelhante compradores 3%', 'Lookalike Audience', 2100000 + i * 90000);
+  if (i === 0) add('Visitantes do site 30 dias', 'Website Traffic Audience', 52000);
+});
 const created = Date.now();
 
 function out(res, code, message, data) {
@@ -61,6 +84,14 @@ const routes = {
     return [0, 'OK', page(S.advertisers.filter((a) => a.bc === i).map((a) => ({ asset_id: a.advertiser_id, asset_name: a.name, asset_type: 'ADVERTISER' })), p)];
   },
   'advertiser/info/': (p) => [0, 'OK', { list: S.advertisers.filter((a) => (p.advertiser_ids || []).map(String).includes(a.advertiser_id)).map((a) => ({ advertiser_id: a.advertiser_id, name: a.name, currency: a.currency, timezone: a.timezone, status: a.status, balance: 1000 })) }],
+  // Público: países, idiomas, interesses, comportamentos, sistema e públicos personalizados
+  'search/region/': () => [0, 'OK', { region_list: REGIONS.map(([code, idv, name]) => ({ region_id: idv, region_name: name, region_level: 'COUNTRY', country_code: code, area_type: 'ADMIN', parent_id: '0', support_below_18: true }))
+    .concat([{ region_id: '3448433', region_name: 'Sao Paulo', region_level: 'PROVINCE', country_code: 'BR', parent_id: '3469034' }]) }],
+  'tool/language/': () => [0, 'OK', { languages: [['pt', 'Portuguese'], ['es', 'Spanish'], ['en', 'English'], ['fr', 'French'], ['it', 'Italian'], ['de', 'German']].map(([code, name]) => ({ code, name })) }],
+  'tool/interest_category/': () => [0, 'OK', { interest_categories: INTERESTS.map(([iid, name, level, subs]) => ({ id: iid, name, level, sub_category_ids: subs || [] })) }],
+  'tool/action_category/': () => [0, 'OK', { action_categories: ACTIONS.map(([iid, name, scene, level, subs]) => ({ action_category_id: iid, action_category_name: name, scene, level, sub_category_ids: subs || [] })) }],
+  'tool/os_version/': (p) => [0, 'OK', { os_versions: (p.os_type === 'IOS' ? ['12.0', '13.0', '14.0', '15.0', '16.0', '17.0'] : ['8.0', '9.0', '10.0', '11.0', '12.0', '13.0']).map((v, i) => ({ os_id: `${p.os_type}_${i}`, os_type: p.os_type, version: v, name: `${p.os_type === 'IOS' ? 'iOS' : 'Android'} ${v}` })) }],
+  'dmp/custom_audience/list/': (p) => [0, 'OK', page(S.audiences[p.advertiser_id] || [], p)],
   'pixel/list/': (p) => [0, 'OK', { pixels: S.pixels[p.advertiser_id] || [] }],
   'identity/get/': (p) => [0, 'OK', { identity_list: S.identities[p.advertiser_id] || [] }],
   'identity/create/': (p) => {
@@ -129,6 +160,21 @@ const routes = {
   'ad/review_info/': (p) => [0, 'OK', { ad_review_map: Object.fromEntries((p.ad_ids || []).map((x) => [x, { reject_info: [{ reason: 'Texto do anúncio com promessa exagerada (simulado)' }] }])) }],
   'report/integrated/get/': (p) => {
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    // Nível de anúncio: o gasto de cada conjunto dividido igualmente entre os anúncios dele
+    if (p.data_level === 'AUCTION_AD') {
+      const rows = [];
+      for (const g of S.adgroups.filter((x) => x.advertiser_id === p.advertiser_id)) {
+        const ads = S.ads.filter((a) => a.adgroup_id === g.adgroup_id);
+        if (!ads.length) continue;
+        const camp = S.campaigns.find((c) => c.campaign_id === g.campaign_id), each = Math.round((spendOf(g) / ads.length) * 100) / 100;
+        for (const a of ads) {
+          const m = { spend: String(each), impressions: String(Math.round(each * 90)), clicks: String(Math.round(each * 2)), ad_name: a.ad_name, adgroup_id: g.adgroup_id, adgroup_name: g.adgroup_name, campaign_id: g.campaign_id, campaign_name: camp?.campaign_name };
+          if ((p.metrics || []).includes('complete_payment')) m.complete_payment = '0';
+          rows.push({ dimensions: { ad_id: a.smart_plus_ad_id || a.ad_id, stat_time_day: `${day} 00:00:00` }, metrics: m });
+        }
+      }
+      return [0, 'OK', page(rows, p)];
+    }
     const rows = S.adgroups.filter((g) => g.advertiser_id === p.advertiser_id).map((g) => {
       const camp = S.campaigns.find((c) => c.campaign_id === g.campaign_id);
       const m = { spend: String(spendOf(g)), impressions: String(Math.round(spendOf(g) * 90)), clicks: String(Math.round(spendOf(g) * 2)), campaign_id: g.campaign_id, campaign_name: camp?.campaign_name, adgroup_name: g.adgroup_name };
@@ -205,6 +251,8 @@ const sp = {
     if (!isReqId(p.request_id)) return [40002, 'request_id must be a 64-bit integer string'];
     if (byRequest.has(`g:${p.request_id}`)) return [0, 'OK', { adgroup_id: byRequest.get(`g:${p.request_id}`) }];
     if (!p.targeting_spec.location_ids?.length) return [40002, 'targeting_spec.location_ids is required'];
+    for (const k of ['audience_ids', 'excluded_audience_ids']) for (const x of p.targeting_spec[k] || []) if (!(S.audiences[p.advertiser_id] || []).some((a) => a.audience_id === String(x))) return [40002, `targeting_spec.${k}: audience ${x} does not belong to this advertiser`];
+    for (const a of p.targeting_spec.actions || []) if (!['VIDEO_RELATED', 'CREATOR_RELATED', 'HASHTAG_RELATED'].includes(a.action_scene) || !a.action_category_ids?.length) return [40002, 'targeting_spec.actions invalid'];
     if (p.location_ids) return [40002, 'location_ids must be inside targeting_spec'];
     const camp = S.campaigns.find((c) => c.campaign_id === p.campaign_id && c.smart);
     if (!camp) return [40002, 'campaign not found'];
@@ -316,6 +364,19 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer re_teste_123') { res.writeHead(401); return res.end('{}'); }
     const b = JSON.parse(raw || '{}'); MAILS.push({ to: b.to, subject: b.subject, from: b.from, html: b.html, text: b.text });
     res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ id: `em_${MAILS.length}` }));
+  }
+  // Telegram simulado (TELEGRAM_API_BASE=.../telegram): getMe devolve o nome do bot; sendMessage aceita tudo
+  const tg = u.pathname.match(/^\/telegram\/bot([^/]+)\/(getMe|sendMessage)$/);
+  if (tg) {
+    let raw = ''; for await (const ch of req) raw += ch;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(tg[2] === 'getMe' ? { ok: true, result: { id: 1, is_bot: true, first_name: 'Kardume Alertas', username: 'kardume_teste_bot' } } : { ok: true, result: { message_id: 1 } }));
+  }
+  // CDN de vídeos simulado (CDN_URL=.../cdn): lista com 95 vídeos, para a importação em fatias
+  if (u.pathname === '/cdn/api/list') {
+    if (req.headers['x-upload-password'] !== 'cdn-teste') { res.writeHead(401); return res.end('{}'); }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ blobs: Array.from({ length: 95 }, (_, i) => ({ url: `https://cdn.exemplo.com/videos/cdn-${String(i + 1).padStart(3, '0')}.mp4`, pathname: `videos/cdn-${String(i + 1).padStart(3, '0')}.mp4`, size: 1000000 + i })) }));
   }
   if (u.pathname === '/__mails') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(MAILS)); }
   // HubPay simulada (API v1 de cobranças)

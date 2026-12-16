@@ -8,6 +8,7 @@ import { tokenForAccount, isActive } from './connections.js';
 import { ensureVideo } from './creatives.js';
 import { fillName, dayIn, chunk } from '../util.js';
 import { ws } from '../tenant.js';
+import { resolveAudiences, audienceWarnings } from './targeting.js';
 
 const ownBatch = async (id) => {
   const b = await one('SELECT * FROM batches WHERE workspace_id=$1 AND id=$2', [ws(), id]);
@@ -92,6 +93,7 @@ export async function planBatch(input) {
   const clash = names.length ? await all(`SELECT campaign_name FROM batch_items WHERE batch_id IN (SELECT id FROM batches WHERE workspace_id=$3) AND (advertiser_id, campaign_name) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
     [names.map((x) => x[0]), names.map((x) => x[1]), ws()]) : [];
   if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
+  warnings.push(...await audienceWarnings(cfg, order));
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);
   const uploads = order.length * videos.length;
@@ -115,7 +117,7 @@ export async function createBatch(input) {
     await q(`INSERT INTO batch_items(batch_id, advertiser_id, seq, campaign_name, plan) VALUES ($1,$2,$3,$4,$5)`,
       [batch.id, it.advertiser_id, it.seq, it.campaign_name, JSON.stringify(it.plan)]);
   }
-  await logEvent('info', 'lotes', `lote #${batch.id} criado: ${plan.items.length} campanhas em ${plan.totals.accounts} contas`);
+  await logEvent('info', 'lotes', `lote #${batch.id} criado: ${plan.items.length} campanhas em ${plan.totals.accounts} contas`, 'lote.criado', { batch_id: batch.id, campaigns: plan.items.length, accounts: plan.totals.accounts });
   return { batch, totals: plan.totals, warnings: plan.warnings };
 }
 
@@ -204,6 +206,16 @@ export async function processItem(item) {
       await save(item, {});
     }
 
+    // Públicos personalizados do modelo: o modelo guarda o nome; cada conta tem o seu ID
+    let gcfg = cfg;
+    const t = cfg.targeting || {};
+    if (item.plan.adgroups.some((g) => !g.adgroup_id) && (t.audience_names?.length || t.excluded_audience_names?.length)) {
+      const aud = await resolveAudiences(adv, t, token);
+      if (aud.missing.length) throw new TikTokError(0.4, `público ${aud.missing.map((n) => `"${n}"`).join(', ')} não existe nesta conta`);
+      if (aud.skipped.length) await logEvent('warn', 'lotes', `${item.campaign_name}: público ${aud.skipped.join(', ')} não existe na conta; segue sem essa exclusão`);
+      gcfg = { ...cfg, targeting: { ...t, audience_ids: [...new Set([...(t.audience_ids || []), ...aud.audience_ids])], excluded_audience_ids: [...new Set([...(t.excluded_audience_ids || []), ...aud.excluded_audience_ids])] } };
+    }
+
     // Conjuntos e anúncios
     for (const g of item.plan.adgroups) {
       if (!g.adgroup_id) {
@@ -211,7 +223,7 @@ export async function processItem(item) {
         const found = await findByName(P.adgroupGet, { advertiser_id: adv, filtering: { campaign_ids: [item.campaign_id], adgroup_name: g.name } }, 'adgroup_name', g.name, token);
         if (found) g.adgroup_id = String(found.adgroup_id);
         else {
-          const r = await post(P.adgroup, adgroupBody(kind, cfg, { advertiserId: adv, campaignId: item.campaign_id, name: g.name, pixelId: setup.pixelId }), { token, retries: 2 });
+          const r = await post(P.adgroup, adgroupBody(kind, gcfg, { advertiserId: adv, campaignId: item.campaign_id, name: g.name, pixelId: setup.pixelId }), { token, retries: 2 });
           g.adgroup_id = String(r.adgroup_id);
         }
         await save(item, {});
@@ -247,7 +259,7 @@ export async function processItem(item) {
     const giveUp = !temporary || item.attempts >= 6;
     await q(`UPDATE batch_items SET state=$2, error=$3, lease_until=NULL, next_try_at = now() + ($4 || ' seconds')::interval, plan=$5, campaign_id=$6, updated_at=now() WHERE id=$1`,
       [item.id, giveUp ? 'error' : 'pending', e.message, String(Math.min(600, 15 * 2 ** item.attempts)), JSON.stringify(item.plan), item.campaign_id]);
-    if (giveUp) { await logEvent('error', 'lotes', `lote #${item.batch_id} ${item.campaign_name}: ${e.message}`); await finishBatchIfDone(item.batch_id); }
+    if (giveUp) { await logEvent('error', 'lotes', `lote #${item.batch_id} ${item.campaign_name}: ${e.message}`, 'lote.item_erro', { batch_id: item.batch_id, campaign: item.campaign_name, tiktok_code: e.code ?? null }); await finishBatchIfDone(item.batch_id); }
   }
 }
 
@@ -297,7 +309,8 @@ export async function activateBatch(batchId, { onlyApproved = false } = {}) {
     }
   }
   if (!result.errors.length) await q('UPDATE batches SET activated_at = now() WHERE id=$1', [batchId]);
-  await logEvent(result.errors.length ? 'warn' : 'info', 'lotes', `lote #${batchId} ativado: ${result.campaigns} campanhas, ${result.ads} anúncios${result.errors.length ? `, ${result.errors.length} erro(s)` : ''}`);
+  await logEvent(result.errors.length ? 'warn' : 'info', 'lotes', `lote #${batchId} ativado: ${result.campaigns} campanhas, ${result.ads} anúncios${result.errors.length ? `, ${result.errors.length} erro(s)` : ''}`, 'lote.ativado',
+    { batch_id: batchId, campaigns: result.campaigns, ads: result.ads, errors: result.errors.length });
   return result;
 }
 
@@ -324,6 +337,102 @@ export async function syncReview(limit = 30) {
       }
       const pending = ads.filter((a) => /REVIEW|AUDIT/i.test(a.status || '')).length;
       await q('UPDATE batch_items SET review=$2 WHERE id=$1', [it.id, JSON.stringify({ ads, pending, at: new Date() })]);
-    } catch (e) { await logEvent('warn', 'revisao', `${it.campaign_name}: ${e.message}`); }
+    } catch (e) { await logEvent('warn', 'revisao', `${it.campaign_name}: ${e.message}`, 'lote.revisao_erro', { batch_id: it.batch_id, campaign: it.campaign_name }); }
   }
+}
+
+// Refaz um item só (botão na linha do lote): volta para a fila sem mexer nos outros erros.
+export async function retryItem(batchId, itemId) {
+  await ownBatch(batchId);
+  const it = await one(`UPDATE batch_items SET state='pending', attempts=0, next_try_at=NULL, error=NULL, updated_at=now()
+    WHERE batch_id=$1 AND id=$2 AND state='error' RETURNING id, campaign_name`, [batchId, itemId]);
+  if (!it) throw Object.assign(new Error('só uma campanha com erro pode ser refeita'), { status: 400 });
+  await q(`UPDATE batches SET status='running' WHERE id=$1 AND status <> 'canceled'`, [batchId]);
+  await logEvent('info', 'lotes', `lote #${batchId}: ${it.campaign_name} de volta na fila`);
+  return { ok: true, id: it.id };
+}
+
+/**
+ * Refaz o envio de um vídeo numa conta: apaga o registro da tentativa anterior, envia de novo agora e,
+ * se der certo, devolve para a fila as campanhas com erro dessa conta que usam esse vídeo.
+ */
+export async function retryVideo(videoId, advertiserId) {
+  const v = await one('SELECT id, name FROM videos WHERE workspace_id=$1 AND id=$2', [ws(), videoId]);
+  if (!v) throw Object.assign(new Error('vídeo não encontrado'), { status: 404 });
+  const acc = await one('SELECT advertiser_id, name, status, connection_id FROM accounts WHERE workspace_id=$1 AND advertiser_id=$2', [ws(), String(advertiserId || '')]);
+  if (!acc) throw Object.assign(new Error('conta não encontrada'), { status: 404 });
+  if (!acc.connection_id) throw Object.assign(new Error('conta sem conexão com o TikTok'), { status: 400 });
+  await q(`DELETE FROM video_uploads WHERE video_id=$1 AND advertiser_id=$2 AND status <> 'done'`, [v.id, acc.advertiser_id]);
+  let error = null;
+  try { await ensureVideo(v.id, acc.advertiser_id); } catch (e) { error = String(e.message || e); }
+  let requeued = 0;
+  if (!error) {
+    const items = await all(`SELECT i.id, i.batch_id, i.plan FROM batch_items i JOIN batches b ON b.id = i.batch_id
+      WHERE b.workspace_id=$1 AND i.advertiser_id=$2 AND i.state='error'`, [ws(), acc.advertiser_id]);
+    const hit = items.filter((i) => (i.plan?.adgroups || []).some((g) => g.ads.some((a) => adVideos(a).map(Number).includes(Number(v.id)))));
+    if (hit.length) {
+      await q(`UPDATE batch_items SET state='pending', attempts=0, next_try_at=NULL, error=NULL, updated_at=now() WHERE id = ANY($1)`, [hit.map((i) => i.id)]);
+      await q(`UPDATE batches SET status='running' WHERE id = ANY($1) AND status <> 'canceled'`, [[...new Set(hit.map((i) => i.batch_id))]]);
+      requeued = hit.length;
+    }
+  }
+  await logEvent(error ? 'warn' : 'info', 'criativos', `vídeo ${v.name} na conta ${acc.name}: ${error ? `falhou de novo (${error})` : `enviado${requeued ? `, ${requeued} campanha(s) de volta na fila` : ''}`}`);
+  return { ok: !error, error, requeued };
+}
+
+// Previsão de término pelo ritmo real: itens terminados (criados ou com erro) nos últimos 30 minutos.
+export function etaOf(items, now = Date.now()) {
+  const open = items.filter((i) => i.state === 'pending' || i.state === 'working').length;
+  if (!open) return null;
+  const fin = items.filter((i) => i.state === 'done' || i.state === 'error').map((i) => new Date(i.updated_at).getTime())
+    .filter((t) => Number.isFinite(t) && t > now - 30 * 60e3).sort((a, b) => a - b).slice(-40);
+  if (fin.length < 2) return { open, seconds: null, per_min: null, basis: fin.length };
+  const span = Math.max(1, (fin.at(-1) - fin[0]) / 1000), gap = span / (fin.length - 1);
+  const idle = Math.max(0, (now - fin.at(-1)) / 1000);
+  // fila parada há mais que 3 intervalos: o ritmo conta esse tempo parado
+  const rate = (fin.length - 1) / (idle > 3 * gap ? span + idle : span);
+  return { open, seconds: Math.round(open / rate), per_min: Math.round(rate * 600) / 10, basis: fin.length };
+}
+
+/**
+ * Antes de criar o lote: confere, conta por conta, se há pixel (como o modelo pede) e identidade utilizável.
+ * Só lê (não cria nada). Devolve as contas que vão falhar e o motivo.
+ */
+export async function checkAccounts(input) {
+  const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
+  if (!tpl) throw Object.assign(new Error('modelo não encontrado'), { status: 404 });
+  const cfg = tpl.config || {};
+  const ids = (input.advertiser_ids || []).map(String).slice(0, 500);
+  const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [ids, ws()]);
+  accounts.sort((a, b) => ids.indexOf(a.advertiser_id) - ids.indexOf(b.advertiser_id));
+  const check = async (acc) => {
+    const r = { advertiser_id: acc.advertiser_id, name: acc.name, ok: true, pixel: null, identity: null, problems: [] };
+    const fail = (kind, text) => { r.ok = false; r.problems.push({ kind, text }); };
+    if (!acc.connection_id) { fail('account', 'conta sem conexão com o TikTok'); return r; }
+    if (!isActive(acc.status)) { fail('account', `conta não está ativa (${acc.status || 'status desconhecido'})`); return r; }
+    let token;
+    try { token = await tokenForAccount(acc.advertiser_id); } catch (e) { fail('token', String(e.message || e)); return r; }
+    const fixed = cfg.pixel?.by_account?.[acc.advertiser_id];
+    if (fixed) r.pixel = { ok: true, id: String(fixed), name: null };
+    else {
+      try {
+        const px = await get('pixel/list/', { advertiser_id: acc.advertiser_id, page_size: 20 }, { token, retries: 2 });
+        const list = px.pixels || px.list || [];
+        const found = cfg.pixel?.mode === 'name' ? list.find((p) => (p.pixel_name || '').toLowerCase() === String(cfg.pixel.name || '').toLowerCase()) : list[0];
+        if (found) r.pixel = { ok: true, id: String(found.pixel_id), name: found.pixel_name || null };
+        else { r.pixel = { ok: false }; fail('pixel', cfg.pixel?.mode === 'name' ? `sem pixel com o nome "${cfg.pixel.name}"` : 'sem pixel'); }
+      } catch (e) { r.pixel = { ok: false }; fail(errorKind(e.message) === 'token' ? 'token' : 'pixel', `não deu para ler os pixels: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
+    }
+    try {
+      const idr = await get('identity/get/', { advertiser_id: acc.advertiser_id, identity_type: 'CUSTOMIZED_USER' }, { token, retries: 2 });
+      const list = idr.identity_list || idr.list || [];
+      const wanted = cfg.identity?.display_name;
+      const found = (wanted && list.find((i) => i.display_name === wanted)) || (cfg.identity?.mode !== 'create' && list[0]) || null;
+      r.identity = found ? { ok: true, name: found.display_name || null, create: false } : { ok: true, name: wanted || 'Loja', create: true };
+    } catch (e) { r.identity = { ok: false }; fail(errorKind(e.message) === 'token' ? 'token' : 'identity', `não deu para ler as identidades: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
+    return r;
+  };
+  const out = [];
+  for (const part of chunk(accounts, 4)) out.push(...(await Promise.all(part.map(check))));
+  return { accounts: out, failing: out.filter((r) => !r.ok).length };
 }

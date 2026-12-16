@@ -5,7 +5,7 @@ import { withWs } from './src/tenant.js';
 import { ensureMigrated } from './src/migrate.js';
 import { hasFeature } from './src/services/plans.js';
 import { claimItem, processItem, syncReview } from './src/services/bulk.js';
-import { syncSpend, syncAdgroups } from './src/services/spend.js';
+import { syncSpend, syncAdgroups, syncAds } from './src/services/spend.js';
 import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { checkAlerts } from './src/services/alerts.js';
@@ -32,7 +32,7 @@ const perWorkspace = (name, fn, feature) => async () => {
   for (const w of await all(ACTIVE)) {
     await withWs(w.id, async () => {
       if (feature && !(await hasFeature(feature, w))) return;
-      try { out[w.id] = await fn(); } catch (e) { console.error(`[${name} #${w.id}]`, e.message); await logEvent('error', name, e.message); }
+      try { out[w.id] = await fn(); } catch (e) { console.error(`[${name} #${w.id}]`, e.message); await logEvent('error', name, e.message, 'tarefa.falhou', { task: name, tiktok_code: e.code ?? null }); }
     });
   }
   return out;
@@ -45,7 +45,7 @@ function every(ms, name, fn) {
     running = true;
     const t0 = Date.now();
     try { const r = await fn(); if (process.env.DEBUG) console.log(`[${name}]`, Date.now() - t0, 'ms', r ?? ''); }
-    catch (e) { console.error(`[${name}]`, e.message); await logEvent('error', name, e.message); }
+    catch (e) { console.error(`[${name}]`, e.message); await logEvent('error', name, e.message, 'tarefa.falhou', { task: name }); }
     finally { running = false; }
   };
   tick();
@@ -59,6 +59,8 @@ const timers = [
   every(10 * 60e3, 'conexoes', perWorkspace('conexoes', () => syncAll())),
   every(60e3, 'gasto', perWorkspace('gasto', () => syncSpend())),
   every(5 * 60e3, 'conjuntos', perWorkspace('conjuntos', () => syncAdgroups())),
+  // gasto e status por anúncio: a cada 5 min; na virada da hora relê ontem também (fecha o dia)
+  every(5 * 60e3, 'anuncios', perWorkspace('anuncios', () => syncAds({ days: new Date().getMinutes() < 5 ? 2 : 1 }))),
   every(60e3, 'regra', perWorkspace('regra', () => runRules().then((r) => r.acted), 'rules')),
   every(5 * 60e3, 'revisao', perWorkspace('revisao', () => syncReview())),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),

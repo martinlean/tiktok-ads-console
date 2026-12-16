@@ -198,7 +198,7 @@ ROUTES.massa = async () => {
       if (st.f === 'sel') rows = sel.map((id) => rows.find((v) => v.id === id)).filter(Boolean);
       const shown = st.all ? rows : rows.slice(0, 16);
       $('#vgrid').innerHTML = shown.map((v) => { const i = sel.indexOf(v.id), up = (v.uploads || []).filter((u) => u.status !== 'error').length;
-        return `<button type="button" class="ms-vid${i >= 0 ? ' on' : ''}" data-vid="${v.id}" aria-pressed="${i >= 0}"><span class="ms-th"><video data-src="${esc(v.url)}#t=0.5" preload="none" muted playsinline></video><span class="ms-ord">${i >= 0 ? i + 1 : ''}</span><span class="ms-dur mono" data-dur></span>${isNew(v) ? '<span class="ms-newb">novo</span>' : ''}</span>
+        return `<button type="button" class="ms-vid${i >= 0 ? ' on' : ''}" data-vid="${v.id}" aria-pressed="${i >= 0}"><span class="ms-th">${v.poster_url ? `<img src="${esc(v.poster_url)}" alt="" loading="lazy" decoding="async" data-vurl="${esc(v.url)}">` : `<video data-src="${esc(v.url)}#t=0.5" data-id="${v.id}" preload="none" muted playsinline></video>`}<span class="ms-ord">${i >= 0 ? i + 1 : ''}</span><span class="ms-dur mono" data-dur>${v.duration ? fmtDur(Number(v.duration)) : ''}</span>${isNew(v) ? '<span class="ms-newb">novo</span>' : ''}</span>
           <b title="${esc(v.name)}">${esc(v.name)}</b><small>${[fmtSize(v.size), up ? `em ${up} conta${up === 1 ? '' : 's'}` : 'sobe no 1º lote'].filter(Boolean).join(' · ')}</small></button>`; }).join('') || `<div class="tpl-none">${ic('search')}<div><b>Nenhum vídeo encontrado</b></div></div>`;
       const off = sel.filter((id) => !shown.some((v) => v.id === id)).length;
       $('#vmore').innerHTML = `<span class="faint small">Mostrando ${shown.length} de ${rows.length}${off ? ` · ${off} marcado${off === 1 ? '' : 's'} fora da tela` : ''}</span>${rows.length > 16 ? `<button class="btn sm ghost" id="vtog">${st.all ? 'Mostrar menos' : `Mostrar os ${rows.length}`}${ic('down')}</button>` : ''}`;
@@ -206,11 +206,18 @@ ROUTES.massa = async () => {
       lazyThumbs();
     };
     const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { const v = en.target; v.src = v.dataset.src; v.preload = 'metadata'; io.unobserve(v); } }), { rootMargin: '200px' });
-    const lazyThumbs = () => $$('#vgrid video[data-src]:not([src])').forEach((v) => {
-      v.addEventListener('loadedmetadata', () => { const d = v.closest('.ms-th').querySelector('[data-dur]'); d.textContent = fmtDur(v.duration); }, { once: true });
+    // Capa e duração vêm do servidor quando já são conhecidas; sem elas, o navegador lê do vídeo e guarda a duração no servidor
+    const measured = ROUTES.massa.measured ||= new Map();
+    const flush = () => { clearTimeout(ROUTES.massa.mt); ROUTES.massa.mt = setTimeout(() => { const items = [...measured.entries()].map(([vid, m]) => ({ id: vid, ...m })); measured.clear(); if (items.length) api('PATCH', '/api/videos/meta', { items }).catch(() => {}); }, 1500); };
+    const lazyThumbs = () => { $$('#vgrid img[data-vurl]').forEach((im) => im.addEventListener('error', () => im.closest('.ms-th').classList.add('noimg'), { once: true })); $$('#vgrid video[data-src]:not([src])').forEach((v) => {
+      v.addEventListener('loadedmetadata', () => {
+        const d = v.closest('.ms-th').querySelector('[data-dur]'); if (!d.textContent) d.textContent = fmtDur(v.duration);
+        const vid = Number(v.dataset.id), row = videos.find((x) => x.id === vid);
+        if (row && !row.duration && v.duration > 0 && Number.isFinite(v.duration)) { row.duration = Math.round(v.duration * 100) / 100; row.width ||= v.videoWidth || null; row.height ||= v.videoHeight || null; measured.set(vid, { duration: row.duration, width: v.videoWidth || null, height: v.videoHeight || null }); flush(); }
+      }, { once: true });
       v.addEventListener('error', () => v.closest('.ms-th').classList.add('noimg'), { once: true });
       io.observe(v);
-    });
+    }); };
     addEventListener('hashchange', () => io.disconnect(), { once: true });
     const drawLive = () => {
       const K = massaCount(w, tpl, nAcc, sel.length);
@@ -300,13 +307,14 @@ ROUTES.massa = async () => {
       <div class="ms-acc-prev">${[...byAcc.entries()].slice(0, 60).map(([acc, items], i) => `<details${i === 0 ? ' open' : ''}><summary><b>${esc(acc)}</b><span class="faint small">${items.length} campanha${items.length === 1 ? '' : 's'} · ${num(items.reduce((s, x) => s + x.plan.adgroups.reduce((a, g) => a + g.ads.length, 0), 0))} anúncios</span></summary>
         <ul>${items.slice(0, 20).map((x) => `<li><code class="mono">${esc(x.campaign_name)}</code><span class="faint small">${x.plan.adgroups.length} conjunto${x.plan.adgroups.length === 1 ? '' : 's'} · ${x.plan.adgroups.reduce((a, g) => a + g.ads.length, 0)} anúncio${x.plan.adgroups.reduce((a, g) => a + g.ads.length, 0) === 1 ? '' : 's'}</span></li>`).join('')}${items.length > 20 ? `<li class="faint small">… e mais ${items.length - 20}</li>` : ''}</ul></details>`).join('')}${byAcc.size > 60 ? `<p class="faint small">… e mais ${byAcc.size - 60} contas na planilha</p>` : ''}</div></div>
   </div><aside class="ms-colm">
-    <div class="card"><div class="ms-ch"><h2>Avisos</h2>${warns.some((x) => x[1] !== 'ok') ? `<span class="pill warn">${warns.filter((x) => x[1] !== 'ok').length} para olhar</span>` : pill('ok', 'Tudo certo')}</div><ul class="ms-warn">${warns.map(([i, k, x]) => `<li class="${k}">${ic(i)}<span>${x}</span></li>`).join('')}</ul></div>
+    <div class="card"><div class="ms-ch"><h2>Avisos</h2>${warns.some((x) => x[1] !== 'ok') ? `<span class="pill warn">${warns.filter((x) => x[1] !== 'ok').length} para olhar</span>` : pill('ok', 'Tudo certo')}</div><ul class="ms-warn">${warns.map(([i, k, x]) => `<li class="${k}">${ic(i)}<span>${x}</span></li>`).join('')}</ul><div id="msCheck"></div></div>
     <div class="card"><h2>Depois que você criar</h2><ol class="ms-next"><li>${ic('clock')}<div><b>Sobe em fila</b><span>O Kardume cria tudo no TikTok aos poucos. Pode fechar a página.</span></div></li><li>${ic('eye')}<div><b>O TikTok revisa</b><span>Os anúncios entram em análise. Reprovados aparecem com o motivo.</span></div></li><li>${ic('play')}<div><b>Você ativa</b><span>Na página do lote: tudo ou só os aprovados. Aí começa a gastar.</span></div></li></ol></div>
     <div class="card"><h2>Planilha do plano${tip('Uma linha por anúncio, no formato para criar à mão no Gerenciador do TikTok ou conferir antes.')}</h2><div class="ms-sheet">${ic('file')}<div><code class="mono">plano-${esc(tplSlug(w.name || tpl.name).toLowerCase() || 'campanhas')}.csv</code><small class="faint">${num(t.ads)} linhas</small></div><button class="btn sm" id="plancsv">${ic('download')}Baixar</button></div></div>
   </aside></div>
   <div class="ms-foot sticky"><span class="ms-sel"><b>${num(t.ads)} anúncios em ${t.accounts} conta${t.accounts === 1 ? '' : 's'}</b><span class="mono">${daily}/dia quando você ativar</span></span><div class="push"><button class="btn" id="back">${ic('back')}Voltar</button>
     ${locked ? `<span class="ms-lock">${ic('lock')}Criar no TikTok${tip('O app do TikTok ainda está em aprovação. Use a planilha para criar à mão.')}</span>` : `<button class="btn primary" id="next"${clash ? ' disabled' : ''}>${ic('play')}Criar ${num(t.campaigns)} campanha${t.campaigns === 1 ? '' : 's'} pausada${t.campaigns === 1 ? '' : 's'}</button>`}</div></div>`;
   bindBack();
+  massaCheck(w, tpl, locked);
   $$('[data-copy]').forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
   const dl = (e) => run(e.currentTarget, () => download('POST', '/api/batches/plan.csv', w, `plano-${(w.name || tpl.name || 'campanhas').replace(/[^\w-]+/g, '_')}.csv`));
   $('#plancsv').onclick = dl; $('#plancsv2') && ($('#plancsv2').onclick = dl);
@@ -321,6 +329,31 @@ ROUTES.massa = async () => {
     location.hash = `#lote/${r.batch.id}`;
   }));
 };
+
+// Passo 4: confere pixel e identidade em cada conta antes de criar e avisa quais vão falhar (com opção de tirar do lote)
+async function massaCheck(w, tpl, locked) {
+  const box = $('#msCheck');
+  if (!box || locked || !w.advertiser_ids.length) return;
+  const key = `${tpl.id}|${w.advertiser_ids.join(',')}|${tpl.updated_at || ''}`;
+  const cache = ROUTES.massa.ck;
+  const paint = (r) => {
+    if (!$('#msCheck')) return;
+    const bad = r.accounts.filter((a) => !a.ok), n = r.accounts.length;
+    const created = r.accounts.filter((a) => a.ok && a.identity?.create).length;
+    $('#msCheck').innerHTML = `<ul class="ms-warn ms-ck">${bad.length ? bad.map((a) => `<li class="err">${ic('error')}<span><b>${esc(a.name)}</b> vai falhar: ${esc(a.problems.map((p) => p.text).join('; '))}</span></li>`).join('')
+      : `<li class="ok">${ic('tick')}<span>Pixel e identidade conferidos nas ${n} conta${n === 1 ? '' : 's'}.</span></li>`}
+      ${created ? `<li class="info">${ic('info')}<span>${created} conta${created === 1 ? '' : 's'} sem a identidade do modelo: o nome do anúncio é criado na hora.</span></li>` : ''}</ul>
+      ${bad.length ? `<div class="ms-ck-act">${bad.length < n ? `<button class="btn sm" id="ckDrop">${ic('x')}Tirar ${bad.length === 1 ? 'esta conta' : `estas ${bad.length} contas`} do lote</button>` : ''}<a class="btn sm ghost" href="#modelos/${tpl.id}">${ic('pencil')}Ver pixel no modelo</a></div>` : ''}`;
+    $('#ckDrop') && ($('#ckDrop').onclick = () => { const drop = new Set(bad.map((a) => a.advertiser_id)); w.advertiser_ids = w.advertiser_ids.filter((x) => !drop.has(x)); ROUTES.massa.ck = null; toast(`${drop.size} conta${drop.size === 1 ? '' : 's'} fora do lote`); route(); });
+  };
+  if (cache?.key === key && Date.now() - cache.at < 120000) return paint(cache.res);
+  box.innerHTML = `<p class="ms-ck-wait faint small"><span class="spin"></span>Conferindo pixel e identidade em ${w.advertiser_ids.length} conta${w.advertiser_ids.length === 1 ? '' : 's'}…</p>`;
+  try {
+    const res = await api('POST', '/api/batches/check', { template_id: tpl.id, advertiser_ids: w.advertiser_ids });
+    ROUTES.massa.ck = { key, res, at: Date.now() };
+    paint(res);
+  } catch (e) { if ($('#msCheck')) $('#msCheck').innerHTML = `<ul class="ms-warn"><li class="warn">${ic('alert')}<span>Não deu para conferir as contas agora (${esc(e.message)}). O lote ainda pode ser criado.</span></li></ul>`; }
+}
 
 /* ---------- Lista de lotes (passo 1) ---------- */
 function drawLotes(batches) {

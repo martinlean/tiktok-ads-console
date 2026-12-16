@@ -57,7 +57,7 @@ ROUTES.admin = async (arg) => {
   $$('[data-tab]').forEach((b) => (b.onclick = () => { location.hash = `admin/${b.dataset.tab}`; }));
   const el = $('#atab');
   if (tab === 'clientes') adClientes(el, o, bill);
-  else if (tab === 'planos') adPlanos(el, o);
+  else if (tab === 'planos') adPlanos(el, o, bill);
   else if (tab === 'cobranca') adCobranca(el, bill);
   else adServidor(el, sv);
 };
@@ -83,7 +83,8 @@ function adClientes(el, o, bill) {
   el.innerHTML = `<div class="ad-tool">
       <div class="search">${ic('search')}<input id="cq" type="search" placeholder="Buscar cliente ou e-mail" aria-label="Buscar cliente ou e-mail" value="${esc(AD_VIEW.q)}"></div>
       <div class="ad-chips" id="cf" role="radiogroup" aria-label="Situação">${AD_FILTERS.map(([k, l, f]) => `<button type="button" role="radio" aria-checked="${AD_VIEW.f === k}" class="rg-chip${AD_VIEW.f === k ? ' on' : ''}" data-f="${k}">${l} <span class="mono">${o.workspaces.filter(f).length}</span></button>`).join('')}</div>
-      <select id="cs" class="ad-sort" aria-label="Ordenar"><option value="new">Mais recentes</option><option value="old">Mais antigos</option><option value="name">Nome A–Z</option><option value="end">Acaba antes</option></select>
+      <span class="ad-tool-r"><select id="cs" class="ad-sort" aria-label="Ordenar"><option value="new">Mais recentes</option><option value="old">Mais antigos</option><option value="name">Nome A–Z</option><option value="end">Acaba antes</option></select>
+      <button class="btn" id="cCsv" title="Baixa os clientes do filtro e da busca atuais">${ic('download')}CSV</button></span>
     </div>
     <div class="card ad-tablec"><table class="ad-table"><thead><tr><th>Cliente</th><th>Plano</th><th>Situação${tip('Pago ou em teste, com quantos dias faltam e a data final do acesso.')}</th><th>Uso do plano${tip('Uso de cada cliente contra o limite do plano. Amarelo a partir de 80%, vermelho no limite.')}</th><th>Criado</th><th class="n">Ações</th></tr></thead>
       <tbody id="ctb">${o.workspaces.map((w) => { const u = who(w), ll = lastLogin(w); return `<tr data-w="${w.id}">
@@ -111,6 +112,18 @@ function adClientes(el, o, bill) {
   $('#cq').oninput = () => { AD_VIEW.q = $('#cq').value.trim(); apply(); };
   $('#cf').onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; AD_VIEW.f = b.dataset.f; $$('#cf [data-f]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); apply(); };
   $('#cs').onchange = () => { AD_VIEW.sort = $('#cs').value; apply(); };
+  $('#cCsv').onclick = () => {
+    const rows = $$('#ctb tr[data-w]').filter((r) => !r.hidden).map((r) => ws.get(Number(r.dataset.w)));
+    const price = (w) => (w.access.state === 'paid' ? o.plans.find((p) => p.id === w.plan)?.price || 0 : 0);
+    const st = (w) => (AD_STATE[w.access?.state] || ['', '—'])[1];
+    const qv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const d = (x) => (x ? new Date(x).toLocaleDateString('pt-BR') : '');
+    const csv = [['cliente', 'e-mail', 'pessoas', 'plano', 'situação', 'dias restantes', 'acesso até', 'contas ativas', 'catálogos', 'produtos', 'lotes', 'criado em', 'último acesso', 'receita mensal'].join(';'),
+      ...rows.map((w) => [w.name, (w.users || []).map((u) => u.email).join(', '), (w.users || []).length, adPlanName(o, w.plan), st(w), w.access.days_left ?? '', d(w.access.until), w.accounts, w.catalogs, w.products, w.batches,
+        d(w.created_at), d(lastLogin(w)), price(w).toFixed(2).replace('.', ',')].map(qv).join(';'))].join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' })); a.download = `clientes-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(`${rows.length} cliente${rows.length === 1 ? '' : 's'} exportado${rows.length === 1 ? '' : 's'}`);
+  };
 
   // Ações (tabela, cartões e gaveta usam os mesmos data-act)
   const act = (root) => (e) => {
@@ -205,7 +218,36 @@ function adDrawer(w, o, bill) {
 }
 
 /* ---------------- Planos e preços ---------------- */
-function adPlanos(el, o) {
+// Impacto de uma mudança no plano para quem já usa: preço (pagantes, próxima renovação, receita mensal), limites abaixo do uso
+// e recursos que saem. Calculado com a lista de clientes e os Pix pagos (o período do último pagamento diz quem é anual).
+function adImpact(o, bill, p, b) {
+  const out = [];
+  if (!b) return out;
+  const payers = o.workspaces.filter((w) => w.access.state === 'paid' && w.plan === p.id);
+  const users = o.workspaces.filter((w) => w.plan === p.id || (p.id === 'pro' && w.plan === 'trial'));
+  const lastPaid = (w) => (bill?.charges || []).filter((c) => c.workspace_id === w.id && c.status === 'paid').sort((x, y) => new Date(y.paid_at || y.created_at) - new Date(x.paid_at || x.created_at))[0];
+  const yearly = payers.filter((w) => lastPaid(w)?.period === 'year');
+  const monthly = payers.length - yearly.length;
+  const first = (list) => list.map((w) => w.access.until).filter(Boolean).sort()[0];
+  const cl = (n) => `${n} cliente${n === 1 ? '' : 's'}`;
+  if (Number(p.price) !== Number(b.price)) {
+    const diff = (Number(p.price) - Number(b.price)) * payers.length;
+    out.push(payers.length
+      ? { k: 'price', html: `<b>${cl(payers.length)}</b> paga${payers.length === 1 ? '' : 'm'} o ${esc(b.name)} hoje${yearly.length ? ` (${yearly.length} no anual)` : ''}. Ninguém é cobrado agora: cada um mantém o que já pagou e ${monthly ? `a próxima renovação mensal sai por <b>${money(p.price)}</b> em vez de ${money(b.price)}${first(payers.filter((w) => !yearly.includes(w))) ? `, a primeira em ${adDate(first(payers.filter((w) => !yearly.includes(w))))}` : ''}` : 'a mudança vale na próxima renovação'}. Receita mensal: ${money(o.totals.mrr)} → <b>${money(o.totals.mrr + diff)}</b> (${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}).` }
+      : { k: 'price', info: true, html: `Ninguém paga o ${esc(b.name)} hoje: o preço novo vale para as próximas assinaturas.` });
+  }
+  if (Number(p.price_year || 0) !== Number(b.price_year || 0) && yearly.length) out.push({ k: 'year', html: `<b>${cl(yearly.length)}</b> no anual: o preço anual novo (${money(p.price_year || 0)}) só vale quando renovarem${first(yearly) ? `, o primeiro em ${adDate(first(yearly))}` : ''}.` });
+  for (const [k, l, what] of [['accounts', 'contas ativas', 'contas novas entram desligadas'], ['catalogs', 'catálogos', 'não criam catálogos novos'], ['products', 'produtos', 'não importam produtos novos']]) {
+    if (adInf(p[k]) || Number(p[k]) >= Number(b[k])) continue;
+    const over = users.filter((w) => Number(w[k]) > Number(p[k]));
+    if (over.length) out.push({ k, html: `<b>${cl(over.length)}</b> já passa${over.length === 1 ? '' : 'm'} do novo limite de ${l} (${adShort(p[k])}). Nada é apagado, mas ${what} até ficarem abaixo dele.` });
+  }
+  for (const [k, l] of [['rules', 'a regra automática'], ['mcp', 'o conector do Claude']]) if (b[k] && !p[k] && users.length) out.push({ k, html: `<b>${cl(users.length)}</b> perde${users.length === 1 ? '' : 'm'} ${l} na hora.` });
+  if (out.some((x) => x.k === 'price' || x.k === 'year') && (p.checkout_url || p.checkout_url_year)) out.push({ k: 'co', info: true, html: 'O link de checkout da HubPay tem preço próprio: mude também lá.' });
+  return out;
+}
+
+function adPlanos(el, o, bill) {
   const saved = JSON.stringify(o.plans);
   if (!AD_PLANS || AD_PLANS.base !== saved) AD_PLANS = { base: saved, list: JSON.parse(saved) };
   const list = AD_PLANS.list;
@@ -253,6 +295,7 @@ function adPlanos(el, o) {
       <div class="k-grid">${field('Nome', `<input data-k="name" value="${esc(p.name)}">`)}${field('Frase', `<input data-k="pitch" value="${esc(p.pitch || '')}">`, 'Aparece embaixo do nome no cartão do plano.')}
       ${field('Preço mensal', `<div class="ad-money"><span>R$</span><input data-k="price" type="number" min="0" step="1" value="${p.price}"><span>/mês</span></div>`)}
       <div>${field('Preço anual', `<div class="ad-money"><span>R$</span><input data-k="price_year" type="number" min="0" step="1" value="${p.price_year || 0}"><span>/ano</span></div>`, 'Valor cobrado uma vez por 12 meses. O cálculo embaixo mostra o desconto que o cliente vê.')}<small class="ad-yr" id="pYr">${yearInfo(p)}</small></div></div>
+      <div class="ad-impact" id="pImp" hidden></div>
       <div class="k-sub k-sep">Limites</div>
       <div class="ad-lims">${limit(p, 'accounts', 'Contas ativas', 'Contas de anúncio ligadas ao mesmo tempo. Contas novas acima do limite entram desligadas.')}${limit(p, 'catalogs', 'Catálogos', 'Quantos catálogos o cliente pode ter.')}${limit(p, 'products', 'Produtos', 'Soma dos produtos de todos os catálogos.')}</div>
       <div class="k-sub k-sep">Recursos</div>
@@ -262,10 +305,16 @@ function adPlanos(el, o) {
         <div class="k-grid">${field('Link do checkout mensal', `<input data-k="checkout_url" type="url" value="${esc(p.checkout_url || '')}">`)}${field('IDs do produto ou oferta mensal', chipsIn('hubpay_ids', p), 'IDs que a HubPay manda no aviso de venda. Cole um e aperte Enter.')}
         ${field('Link do checkout anual', `<input data-k="checkout_url_year" type="url" value="${esc(p.checkout_url_year || '')}">`)}${field('IDs do produto ou oferta anual', chipsIn('hubpay_ids_year', p))}</div></details>`;
   };
-  const paint = () => { paintList(); paintEd(); paintPrev(); dirtyMsg(); };
+  const paintImp = () => {
+    const box = $('#pImp'); if (!box) return;
+    const p = list.find((x) => x.id === AD_PLAN_SEL), it = adImpact(o, bill, p, orig(p.id));
+    box.hidden = !it.length;
+    box.innerHTML = it.length ? `<div class="ad-imp-h">${ic('alert')}<b>O que muda para quem já usa o ${esc(orig(p.id)?.name || p.name)}</b></div><ul>${it.map((x) => `<li>${x.html}</li>`).join('')}</ul>` : '';
+  };
+  const paint = () => { paintList(); paintEd(); paintPrev(); dirtyMsg(); paintImp(); };
   paint();
   const cur = () => list.find((x) => x.id === AD_PLAN_SEL);
-  const soft = () => { paintList(); paintPrev(); dirtyMsg(); $('#pYr').innerHTML = yearInfo(cur()); };
+  const soft = () => { paintList(); paintPrev(); dirtyMsg(); paintImp(); $('#pYr').innerHTML = yearInfo(cur()); };
   $('#pList').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (!b) return; AD_PLAN_SEL = b.dataset.pid; paint(); };
   const ed = $('#pEd');
   ed.addEventListener('input', (e) => {
@@ -288,9 +337,15 @@ function adPlanos(el, o) {
     if (e.key === 'Backspace' && !i.value) { const k = i.parentElement.dataset.ids, p = cur(); p[k] = ids(p[k]).slice(0, -1).join(', '); paintEd(); soft(); ed.querySelector(`[data-ids="${k}"] input`).focus(); }
   });
   $('#pUndo').onclick = () => { AD_PLANS = null; adPlanos(el, o); };
-  $('#savePlans').onclick = (e) => run(e.currentTarget, async () => {
+  $('#savePlans').onclick = async (e) => {
+    const b = e.currentTarget;
+    const all = list.map((p) => [p, adImpact(o, bill, p, orig(p.id))]).filter(([, it]) => it.some((x) => !x.info));
+    if (all.length && !(await confirmBox('Salvar com impacto em clientes?', all.map(([p, it]) => `<span class="ad-imp-l"><b>${esc(p.name)}</b>${it.map((x) => `<span>${x.html}</span>`).join('')}</span>`).join(''), 'Salvar planos'))) return;
+    adSavePlans(b);
+  };
+  const adSavePlans = (btn) => run(btn, async () => {
     const out = await api('PUT', '/api/admin/plans', { plans: list });
-    o.plans = out; AD_PLANS = null; toast('Planos salvos'); adPlanos(el, o);
+    o.plans = out; AD_PLANS = null; toast('Planos salvos'); adPlanos(el, o, bill);
   });
 }
 

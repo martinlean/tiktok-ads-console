@@ -5,7 +5,7 @@
 import { readBody, send } from '../http.js';
 import { safeEqual } from '../crypto.js';
 import { config } from '../config.js';
-import { logEvent, one } from '../db.js';
+import { logEvent, one, q } from '../db.js';
 import { ensureMigrated } from '../migrate.js';
 import { accessOf, hasFeature } from '../services/plans.js';
 import { withWs } from '../tenant.js';
@@ -118,10 +118,12 @@ export async function mcpHandler(req, res, token, appHandler) {
   let w = token.length >= 24 ? await one('SELECT * FROM workspaces WHERE mcp_token=$1', [token]) : null;
   if (!w && config.mcpToken && config.mcpToken.length >= 24 && safeEqual(token, config.mcpToken)) w = await one('SELECT * FROM workspaces WHERE id=1');
   if (!w) {
-    await logEvent('warn', 'mcp', 'acesso ao MCP com chave errada');
+    await logEvent('warn', 'mcp', 'acesso ao MCP com chave errada', 'mcp.chave_errada');
     return send(res, 401, { error: 'chave do MCP inválida' }, cors);
   }
   if (!accessOf(w).ok) return send(res, 402, { error: 'assinatura do console não está ativa' }, cors);
+  // último uso do link (Ajustes › Conector do Claude); grava no máximo 1 vez por minuto
+  q(`UPDATE workspaces SET mcp_used_at=now() WHERE id=$1 AND (mcp_used_at IS NULL OR mcp_used_at < now() - interval '1 minute')`, [w.id]).catch(() => {});
   if (!(await withWs(w.id, () => hasFeature('mcp', w)))) return send(res, 403, { error: 'o conector do Claude faz parte dos planos Pro e Escala' }, cors);
   const app = appHandler;
   appHandler = (rq, rs) => { rq.ws = w.id; return app(rq, rs); };

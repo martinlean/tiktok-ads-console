@@ -167,7 +167,7 @@ export async function notify(workspaceId, kind, ref, vars = {}) {
     return true;
   } catch (e) {
     await q('DELETE FROM email_log WHERE id=$1', [claimed.id]); // tenta de novo na próxima volta
-    await logEvent('error', 'emails', `aviso "${kind}" para o cliente #${workspaceId}: ${e.message}`);
+    await logEvent('error', 'emails', `aviso "${kind}" para o cliente #${workspaceId}: ${e.message}`, 'emails.falhou', { kind });
     return false;
   }
 }
@@ -194,7 +194,7 @@ export async function checkLifecycle() {
       else if (left <= 0 && left > -3 * DAY) sent += await notify(w.id, 'plano_venceu', ref, { ate });
     }
   }
-  if (sent) await logEvent('info', 'emails', `${sent} aviso(s) de teste/plano enviados`);
+  if (sent) await logEvent('info', 'emails', `${sent} aviso(s) de teste/plano enviados`, 'emails.enviados', { sent });
   return sent;
 }
 
@@ -280,8 +280,8 @@ async function resumo(w, now = new Date()) {
   const [ini, fim, ini0] = [d(7), d(1), d(14)];
   const tot = async (a, b) => one(`SELECT
       (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$1 AND day BETWEEN $2 AND $3)::float AS gasto,
-      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$1 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::float AS receita,
-      (SELECT count(*) FROM sales WHERE workspace_id=$1 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::int AS vendas`, [w.id, a, b]);
+      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$1 AND status='approved' AND NOT is_test AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::float AS receita,
+      (SELECT count(*) FROM sales WHERE workspace_id=$1 AND status='approved' AND NOT is_test AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::int AS vendas`, [w.id, a, b]);
   const [cur, prev] = [await tot(ini, fim), await tot(ini0, d(8))];
   if (!cur.gasto && !cur.receita) return 0;
   const roi = (t) => (t.gasto ? t.receita / t.gasto : null);
@@ -290,10 +290,10 @@ async function resumo(w, now = new Date()) {
   const fr = (x) => (x == null ? '–' : x.toFixed(2).replace('.', ','));
   const cards = `<table role="presentation" width="100%" cellpadding="0" cellspacing="6" style="margin:0 -6px 10px"><tr>${card('Gasto', brl(cur.gasto), delta(cur.gasto, prev.gasto))}${card('Vendas', `${brl(cur.receita)}<span style="font-size:13px;color:#A1A1AA"> · ${cur.vendas}</span>`, delta(cur.receita, prev.receita))}${card('ROI', fr(roi(cur)), roi(prev) != null && roi(cur) != null ? `${roi(cur) >= roi(prev) ? '+' : ''}${(roi(cur) - roi(prev)).toFixed(2).replace('.', ',')}` : '')}</td></tr></table>`;
   const camps = await all(`WITH g AS (SELECT campaign_id, max(campaign_name) AS nome, sum(spend)::float AS gasto FROM spend_daily WHERE workspace_id=$1 AND day BETWEEN $2 AND $3 GROUP BY campaign_id),
-      v AS (SELECT campaign_id, sum(amount)::float AS receita, count(*)::int AS vendas FROM sales WHERE workspace_id=$1 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3 GROUP BY campaign_id)
+      v AS (SELECT campaign_id, sum(amount)::float AS receita, count(*)::int AS vendas FROM sales WHERE workspace_id=$1 AND status='approved' AND NOT is_test AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3 GROUP BY campaign_id)
     SELECT g.nome, g.gasto, COALESCE(v.receita,0) AS receita, COALESCE(v.vendas,0) AS vendas FROM g LEFT JOIN v USING (campaign_id) WHERE g.gasto > 0 ORDER BY COALESCE(v.receita,0) DESC, g.gasto DESC LIMIT 5`, [w.id, ini, fim]);
   const semVenda = await one(`SELECT count(*)::int AS n, COALESCE(sum(gasto),0)::float AS gasto FROM (SELECT campaign_id, sum(spend) AS gasto FROM spend_daily WHERE workspace_id=$1 AND day BETWEEN $2 AND $3 GROUP BY campaign_id) g
-    WHERE gasto > 0 AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.workspace_id=$1 AND s.campaign_id=g.campaign_id AND s.status='approved' AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)`, [w.id, ini, fim]);
+    WHERE gasto > 0 AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.workspace_id=$1 AND s.campaign_id=g.campaign_id AND s.status='approved' AND NOT s.is_test AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)`, [w.id, ini, fim]);
   const tabela = (camps.length ? `<p style="margin:8px 0 0;color:#EDEDEF;font-weight:600">Campanhas que mais venderam</p>${table(['Campanha', 'Gasto', 'Vendas', 'ROI'], camps.map((c) => [esc(c.nome || 'campanha'), brl(c.gasto), brl(c.receita), fr(c.gasto ? c.receita / c.gasto : null)]))}` : '')
     + (semVenda.n ? `<p><b style="color:#FA7F75">${semVenda.n} campanha${semVenda.n === 1 ? '' : 's'} gastaram ${brl(semVenda.gasto)} sem nenhuma venda</b> na semana. Vale revisar ou ligar a regra automática.</p>` : '');
   const fmt = (x) => `${x.slice(8, 10)}/${x.slice(5, 7)}`;
@@ -309,7 +309,7 @@ export async function checkActivity() {
     const pref = await emailPrefs(w.id);
     for (const [k, fn] of [['lote', lotes], ['regra', regra], ['conexao', conexoes], ['resumo', resumo]]) {
       if (!pref[k]) continue;
-      try { sent += await fn(w); } catch (e) { await logEvent('error', 'emails', `aviso "${k}" do cliente #${w.id}: ${e.message}`); }
+      try { sent += await fn(w); } catch (e) { await logEvent('error', 'emails', `aviso "${k}" do cliente #${w.id}: ${e.message}`, 'emails.falhou', { kind: k }); }
     }
   }
   return sent;

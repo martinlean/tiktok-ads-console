@@ -24,13 +24,13 @@ export async function exchangeCode(authCode, { reconnect } = {}) {
   if (old) {
     await q(`UPDATE connections SET token_enc=$2, scope=$3, revoked=false, last_error=NULL WHERE workspace_id=$4 AND id=$1`,
       [old.id, encrypt(data.access_token), JSON.stringify(data.scope || null), ws()]);
-    await logEvent('info', 'conexoes', `conexão #${old.id} reconectada (${(data.advertiser_ids || []).length} contas)`);
+    await logEvent('info', 'conexoes', `conexão #${old.id} reconectada (${(data.advertiser_ids || []).length} contas)`, 'conexao.reconectada', { connection_id: old.id, accounts: (data.advertiser_ids || []).length });
     await syncConnection(old.id, { force: true });
     return old.id;
   }
   const conn = await one('INSERT INTO connections(label, token_enc, scope, workspace_id) VALUES ($1, $2, $3, $4) RETURNING id',
     [`Conexão de ${new Date().toLocaleDateString('pt-BR')}`, encrypt(data.access_token), JSON.stringify(data.scope || null), ws()]);
-  await logEvent('info', 'conexoes', `nova conexão #${conn.id} (${(data.advertiser_ids || []).length} contas)`);
+  await logEvent('info', 'conexoes', `nova conexão #${conn.id} (${(data.advertiser_ids || []).length} contas)`, 'conexao.nova', { connection_id: conn.id, accounts: (data.advertiser_ids || []).length });
   await syncConnection(conn.id, { force: true });
   return conn.id;
 }
@@ -70,7 +70,7 @@ export async function syncConnection(connectionId, { force = false } = {}) {
                  ON CONFLICT (bc_id) DO UPDATE SET name = $2, connection_id = $3, removed = false, updated_at = now() WHERE bcs.workspace_id = $4`,
         [bcId, bc.bc_info?.name || bc.name || bcId, connectionId, ws()]);
         const assets = await getAll('bc/asset/get/', { bc_id: bcId, asset_type: 'ADVERTISER', page_size: 50 }, { token })
-          .catch(async (e) => { await logEvent('warn', 'conexoes', `contas do BC ${bcId} não vieram (${e.message}); uso o BC dono de cada conta`); return []; });
+          .catch(async (e) => { await logEvent('warn', 'conexoes', `contas do BC ${bcId} não vieram (${e.message}); uso o BC dono de cada conta`, 'conexao.bc_sem_contas', { bc_id: bcId }); return []; });
         for (const a of assets) owner.set(String(a.asset_id), bcId);
       }
       const ids = [...new Set([...reachable.keys(), ...owner.keys()])];
@@ -93,12 +93,12 @@ export async function syncConnection(connectionId, { force = false } = {}) {
           else if (isNew) { known.add(id); if (enabled) free--; else skipped++; }
         }
       }
-      if (skipped) await logEvent('warn', 'conexoes', `${skipped} conta(s) nova(s) entraram desligadas: o plano chegou ao limite de contas ativas`);
-      if (taken) await logEvent('warn', 'conexoes', `${taken} conta(s) já estão ligadas a outro cliente do console e não foram importadas`);
+      if (skipped) await logEvent('warn', 'conexoes', `${skipped} conta(s) nova(s) entraram desligadas: o plano chegou ao limite de contas ativas`, 'conexao.limite_contas', { accounts: skipped });
+      if (taken) await logEvent('warn', 'conexoes', `${taken} conta(s) já estão ligadas a outro cliente do console e não foram importadas`, 'conexao.contas_de_outro', { accounts: taken });
       await q('UPDATE connections SET last_ok_at = now(), last_error = NULL WHERE workspace_id=$2 AND id = $1', [connectionId, ws()]);
     } catch (e) {
       await q('UPDATE connections SET last_error = $2 WHERE workspace_id=$3 AND id = $1', [connectionId, e.message, ws()]);
-      await logEvent('error', 'conexoes', `conexão #${connectionId}: ${e.message}`);
+      await logEvent('error', 'conexoes', `conexão #${connectionId}: ${e.message}`, 'conexao.erro', { connection_id: connectionId, tiktok_code: e.code ?? null });
       throw e;
     }
   })().finally(() => syncing.delete(sk));

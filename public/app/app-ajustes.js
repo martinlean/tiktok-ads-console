@@ -16,6 +16,7 @@ Object.assign(ICONS, {
   'k-eyeoff': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
   'k-minus': '<path d="M5 12h14"/>',
   'k-inf': '<path d="M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-8-12-8a4 4 0 1 0 0 8"/>',
+  'k-phone': '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
   'k-monitor': '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
   'k-globe': '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
   'k-down': '<path d="m6 9 6 6 6-6"/>',
@@ -63,14 +64,25 @@ ROUTES.ajustes = async (arg) => {
   return ajConta();
 };
 
+// "Chrome no Windows" a partir do navegador gravado na sessão
+function ajDevice(ua) {
+  ua = String(ua || '');
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  const os = /Windows/.test(ua) ? 'Windows' : /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return { label: browser && os ? `${browser} no ${os}` : browser || os || 'Navegador desconhecido', mobile: /iPhone|Android|Mobile/.test(ua) };
+}
+const ajDay = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+
 async function ajConta() {
-  const [s, mcp] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/mcp').catch(() => ({ enabled: false }))]);
+  const [s, mcp, sess] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/mcp').catch(() => ({ enabled: false })), api('GET', '/api/sessions').catch(() => null)]);
   const a = ME.access || {};
   const planTxt = a.state === 'internal' ? 'Plano interno' : a.state === 'trial' ? `Teste grátis · ${a.days_left} dia${a.days_left === 1 ? '' : 's'}` : a.state === 'paid' ? `${esc(ME.plan?.name || '')} · até ${new Date(a.until).toLocaleDateString('pt-BR')}` : 'Sem plano ativo';
   const pwBox = (id, ac) => `<div class="k-in"><input type="password" id="${id}" autocomplete="${ac}"><button type="button" class="k-eye" data-eye="${id}" aria-label="Mostrar senha">${ic('eye')}</button></div>`;
-  const ua = navigator.userAgent;
-  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navegador';
-  const os = /Windows/.test(ua) ? 'Windows' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'computador';
+  // Sessões ativas: este aparelho primeiro, depois o último uso mais recente
+  const devices = (sess || [{ id: 0, current: true, ua: navigator.userAgent, last_seen_at: new Date().toISOString() }]).slice().sort((a, b) => b.current - a.current);
+  const devRow = (d) => { const v = ajDevice(d.ua);
+    return `<div class="k-device${d.current ? ' cur' : ''}"><span class="k-ico sm">${ic(v.mobile ? 'k-phone' : 'k-monitor')}</span><div><b>${esc(v.label)}</b><small>${[d.ip ? `IP ${esc(d.ip)}` : '', d.created_at ? `entrou em ${ajDay(d.created_at)}` : '', d.current ? 'ativo agora' : `último uso ${ago(d.last_seen_at)}`].filter(Boolean).join(' · ')}</small></div>
+      ${d.current ? pill('ok', 'este aparelho') : `<button class="btn sm" data-endsess="${d.id}" data-label="${esc(v.label)}">${ic('logout')}Encerrar</button>`}</div>`; };
 
   // Conector do Claude
   const mUrl = mcp.url || '';
@@ -85,6 +97,7 @@ async function ajConta() {
         <button type="button" class="btn primary sm" data-copy="${esc(mUrl)}">${ic('copy')}Copiar link</button></div>
       <div class="k-sub">O que o Claude consegue fazer${tip('Ele usa o mesmo acesso que você tem aqui. Lotes criados pelo Claude também nascem pausados.')}</div>
       <div class="k-chips">${can.map((c) => `<span class="k-chip">${ic('check')}${c}</span>`).join('')}</div>
+      <div class="k-meta">${mcp.server_token ? `<span>${ic('k-server')}Link definido no servidor</span>` : mcp.created_at ? `<span>${ic('calendar')}Criado em ${ajDay(mcp.created_at)}</span>` : ''}<span>${ic('clock')}${mcp.used_at ? `Último uso ${ago(mcp.used_at)}` : 'O Claude ainda não usou este link'}</span></div>
       <div class="k-row k-sep"><div><b>Gerar link novo</b>${tip('Quem tem o link opera o seu console. Se ele vazou, gere outro: o atual para de funcionar na hora e o Claude precisa do novo.')}</div><button class="btn" id="mcpNew">${ic('refresh')}Gerar link novo</button></div>`
       : `<div class="k-state">${ic('link')}<div><small>Ainda sem link</small><b>Crie o link em um clique</b></div><button class="btn primary" id="mcpNew">${ic('link')}Gerar link do conector</button></div>`}`;
 
@@ -132,8 +145,9 @@ async function ajConta() {
         <div class="k-rule"><span id="pwLen">${ic('check')}8 ou mais caracteres</span><span id="pwStr"></span></div></div>
     </div>
     <div class="k-actions"><button class="btn" id="pwSave" disabled>${ic('lock')}Trocar senha</button></div>
-    <div class="k-sub k-sep">Aparelhos conectados${tip('Trocar a senha já desconecta os outros aparelhos. Se deixou o painel aberto em outro computador, use Sair de todos os aparelhos.')}</div>
-    <div class="k-device"><span class="k-ico sm">${ic('k-monitor')}</span><div><b>Este aparelho</b><small>${browser} no ${os} · ativo agora</small></div>${pill('ok', 'você está aqui')}<button class="btn danger" id="outAll">${ic('logout')}Sair de todos os aparelhos</button></div>
+    <div class="k-sub k-sep">Aparelhos conectados <span class="k-count mono">${devices.length}</span>${tip('Cada navegador onde você entrou aparece aqui. Encerrar desconecta só aquele aparelho. Trocar a senha desconecta todos os outros.')}</div>
+    <div class="k-devices" id="devList">${devices.map(devRow).join('')}</div>
+    <div class="k-actions"><button class="btn danger" id="outAll">${ic('logout')}Sair de todos os aparelhos</button></div>
   </section>
 
   <section class="card k-card" id="aj-claude">${kHead('k-asterisk', 'Conector do Claude', 'Cole o link no Claude e ele passa a operar este console por você: ler o painel, montar lotes, cuidar dos catálogos.', 'Converse com o Claude e ele opera o console por você.', mcp.enabled && mUrl ? pill('ok', 'Ativo') : '')}
@@ -142,15 +156,15 @@ async function ajConta() {
 
   <section class="card k-card" id="aj-telegram">${kHead('k-send', 'Alertas no Telegram', '', 'Receba no seu grupo o que precisa da sua atenção.', toggle('tgon', tg.enabled !== false, 'Ligado'))}
     <div class="k-tg"><div>
-      ${steps(['Adicione o bot do Kardume ao grupo', 'Cole o ID do grupo e salve', 'Toque em Mandar teste'])}
+      ${steps([s.telegram_bot ? `Adicione <a class="mono" href="https://t.me/${encodeURIComponent(s.telegram_bot.username)}" target="_blank" rel="noopener">@${esc(s.telegram_bot.username)}</a> ao grupo` : 'Adicione o bot do Kardume ao grupo', 'Cole o ID do grupo e salve', 'Toque em Mandar teste'])}
       ${field('ID do grupo', `<div class="k-in"><input id="tgchat" class="mono" value="${esc(tg.chat_id || '')}" inputmode="numeric" autocomplete="off"><span class="k-valid" id="tgOk"></span></div>`, 'Número do grupo, começa com -100. Para ver: abra o grupo no Telegram Web; o número aparece no endereço da página.')}
       <div class="k-sub">O que chega no grupo${tip('Os alertas saem sozinhos enquanto o interruptor estiver ligado. Cada tipo tem um limite para não lotar o grupo.')}</div>
       <div class="k-list">${tgList.map(([i, t, f]) => `<div>${ic(i)}<span>${t}</span><span class="k-freq mono">${f}</span></div>`).join('')}</div>
       <div class="k-actions spread"><span class="k-status" id="tgStatus">${tgStatus}</span><span class="row"><button class="btn" id="tgtest">${ic('k-send')}Mandar teste</button><button class="btn primary" id="tgsave">${ic('check')}Salvar</button></span></div>
     </div>
     <div class="k-tgprev" aria-label="Prévia no Telegram"><div class="k-cap">Prévia no Telegram</div>
-      <div class="k-bub"><span class="logo"></span><div><b>Kardume</b><p>✅ Teste do Kardume: alertas funcionando.</p></div></div>
-      <div class="k-bub"><span class="logo"></span><div><b>Kardume</b><p>🚫 Conta suspensa pelo TikTok: Conta 01</p><small>exemplo</small></div></div>
+      <div class="k-bub"><span class="logo"></span><div><b>${esc(s.telegram_bot?.name || 'Kardume')}</b><p>✅ Teste do Kardume: alertas funcionando.</p></div></div>
+      <div class="k-bub"><span class="logo"></span><div><b>${esc(s.telegram_bot?.name || 'Kardume')}</b><p>🚫 Conta suspensa pelo TikTok: Conta 01</p><small>exemplo</small></div></div>
     </div></div>
   </section>
 
@@ -166,7 +180,7 @@ async function ajConta() {
     </div>
     <details class="k-test"${ev.test_event_code ? ' open' : ''}><summary>${ic('k-code')}<b>Modo de teste</b><span class="muted"> · opcional</span>${ic('k-down', 'k-car')}</summary>
       ${field('Código de teste', `<input id="evtest" class="mono" value="${esc(ev.test_event_code || '')}" autocomplete="off">`, 'Só para ver os eventos na aba Testar eventos do TikTok. Deixe vazio no dia a dia.')}</details>
-    <div class="k-actions"><button class="btn primary" id="evsave">${ic('check')}Salvar</button></div>
+    <div class="k-actions spread"><span class="k-status">${ev.last_sent_at ? `<span class="pill ok"><i></i>Última venda enviada ${ago(ev.last_sent_at)}</span>${tip(`Em ${new Date(ev.last_sent_at).toLocaleString('pt-BR')}. Cada venda aprovada sai sozinha logo que chega pelo webhook.`)}` : ev.enabled ? '<span class="pill"><i></i>Nenhuma venda enviada ainda</span>' : ''}</span><button class="btn primary" id="evsave">${ic('check')}Salvar</button></div>
   </section>
 
   <section class="card k-card" id="aj-aparencia">${kHead('k-contrast', 'Aparência', 'Vale só para este aparelho.', 'Escolha o tema do painel.')}
@@ -203,6 +217,11 @@ async function ajConta() {
   };
   $('#pw1').oninput = $('#pw0').oninput = pwCheck;
   $('#pwSave').onclick = (e) => run(e.currentTarget, async () => { await api('PUT', '/api/account', { password: $('#pw0').value, new_password: $('#pw1').value }); $('#pw0').value = $('#pw1').value = ''; pwCheck(); toast('Senha trocada. Os outros aparelhos foram desconectados.'); });
+  $('#devList').onclick = async (e) => {
+    const b = e.target.closest('[data-endsess]'); if (!b) return;
+    if (!(await confirmBox(`Encerrar a sessão do ${esc(b.dataset.label)}?`, 'Esse aparelho sai do Kardume na hora. Para voltar, entra de novo com e-mail e senha.', 'Encerrar', true))) return;
+    run(b, async () => { await api('DELETE', `/api/sessions/${b.dataset.endsess}`); AJ_GO = 'seguranca'; toast('Sessão encerrada'); route(); });
+  };
   $('#outAll').onclick = async (e) => { const b = e.currentTarget; if (await confirmBox('Sair de todos os aparelhos?', 'Este e todos os outros aparelhos saem do Kardume. Você entra de novo com seu e-mail e senha.', 'Sair de todos', true)) run(b, async () => { await api('POST', '/api/logout-all'); location.reload(); }); };
   // Claude
   $('#mcpEye') && ($('#mcpEye').onclick = () => { const t = $('#mcpTxt'), full = t.dataset.full !== '1'; t.dataset.full = full ? '1' : '0'; t.textContent = full ? mUrl : masked; $('#mcpEye').innerHTML = ic(full ? 'k-eyeoff' : 'eye'); $('#mcpEye').setAttribute('aria-label', full ? 'Esconder link' : 'Mostrar link'); });
@@ -254,12 +273,73 @@ async function ajConta() {
 
 /* ---------------- Registro de atividade ---------------- */
 const REG_SRC = { conexoes: 'Conexões', lotes: 'Lotes', gestao: 'Gestão', regra: 'Regra', catalogo: 'Catálogo', midia: 'Mídia', conta: 'Conta', cobranca: 'Cobrança', emails: 'E-mails', avisos: 'E-mails',
-  admin: 'Administração', gasto: 'Gasto', conjuntos: 'Conjuntos', revisao: 'Revisão', telegram: 'Telegram', 'events-api': 'Vendas ao TikTok', webhook: 'Vendas', mcp: 'Claude', alertas: 'Alertas' };
+  admin: 'Administração', gasto: 'Gasto', conjuntos: 'Conjuntos', anuncios: 'Anúncios', revisao: 'Revisão', telegram: 'Telegram', 'events-api': 'Vendas ao TikTok', webhook: 'Vendas', mcp: 'Claude', alertas: 'Alertas' };
 const regSrc = (s) => REG_SRC[s] || (s ? s[0].toUpperCase() + s.slice(1) : '—');
 // Frase do servidor em linguagem simples: título, o que significa, como resolver e atalhos
 const regShort = (t) => String(t).replace(/\b\d{10,}\b/g, (m) => `…${m.slice(-4)}`).replace(/adgroup\(s\)/g, 'conjunto(s)').replace(/\badgroups?\b/g, 'conjunto').replace(/campaign\(s\)/g, 'campanha(s)')
   .replace(/modo act\b/g, 'modo: agir').replace(/modo notify\b/g, 'modo: só avisar');
+// Pelo código estável do evento (events_log.code) e seus dados (meta). Eventos antigos, sem código, caem no texto (regHuman).
+const regN = (n, um, varios) => `${num(Number(n) || 0)} ${Number(n) === 1 ? um : varios}`;
+const regTail = (e) => regShort(String(e.message || '').split(': ').slice(1).join(': ') || e.message || '');
+const REG_CODE = {
+  'conexao.erro': (d, e) => {
+    const appId = /app_id/i.test(e.message || '');
+    const admin = ME.user.is_admin, id = d.connection_id;
+    return { title: d.tiktok_code ? `O TikTok recusou a conexão #${id}` : `Problema na conexão #${id}`,
+      sub: appId ? 'Faltou o ID do app na chamada ao TikTok. Nada foi criado nem alterado nas contas.' : d.tiktok_code ? 'O TikTok respondeu com erro. Nada foi criado nem alterado nas contas.' : 'A leitura das contas desta conexão falhou.',
+      fix: appId ? `O servidor está sem o ID do app do TikTok.${admin ? ' Confira o App do TikTok na aba Servidor e' : ' Avise o suporte e'} depois reconecte a conexão #${id} em Conexões.` : `Abra Conexões e reconecte a conexão #${id}. O Kardume tenta de novo sozinho na próxima sincronização.`,
+      acts: [['Abrir Conexões', '#conexoes'], ...(admin && appId ? [['Situação do servidor', '#admin/servidor']] : [])] };
+  },
+  'conexao.callback_erro': (d, e) => ({ title: 'A autorização do TikTok não terminou', sub: regTail(e), fix: 'Abra Conexões e conecte de novo. Nada foi alterado nas contas.', acts: [['Abrir Conexões', '#conexoes']] }),
+  'conexao.nova': (d) => ({ title: `Nova conexão #${d.connection_id}`, sub: `${regN(d.accounts, 'conta liberada', 'contas liberadas')} pelo TikTok.`, acts: [['Abrir Conexões', '#conexoes']] }),
+  'conexao.reconectada': (d) => ({ title: `Conexão #${d.connection_id} reconectada`, sub: `${regN(d.accounts, 'conta liberada', 'contas liberadas')} pelo TikTok.` }),
+  'conexao.removida': (d) => ({ title: `Conexão #${d.connection_id} removida`, sub: 'O acesso guardado foi apagado. As campanhas no TikTok não mudam.' }),
+  'conexao.limite_contas': (d) => ({ title: `${regN(d.accounts, 'conta nova entrou desligada', 'contas novas entraram desligadas')}`, sub: 'O plano chegou ao limite de contas ativas.', fix: 'Desligue em Conexões as contas que não usa ou mude de plano.', acts: [['Abrir Conexões', '#conexoes'], ['Ver planos', '#assinatura']] }),
+  'conexao.contas_de_outro': (d) => ({ title: `${regN(d.accounts, 'conta já está', 'contas já estão')} em outro cliente do Kardume`, sub: 'Não foram importadas para esta conta.', fix: 'Se a conta de anúncio é sua, fale com o suporte.' }),
+  'conexao.bc_sem_contas': () => ({ title: 'O Business Center não listou as contas', sub: 'Usamos o Business Center dono de cada conta. Nada muda para você.' }),
+  'regra.sem_vendas': () => ({ title: 'A regra não agiu: as vendas pararam de chegar', sub: 'Sem vendas chegando, a regra não pausa nada para não desligar campanha boa por engano.', fix: 'Confira se o webhook da sua plataforma de pagamento ainda manda as vendas. Em Vendas aparece a hora da última venda recebida.', acts: [['Abrir Vendas', '#vendas'], ['Ver a regra', '#regras']] }),
+  'regra.ajustes': (d) => ({ title: 'Ajustes da regra alterados', sub: `Pausar ${d.pause ? 'ligado' : 'desligado'} · Religar ${d.resume ? 'ligado' : 'desligado'} · Modo: ${d.mode === 'act' ? 'agir' : 'só avisar'}`, acts: [['Ver a regra', '#regras']] }),
+  'catalogo.importado': (d) => {
+    const ok = Number(d.valid) || 0, bad = Number(d.invalid) || 0, tot = ok + bad;
+    return { title: bad ? (ok ? `${d.catalog}: ${bad} de ${tot} produtos não entraram` : `${d.catalog}: ${bad === 1 ? 'o produto não entrou' : `nenhum dos ${tot} produtos entrou`}`) : `${d.catalog}: ${regN(ok, 'produto importado', 'produtos importados')}`,
+      sub: bad ? (ok ? `${regN(ok, 'produto válido importado', 'produtos válidos importados')}. ${bad === 1 ? 'O outro tem' : 'Os outros têm'} campos faltando.` : `${bad === 1 ? 'Ele tem' : 'Todos têm'} campos faltando.`) : d.mode === 'replace' ? 'Todos os produtos entraram. O catálogo foi substituído pelo arquivo.' : 'Todos os produtos entraram.',
+      fix: bad ? 'Abra o catálogo para ver qual campo falta em cada produto. Corrija a planilha e importe de novo: os válidos não duplicam.' : '', acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] };
+  },
+  'catalogo.enviado': (d) => ({ title: `${d.catalog} enviado ao TikTok`, sub: `${regN(d.sent, 'produto enviado', 'produtos enviados')}.`, acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] }),
+  'catalogo.criado': (d) => ({ title: `Catálogo ${d.catalog} criado`, sub: 'Só no Kardume: leve ao TikTok pelo link do feed ou pela planilha.', acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] }),
+  'catalogo.removido': () => ({ title: 'Catálogo removido do Kardume', sub: 'No TikTok nada muda.' }),
+  'catalogo.ligado': (d) => ({ title: `${d.catalog} ligado ao TikTok`, sub: 'Os envios agora vão pela API.', acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] }),
+  'catalogo.categoria': (d) => ({ title: `${d.catalog}: categoria do Google ${d.category ? 'trocada' : 'removida'}`, sub: `${d.category ? `${String(d.category).split(' > ').pop()} · ` : ''}${regN(d.products, 'produto volta', 'produtos voltam')} para "Enviar o que mudou".` }),
+  'catalogo.conjunto_apagado': (d) => ({ title: `Conjunto ${d.set} apagado`, sub: d.catalog }),
+  'catalogo.aprovacao': (d) => ({ title: `${d.catalog}: ${regN(d.approved, 'produto aprovado', 'produtos aprovados')}`, sub: `${regN(d.rejected, 'reprovado', 'reprovados')} · ${num(d.processing || 0)} em análise`,
+    fix: Number(d.rejected) ? 'Abra o catálogo para ver o motivo de cada reprovação. Corrija e envie de novo.' : '', acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] }),
+  'lote.criado': (d) => ({ title: `Lote #${d.batch_id} criado`, sub: `${regN(d.campaigns, 'campanha', 'campanhas')} em ${regN(d.accounts, 'conta', 'contas')}, todas pausadas.`, acts: [['Abrir lote', `#lote/${d.batch_id}`]] }),
+  'lote.ativado': (d) => ({ title: `Lote #${d.batch_id} ativado: ${regN(d.campaigns, 'campanha', 'campanhas')} e ${regN(d.ads, 'anúncio', 'anúncios')}`, sub: d.errors ? `${num(d.errors)} com erro ao ativar.` : Number(d.campaigns) ? 'Começou a gastar.' : 'Nada estava pronto para ativar.', fix: d.errors ? 'Abra o lote para ver e refazer os que deram erro.' : '', acts: [['Abrir lote', `#lote/${d.batch_id}`]] }),
+  'lote.item_erro': (d) => ({ title: `Erro no lote #${d.batch_id}`, sub: regShort(d.campaign || ''), fix: 'Abra o lote: os itens com erro podem ser refeitos de uma vez. Nada foi ativado.', acts: [['Abrir lote', `#lote/${d.batch_id}`]] }),
+  'lote.revisao_erro': (d, e) => ({ title: `Não deu para conferir a revisão de ${regShort(d.campaign || 'uma campanha')}`, sub: regTail(e), fix: 'O Kardume confere de novo sozinho daqui a pouco.', acts: d.batch_id ? [['Abrir lote', `#lote/${d.batch_id}`]] : [] }),
+  'gestao.orcamento': (d) => ({ title: `Orçamento ${/campanha/.test(d.what || '') ? 'de uma campanha' : 'de um conjunto'} mudou para ${money(Number(d.value) || 0)}`, sub: `${d.account} · ${regShort(String(d.what || '').replace(/^(a|o) /, ''))}` }),
+  'gestao.status': (d) => ({ title: `Você ${d.op === 'ENABLE' ? 'ligou' : 'pausou'} ${regShort(d.what || '')} à mão`, sub: d.account }),
+  'gasto.erro': (d, e) => ({ title: `Não deu para ler o gasto de ${regShort(d.account || 'uma conta')}`, sub: regTail(e), fix: 'O Kardume tenta de novo a cada minuto. Se continuar, reconecte a conta em Conexões.', acts: [['Abrir Conexões', '#conexoes']] }),
+  'conjuntos.erro': (d, e) => ({ title: `Não deu para ler os conjuntos de ${regShort(d.account || 'uma conta')}`, sub: regTail(e), fix: 'O Kardume tenta de novo na próxima leitura.' }),
+  'anuncios.erro': (d, e) => ({ title: `Não deu para ler os anúncios de ${regShort(d.account || 'uma conta')}`, sub: regTail(e), fix: 'O Kardume tenta de novo na próxima leitura.' }),
+  'midia.apagado': (d) => ({ title: `Arquivo apagado: ${d.name}`, sub: Number(d.products) ? `Estava em ${regN(d.products, 'produto', 'produtos')}: troque a mídia deles.` : 'Mídia', acts: Number(d.products) ? [['Abrir catálogos', '#catalogos']] : [] }),
+  'mcp.chave_errada': () => ({ title: 'Tentaram usar o conector do Claude com um link errado', sub: 'Nada foi feito: o acesso foi recusado.', fix: 'Se não foi você, gere um link novo do conector. O link atual continua valendo até você trocar.', acts: [['Conector do Claude', '#ajustes']] }),
+  'telegram.falhou': (d, e) => ({ title: 'Um alerta do Telegram não saiu', sub: regShort(e.message || ''), fix: 'Confira se o bot ainda está no grupo e se o ID do grupo está certo.', acts: [['Alertas no Telegram', '#ajustes']] }),
+  'vendas.evento_falhou': (d, e) => ({ title: 'Uma venda não chegou ao TikTok', sub: regShort(e.message || ''), fix: 'Confira o código e o token do pixel em Vendas ao TikTok.', acts: [['Vendas ao TikTok', '#ajustes']] }),
+  'webhook.erro': (d, e) => ({ title: `O webhook de ${d.gateway || 'vendas'} mandou algo que não entendemos`, sub: regTail(e), fix: 'Confira o link do webhook na plataforma de pagamento.', acts: [['Abrir Vendas', '#vendas']] }),
+  'emails.falhou': (d, e) => ({ title: 'Um e-mail de aviso não saiu', sub: regTail(e) }),
+  'emails.enviados': (d) => ({ title: `${regN(d.sent, 'aviso enviado', 'avisos enviados')} por e-mail`, sub: 'Teste grátis e plano' }),
+  'cobranca.pix_gerado': (d) => ({ title: 'Pix da assinatura gerado', sub: `${money(Number(d.amount) || 0)} · ${d.period === 'year' ? 'anual' : 'mensal'}`, acts: [['Assinatura', '#assinatura']] }),
+  'cobranca.pix_pago': (d) => ({ title: `Pagamento confirmado: +${num(d.days || 0)} dias`, sub: `Plano ${d.plan || ''}`.trim(), acts: [['Assinatura', '#assinatura']] }),
+  'conta.criada': () => ({ title: 'Conta criada', sub: 'Bem-vindo ao Kardume.' }),
+  'conta.senha_redefinida': () => ({ title: 'Senha trocada pelo link de recuperação', sub: 'Os outros aparelhos saíram.', fix: 'Se não foi você, troque a senha agora em Segurança.', acts: [['Segurança', '#ajustes']] }),
+  'conta.recuperar_falhou': (d, e) => ({ title: 'O e-mail de nova senha não saiu', sub: regTail(e) }),
+  'admin.assinatura': (d) => ({ title: 'O suporte ajustou a sua assinatura', sub: [d.plan ? `plano ${d.plan}` : '', d.extend_days ? `+${d.extend_days} dias` : '', d.end_now ? 'acesso encerrado' : '', d.status ? (d.status === 'blocked' ? 'bloqueada' : 'desbloqueada') : ''].filter(Boolean).join(' · ') || 'detalhes no registro técnico', acts: [['Assinatura', '#assinatura']] }),
+  'tarefa.falhou': (d, e) => ({ title: `Erro numa tarefa automática (${regSrc(d.task)})`, sub: regShort(e.message || ''), fix: 'O Kardume tenta de novo sozinho. Se continuar acontecendo, mande o detalhe técnico ao suporte.' }),
+};
 function regHuman(e) {
+  const byCode = e.code && REG_CODE[e.code];
+  if (byCode) { try { const h = byCode(e.meta || {}, e); if (h?.title) return { sub: '', fix: '', acts: [], ...h }; } catch {} }
   const m = String(e.message || ''); let x;
   const admin = ME.user.is_admin;
   if ((x = m.match(/^conexão #(\d+): TikTok (\d+): (.*)$/))) {
@@ -376,7 +456,7 @@ async function ajRegistro(sum) {
   $('#rgCsv').onclick = () => {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const data = filtered().filter((e) => st.lv === 'all' || e.level === st.lv);
-    const csv = ['quando;gravidade;origem;mensagem', ...data.map((e) => [new Date(e.at).toLocaleString('pt-BR'), { error: 'erro', warn: 'aviso' }[e.level] || 'info', regSrc(e.source), e.message].map(q).join(';'))].join('\r\n');
+    const csv = ['quando;gravidade;origem;tipo;resumo;mensagem', ...data.map((e) => [new Date(e.at).toLocaleString('pt-BR'), { error: 'erro', warn: 'aviso' }[e.level] || 'info', regSrc(e.source), e.code || '', regHuman(e).title, e.message].map(q).join(';'))].join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' })); a.download = `registro-${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
 }

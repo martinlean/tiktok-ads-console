@@ -31,8 +31,16 @@ export async function getSetting(key, def) {
 export async function setSetting(key, value) {
   await q('INSERT INTO settings(workspace_id, key, value) VALUES ($3, $1, $2) ON CONFLICT (workspace_id, key) DO UPDATE SET value = $2, updated_at = now()', [key, JSON.stringify(value), ws()]);
 }
-export async function logEvent(level, source, message) {
-  try { await q('INSERT INTO events_log(workspace_id, level, source, message) VALUES ($4,$1,$2,$3)', [level, source, String(message).slice(0, 2000), wsOrNull()]); } catch {}
+// code: identificador estável do tipo de evento (ex.: 'lote.ativado'); meta: dados do evento (IDs, contagens) para o Registro
+// montar o texto sem depender da frase. Os dois são opcionais: a frase continua sendo gravada.
+export async function logEvent(level, source, message, code = null, meta = null) {
+  try {
+    await q('INSERT INTO events_log(workspace_id, level, source, message, code, meta) VALUES ($4,$1,$2,$3,$5,$6)',
+      [level, source, String(message).slice(0, 2000), wsOrNull(), code, meta ? JSON.stringify(meta) : null]);
+  } catch {
+    // banco ainda sem a migração 9: grava só a frase
+    try { await q('INSERT INTO events_log(workspace_id, level, source, message) VALUES ($4,$1,$2,$3)', [level, source, String(message).slice(0, 2000), wsOrNull()]); } catch {}
+  }
 }
 export async function closeDb() { if (pool) { await pool.end(); pool = null; } }
 // Transação: fn recebe o cliente (use c.query). Funciona no pooler do Supabase em modo transação.

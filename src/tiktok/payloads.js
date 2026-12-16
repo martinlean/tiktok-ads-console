@@ -84,7 +84,13 @@ export function adgroupBody(kind, cfg, ctx) {
     ...(t.interest_category_ids?.length ? { interest_category_ids: t.interest_category_ids } : {}),
     ...(t.audience_ids?.length ? { audience_ids: t.audience_ids } : {}),
     ...(t.excluded_audience_ids?.length ? { excluded_audience_ids: t.excluded_audience_ids } : {}),
+    // Comportamentos: [{ action_scene, action_period, video_user_actions, action_category_ids }]
+    ...(t.actions?.length ? { actions: t.actions.filter((a) => a.action_category_ids?.length) } : {}),
+    ...(t.operating_systems?.length ? { operating_systems: t.operating_systems } : {}),
+    ...(t.min_android_version && t.operating_systems?.includes('ANDROID') ? { min_android_version: t.min_android_version } : {}),
+    ...(t.min_ios_version && t.operating_systems?.includes('IOS') ? { min_ios_version: t.min_ios_version } : {}),
   };
+  if (targeting.actions && !targeting.actions.length) delete targeting.actions;
   const body = {
     advertiser_id: ctx.advertiserId,
     request_id: requestId(ctx.advertiserId, 'adgroup', ctx.campaignId, ctx.name),

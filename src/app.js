@@ -13,26 +13,27 @@ import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } f
 import { landingPage } from './lp.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { dayIn } from './util.js';
-import { importFromCdn, addVideoUrl, listVideos } from './services/creatives.js';
-import { planBatch, createBatch, activateBatch, retryErrors, cancelBatch, errorKind } from './services/bulk.js';
+import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './services/creatives.js';
+import { planBatch, createBatch, activateBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
 import {
   syncCatalogs, createCatalog, listCatalogs, getCatalog, updateCatalog, deleteCatalog, rotateFeedToken, importProducts, importFromUrl, listProducts,
   upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, createFeed, createProductSet, syncProductReview,
-  renameProductSet, deleteProductSet,
+  renameProductSet, deleteProductSet, compareSkus,
 } from './services/catalog.js';
 import { catalogIssues } from './services/catalog-issues.js';
 import { FIELDS, templateCsv, productsCsv, columnKey } from './services/products.js';
 import { planCsvFromInput, planCsvFromBatch } from './services/sheets.js';
-import { setStatus, setBudget } from './services/manage.js';
+import { setStatus, setBudget, setBudgets } from './services/manage.js';
 import { mcpHandler } from './mcp/server.js';
-import { recordSale, productOf, unattributedReason } from './services/sales.js';
+import { recordSale, productOf, unattributedReason, utmCheck } from './services/sales.js';
 import { evaluate, RULE_DEFAULTS } from './services/rules.js';
-import { notify } from './services/telegram.js';
+import { notify, botInfo } from './services/telegram.js';
 import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
 import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
 import { createCharge, getCharge, refreshPending, chargeFromWebhook, chargesOf, hubpayStatus, saveHubpayKey, testHubpay } from './services/hubpay.js';
 import { uploadToken, registerMedia, listMedia, deleteMedia } from './services/media.js';
 import { mailReady, sendMail, TEXTOS, render, welcome, AVISOS, emailPrefs } from './services/emails.js';
+import { regions as targetingRegions, options as targetingOptions, audiences as targetingAudiences } from './services/targeting.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const secure = () => config.publicUrl.startsWith('https');
@@ -52,6 +53,13 @@ async function loadCtx(req) {
   if (!s) return null;
   const u = await one('SELECT id, email, name, is_admin, workspace_id, session_gen FROM users WHERE id=$1', [s.uid]);
   if (!u || (u.session_gen || 0) !== s.gen) return null;
+  // sessão por aparelho: encerrada em Ajustes › Segurança deixa de valer na hora. Cookie antigo (sem sid) vale até /api/me trocar.
+  if (s.sid) {
+    const ss = await one('SELECT id, revoked_at, last_seen_at < now() - interval \'2 minutes\' AS stale FROM user_sessions WHERE token=$1 AND user_id=$2', [s.sid, u.id]).catch(() => undefined);
+    if (ss === null || ss?.revoked_at) return null;
+    if (ss?.stale) await q('UPDATE user_sessions SET last_seen_at=now(), ip=$2 WHERE id=$1', [ss.id, shortIp(clientIp(req))]).catch(() => {});
+    req.sid = ss ? s.sid : null;
+  }
   // o admin do SaaS pode abrir o espaço de um cliente; os demais só o próprio
   const wsId = u.is_admin ? s.ws : u.workspace_id;
   const w = await one('SELECT * FROM workspaces WHERE id=$1', [wsId]);
@@ -82,10 +90,25 @@ async function throttle(req, email) {
     async ok() { await q('DELETE FROM auth_attempts WHERE key = ANY($1)', [keys.map((k) => k[0])]); },
   };
 }
-const startSession = async (res, uid, wsId) => {
-  const u = await one('SELECT session_gen FROM users WHERE id=$1', [uid]);
-  setCookie(res, 'sess', sessionValue(uid, wsId, u?.session_gen || 0), { maxAge: SESSION_DAYS * 86400, secure: secure() });
+// IP resumido: só o começo (a sessão não guarda o IP inteiro)
+export const shortIp = (ip) => {
+  const v = String(ip || '').replace(/^::ffff:/, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v)) return `${v.split('.').slice(0, 3).join('.')}.x`;
+  if (v.includes(':')) return `${v.split(':').filter(Boolean).slice(0, 3).join(':')}:…`;
+  return v.slice(0, 40) || null;
 };
+// Cria a sessão deste aparelho (ou reaproveita sid, quando o admin troca de espaço) e grava o cookie
+const startSession = async (res, uid, wsId, req = null, sid = null) => {
+  const u = await one('SELECT session_gen, workspace_id FROM users WHERE id=$1', [uid]);
+  if (!sid) {
+    sid = randomId(24);
+    await q('INSERT INTO user_sessions(token, user_id, workspace_id, ua, ip) VALUES ($1,$2,$3,$4,$5)',
+      [sid, uid, u?.workspace_id || wsId, req ? String(req.headers['user-agent'] || '').slice(0, 300) : null, req ? shortIp(clientIp(req)) : null]).catch(() => { sid = null; });
+    q(`DELETE FROM user_sessions WHERE user_id=$1 AND (revoked_at < now() - interval '30 days' OR last_seen_at < now() - interval '${SESSION_DAYS + 1} days')`, [uid]).catch(() => {});
+  }
+  setCookie(res, 'sess', sessionValue(uid, wsId, u?.session_gen || 0, sid || ''), { maxAge: SESSION_DAYS * 86400, secure: secure() });
+};
+const endSessions = (uid) => q('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [uid]).catch(() => {});
 
 r.on('POST', '/api/login', async (req, res) => {
   const { email, password } = await readBody(req);
@@ -94,7 +117,7 @@ r.on('POST', '/api/login', async (req, res) => {
   if (!u || !password || !checkPassword(password, u.pass_hash)) { await t.fail(); throw new HttpError(401, 'e-mail ou senha incorretos'); }
   await t.ok();
   await q('UPDATE users SET last_login_at=now() WHERE id=$1', [u.id]);
-  await startSession(res, u.id, u.workspace_id);
+  await startSession(res, u.id, u.workspace_id, req);
   send(res, 200, { ok: true });
 }, { public: true });
 
@@ -112,10 +135,10 @@ r.on('POST', '/api/signup', async (req, res) => {
   const w = await one(`INSERT INTO workspaces(name, plan, trial_ends_at) VALUES ($1, 'trial', now() + ($2 || ' days')::interval) RETURNING *`, [company, String(TRIAL_DAYS)]);
   const u = await one('INSERT INTO users(email, name, pass_hash, workspace_id, last_login_at) VALUES ($1,$2,$3,$4, now()) RETURNING id', [email, name, hashPassword(b.password), w.id]);
   const applied = await applyPendingFor(email, w.id);
-  await withWs(w.id, () => logEvent('info', 'conta', `conta criada por ${email}${applied ? ` (${applied} pagamento(s) aplicados)` : ''}`));
+  await withWs(w.id, () => logEvent('info', 'conta', `conta criada por ${email}${applied ? ` (${applied} pagamento(s) aplicados)` : ''}`, 'conta.criada', { email, applied }));
   await t.ok();
   await welcome(w.id).catch(() => {}); // e-mail de boas-vindas (falha não impede o cadastro)
-  await startSession(res, u.id, w.id);
+  await startSession(res, u.id, w.id, req);
   send(res, 200, { ok: true });
 }, { public: true });
 
@@ -137,7 +160,7 @@ r.on('POST', '/api/password/forgot', async (req, res) => {
   const t = await throttle(req, email);
   await t.fail(); // conta como tentativa: segura quem dispara muitos pedidos
   const u = await one('SELECT id, email, pass_hash FROM users WHERE email=$1', [normEmail(email)]);
-  if (u) await sendResetMail(u).catch((e) => logEvent('error', 'conta', `recuperar senha: ${e.message}`));
+  if (u) await sendResetMail(u).catch((e) => logEvent('error', 'conta', `recuperar senha: ${e.message}`, 'conta.recuperar_falhou'));
   send(res, 200, { ok: true });
 }, { public: true });
 function readReset(token) {
@@ -159,22 +182,45 @@ r.on('POST', '/api/password/reset', async (req, res) => {
   if (!u || String(u.pass_hash).slice(-16) !== t.tail) throw new HttpError(400, 'link vencido ou já usado: peça outro');
   if (String(b.password || '').length < 8) throw new HttpError(400, 'a senha precisa ter 8 caracteres ou mais');
   await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1, last_login_at=now() WHERE id=$1', [u.id, hashPassword(b.password)]);
-  await withWs(u.workspace_id, () => logEvent('info', 'conta', 'senha redefinida pelo link'));
-  await startSession(res, u.id, u.workspace_id);
+  await withWs(u.workspace_id, () => logEvent('info', 'conta', 'senha redefinida pelo link', 'conta.senha_redefinida'));
+  await endSessions(u.id);
+  await startSession(res, u.id, u.workspace_id, req);
   send(res, 200, { ok: true });
 }, { public: true });
 
-r.on('POST', '/api/logout', (req, res) => { setCookie(res, 'sess', '', { maxAge: 0, secure: secure() }); send(res, 200, { ok: true }); }, { public: true });
+r.on('POST', '/api/logout', async (req, res) => {
+  const s = readSession(req);
+  if (s?.sid) await q('UPDATE user_sessions SET revoked_at=now() WHERE token=$1 AND user_id=$2 AND revoked_at IS NULL', [s.sid, s.uid]).catch(() => {});
+  setCookie(res, 'sess', '', { maxAge: 0, secure: secure() }); send(res, 200, { ok: true });
+}, { public: true });
 r.on('POST', '/api/logout-all', async (req, res) => {
   const c = await loadCtx(req);
   if (!c?.user) throw new HttpError(401, 'entre no painel');
   await q('UPDATE users SET session_gen=session_gen+1 WHERE id=$1', [c.user.id]);
+  await endSessions(c.user.id);
   setCookie(res, 'sess', '', { maxAge: 0, secure: secure() });
   send(res, 200, { ok: true });
 }, { public: true, open: true });
+// Sessões por aparelho (Ajustes › Segurança): as ativas do usuário, com a deste aparelho marcada
+r.on('GET', '/api/sessions', async (req, res) => {
+  const c = await loadCtx(req);
+  if (!c?.user) throw new HttpError(401, 'entre no painel');
+  const rows = await all(`SELECT id, token, ua, ip, created_at, last_seen_at FROM user_sessions WHERE user_id=$1 AND revoked_at IS NULL
+    AND last_seen_at > now() - interval '${SESSION_DAYS} days' ORDER BY last_seen_at DESC LIMIT 50`, [c.user.id]);
+  send(res, 200, rows.map(({ token, ...x }) => ({ ...x, current: token === req.sid })));
+}, { open: true });
+r.on('DELETE', '/api/sessions/:id', async (req, res, p) => {
+  const c = await loadCtx(req);
+  if (!c?.user) throw new HttpError(401, 'entre no painel');
+  const s = await one('UPDATE user_sessions SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING token', [Number(p.id) || 0, c.user.id]);
+  if (!s) throw new HttpError(404, 'sessão não encontrada ou já encerrada');
+  if (s.token === req.sid) setCookie(res, 'sess', '', { maxAge: 0, secure: secure() });
+  send(res, 200, { ok: true, current: s.token === req.sid });
+}, { open: true });
 r.on('GET', '/api/me', async (req, res) => {
   const c = await loadCtx(req);
   if (!c?.user) return send(res, 200, { admin: false, user: null });
+  if (!req.sid) await startSession(res, c.user.id, c.workspace.id, req); // cookie antigo: ganha a sessão deste aparelho
   if (c.access?.state !== 'internal' && await refreshPending(c.workspace.id, 3).catch(() => 0)) { c.workspace = await one('SELECT * FROM workspaces WHERE id=$1', [c.workspace.id]); c.access = accessOf(c.workspace); }
   const plan = await withWs(c.workspace.id, () => planOf(c.workspace));
   send(res, 200, {
@@ -198,7 +244,8 @@ r.on('PUT', '/api/account', async (req, res) => {
     if (!checkPassword(b.password || '', u.pass_hash)) throw new HttpError(400, 'senha atual incorreta');
     if (String(b.new_password).length < 8) throw new HttpError(400, 'a nova senha precisa ter 8 caracteres ou mais');
     await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1 WHERE id=$1', [c.user.id, hashPassword(b.new_password)]);
-    await startSession(res, c.user.id, c.workspace.id);
+    await endSessions(c.user.id);
+    await startSession(res, c.user.id, c.workspace.id, req);
   }
   send(res, 200, { ok: true });
 }, { public: true, open: true });
@@ -277,7 +324,7 @@ r.on('PATCH', '/api/admin/workspaces/:id', async (req, res, p) => {
     await q(`UPDATE workspaces SET ${col} = GREATEST(COALESCE(${col}, now()), now()) + ($2 || ' days')::interval WHERE id=$1`, [w.id, String(Number(b.extend_days))]);
   }
   if (b.end_now) await q('UPDATE workspaces SET paid_until = LEAST(paid_until, now()), trial_ends_at = LEAST(trial_ends_at, now()) WHERE id=$1', [w.id]);
-  await withWs(w.id, () => logEvent('info', 'admin', `assinatura ajustada pelo administrador: ${JSON.stringify(b)}`));
+  await withWs(w.id, () => logEvent('info', 'admin', `assinatura ajustada pelo administrador: ${JSON.stringify(b)}`, 'admin.assinatura', b));
   const nw = await one('SELECT * FROM workspaces WHERE id=$1', [w.id]);
   send(res, 200, { ...nw, mcp_token: undefined, access: accessOf(nw) });
 }, { open: true });
@@ -286,7 +333,7 @@ r.on('POST', '/api/admin/workspaces/:id/enter', async (req, res, p) => {
   const c = await superAdmin(req);
   const w = await one('SELECT id FROM workspaces WHERE id=$1', [p.id]);
   if (!w) throw new HttpError(404, 'cliente não encontrado');
-  await startSession(res, c.user.id, w.id);
+  await startSession(res, c.user.id, w.id, req, req.sid);
   send(res, 200, { ok: true });
 }, { open: true });
 r.on('POST', '/api/admin/users/:id/password', async (req, res, p) => {
@@ -294,6 +341,7 @@ r.on('POST', '/api/admin/users/:id/password', async (req, res, p) => {
   const pw = randomId(9);
   const r2 = await q('UPDATE users SET pass_hash=$2, session_gen=session_gen+1 WHERE id=$1', [p.id, hashPassword(pw)]);
   if (!r2.rowCount) throw new HttpError(404, 'usuário não encontrado');
+  await endSessions(Number(p.id));
   send(res, 200, { password: pw });
 }, { open: true });
 r.on('POST', '/api/admin/users/:id/reset-link', async (req, res, p) => {
@@ -395,7 +443,7 @@ r.on('GET', '/tiktok/business/callback', async (req, res) => {
     const id = await withWs(ctx.workspace.id, () => exchangeCode(code, { reconnect }));
     redirect(res, reconnect === id ? `/app#conexoes?reconectada=${id}` : `/app#conexoes?nova=${id}`);
   } catch (e) {
-    await withWs(ctx.workspace.id, () => logEvent('error', 'conexoes', `callback: ${e.message}`));
+    await withWs(ctx.workspace.id, () => logEvent('error', 'conexoes', `callback: ${e.message}`, 'conexao.callback_erro', { tiktok_code: e.code ?? null }));
     send(res, 500, callbackPage(`Não foi possível concluir: ${e.message}`));
   }
 }, { public: true });
@@ -420,7 +468,9 @@ r.on('GET', '/api/overview', async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const today = dayIn('America/Sao_Paulo');
   const from = u.searchParams.get('from') || today, to = u.searchParams.get('to') || from;
-  const level = ['bc', 'account', 'campaign', 'adgroup'].includes(u.searchParams.get('level')) ? u.searchParams.get('level') : 'campaign';
+  const level = ['bc', 'account', 'campaign', 'adgroup', 'ad'].includes(u.searchParams.get('level')) ? u.searchParams.get('level') : 'campaign';
+  // Com limit: a tabela de Campanhas pede busca, filtro, ordem e página prontos do servidor (sem limit: tudo, como antes)
+  const paged = u.searchParams.has('limit');
   const bc = u.searchParams.get('bc') || null, acc = u.searchParams.get('acc') || null;
   let adv = null;
   if (bc || acc) {
@@ -431,7 +481,7 @@ r.on('GET', '/api/overview', async (req, res) => {
   const nameOf = { bc: "COALESCE(max(b.name), '')", account: 'max(a.name)', campaign: 'max(sd.campaign_name)', adgroup: 'max(sd.adgroup_name)' }[level];
   const saleKey = { bc: "COALESCE(m.bc_id,'')", account: 'm.advertiser_id', campaign: 's.campaign_id', adgroup: 's.adgroup_id' }[level];
   const P = [from, to, ws(), adv];
-  const rows = await all(`
+  const rows = level === 'ad' ? await adRows(P, today, paged ? 5000 : 500) : await all(`
     WITH sp AS (
       SELECT ${key} AS id, ${nameOf} AS name,
              max(a.name) AS account, max(a.currency) AS currency, sum(sd.spend) AS spend, sum(sd.impressions) AS impressions, sum(sd.clicks) AS clicks,
@@ -444,14 +494,14 @@ r.on('GET', '/api/overview', async (req, res) => {
       WHERE sd.workspace_id = $3 AND sd.campaign_id IS NOT NULL),
     sl AS (
       SELECT ${saleKey} AS id, count(*) FILTER (WHERE s.status='approved') AS sales, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved'), 0) AS revenue,
-             count(*) FILTER (WHERE s.status='refunded') AS refunds
+             count(*) FILTER (WHERE s.status IN ('refunded','chargeback')) AS refunds
       FROM sales s LEFT JOIN camp m ON m.campaign_id = s.campaign_id
-      WHERE s.workspace_id = $3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND m.advertiser_id IS NOT NULL
+      WHERE s.workspace_id = $3 AND NOT s.is_test AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 AND m.advertiser_id IS NOT NULL
         AND ($4::text[] IS NULL OR m.advertiser_id = ANY($4)) AND ${saleKey} IS NOT NULL GROUP BY 1)
     SELECT COALESCE(sp.id, sl.id) AS id, sp.name, sp.account, sp.currency, COALESCE(sp.spend,0) AS spend, COALESCE(sp.impressions,0) AS impressions,
            COALESCE(sp.clicks,0) AS clicks, sp.read_at, sp.active, sp.paused_by_rule, COALESCE(sp.accounts,0) AS accounts, sp.advertiser_id, sp.campaign_id,
            COALESCE(sl.sales,0)::int AS sales, COALESCE(sl.revenue,0) AS revenue, COALESCE(sl.refunds,0)::int AS refunds
-    FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT 500`, P);
+    FROM sp FULL JOIN sl ON sl.id = sp.id ORDER BY COALESCE(sp.spend,0) DESC LIMIT ${paged ? 5000 : 500}`, P);
   if (level === 'bc') for (const r0 of rows) if (r0.id === '') r0.name = 'Contas sem BC';
   // gestão na tabela: status da campanha e orçamento (o worker lê do TikTok a cada 5 min)
   if (level === 'campaign' && rows.length) {
@@ -463,7 +513,7 @@ r.on('GET', '/api/overview', async (req, res) => {
     for (const r0 of rows) { const g = gs.get(r0.id); if (!g) continue; r0.budget = g.cbo === true ? null : g.budget; r0.budget_mode = g.budget_mode; r0.budget_on = g.cbo === true ? 'campaign' : 'adgroup'; }
   }
   // vendas do período: todas (sem filtro) ou só as atribuídas às contas do filtro
-  const saleScope = `s.workspace_id=$3 AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2
+  const saleScope = `s.workspace_id=$3 AND NOT s.is_test AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2
     AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4)))`;
   const totalsSql = `SELECT
       (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day BETWEEN $1 AND $2 AND ($4::text[] IS NULL OR advertiser_id = ANY($4))) AS spend,
@@ -479,14 +529,74 @@ r.on('GET', '/api/overview', async (req, res) => {
   const prev = { from: shift(from, -nDays), to: shift(from, -1), ...(await one(totalsSql, [shift(from, -nDays), shift(from, -1), ws(), adv])) };
   const series = await all(`SELECT d::date AS day,
       (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$3 AND day = d::date AND ($4::text[] IS NULL OR advertiser_id = ANY($4))) AS spend,
-      (SELECT COALESCE(sum(amount),0) FROM sales s WHERE s.workspace_id=$3 AND s.status='approved' AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date
+      (SELECT COALESCE(sum(amount),0) FROM sales s WHERE s.workspace_id=$3 AND s.status='approved' AND NOT s.is_test AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date
         AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4)))) AS revenue,
-      (SELECT count(*) FROM sales s WHERE s.workspace_id=$3 AND s.status='approved' AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date
+      (SELECT count(*) FROM sales s WHERE s.workspace_id=$3 AND s.status='approved' AND NOT s.is_test AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date = d::date
         AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4))))::int AS sales
     FROM generate_series(GREATEST(LEAST($1::date, $2::date - 13), $2::date - 91), $2::date, interval '1 day') d ORDER BY 1`, [from, to, ws(), adv]);
   const extra = await overviewExtras({ level, rows, adv, today });
+  if (paged) return send(res, 200, { from, to, level, bc, acc, ...pageRows(rows, u.searchParams), totals, prev, series, ...extra });
   send(res, 200, { from, to, level, bc, acc, rows, totals, prev, series, ...extra });
 });
+
+// Anúncios: gasto por anúncio (relatório AUCTION_AD, lido a cada 5 min), vendas pelo ID do anúncio na UTM e status do anúncio
+async function adRows(P, today, limit) {
+  const rows = await all(`
+    WITH sp AS (
+      SELECT sd.ad_id AS id, max(sd.ad_name) AS name, max(a.name) AS account, max(a.currency) AS currency, COALESCE(sum(sd.spend) FILTER (WHERE sd.day BETWEEN $1 AND $2), 0) AS spend,
+             COALESCE(sum(sd.impressions) FILTER (WHERE sd.day BETWEEN $1 AND $2), 0) AS impressions, COALESCE(sum(sd.clicks) FILTER (WHERE sd.day BETWEEN $1 AND $2), 0) AS clicks, max(sd.read_at) AS read_at, count(DISTINCT sd.advertiser_id)::int AS accounts,
+             max(sd.advertiser_id) AS advertiser_id, max(sd.campaign_id) AS campaign_id, max(sd.adgroup_id) AS adgroup_id,
+             max(sd.campaign_name) AS campaign_name, max(sd.adgroup_name) AS adgroup_name, COALESCE(sum(sd.spend) FILTER (WHERE sd.day = $5::date), 0) AS spend_today
+      FROM ad_spend_daily sd LEFT JOIN accounts a ON a.workspace_id = sd.workspace_id AND a.advertiser_id = sd.advertiser_id
+      WHERE sd.workspace_id = $3 AND sd.day BETWEEN LEAST($1::date, $5::date) AND GREATEST($2::date, $5::date) AND ($4::text[] IS NULL OR sd.advertiser_id = ANY($4))
+      GROUP BY 1 HAVING bool_or(sd.day BETWEEN $1 AND $2)),
+    sl AS (
+      SELECT s.ad_id AS id, count(*) FILTER (WHERE s.status='approved') AS sales, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved'), 0) AS revenue,
+             count(*) FILTER (WHERE s.status IN ('refunded','chargeback')) AS refunds
+      FROM sales s WHERE s.workspace_id = $3 AND NOT s.is_test AND s.ad_id IS NOT NULL AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1 AND $2 GROUP BY 1)
+    SELECT sp.id, sp.name, sp.account, sp.currency, sp.impressions, sp.clicks, sp.read_at, sp.accounts, sp.advertiser_id, sp.campaign_id, sp.adgroup_id,
+           sp.campaign_name, sp.adgroup_name, sp.spend_today, ad.status, ad.secondary_status, sp.spend,
+           COALESCE(sl.sales, 0)::int AS sales, COALESCE(sl.revenue, 0) AS revenue, COALESCE(sl.refunds, 0)::int AS refunds, g.paused_by_rule, g.status AS adgroup_status
+    FROM sp LEFT JOIN sl ON sl.id = sp.id LEFT JOIN ads ad ON ad.workspace_id = $3 AND ad.ad_id = sp.id
+      LEFT JOIN adgroups g ON g.workspace_id = $3 AND g.adgroup_id = sp.adgroup_id
+    ORDER BY sp.spend DESC LIMIT ${Number(limit) || 500}`, [...P, today]);
+  for (const r0 of rows) {
+    r0.active = r0.status === 'ENABLE' ? true : r0.status === 'DISABLE' ? false : null;
+    r0.paused_by_rule = !!r0.paused_by_rule && r0.adgroup_status !== 'ENABLE';
+    r0.spend_today = Number(r0.spend_today) || 0;
+  }
+  return rows;
+}
+
+// Busca, filtro de status, ordem e página feitos aqui (a tela recebe só a página e as contagens)
+const SORTS = ['name', 'spend', 'sales', 'revenue', 'roi', 'profit', 'cpa', 'clicks', 'ctr', 'impressions', 'budget'];
+function pageRows(rows, sp) {
+  const all0 = rows.map((r) => {
+    const spend = Number(r.spend) || 0, revenue = Number(r.revenue) || 0, imp = Number(r.impressions) || 0;
+    return { ...r, roi: spend > 0 ? revenue / spend : null, profit: revenue - spend, cpa: r.sales ? spend / r.sales : null, ctr: imp > 0 ? (Number(r.clicks) / imp) * 100 : null };
+  });
+  const rule = (r) => !!(r.paused_by_rule || r.rule_paused > 0);
+  const counts = { all: all0.length, on: all0.filter((r) => r.active === true).length, off: all0.filter((r) => r.active === false).length,
+    rule: all0.filter(rule).length, nosale: all0.filter((r) => r.nosale_days > 0).length };
+  const term = String(sp.get('q') || '').trim().toLowerCase();
+  const st = sp.get('status') || 'all', camp = sp.get('campaign_id'), grp = sp.get('adgroup_id');
+  const list = all0.filter((r) => (!camp || r.campaign_id === camp) && (!grp || r.adgroup_id === grp)
+    && (!term || [r.name, r.account, r.id, r.campaign_name, r.adgroup_name].some((x) => String(x || '').toLowerCase().includes(term)))
+    && (st === 'all' || (st === 'on' && r.active === true) || (st === 'off' && r.active === false) || (st === 'rule' && rule(r)) || (st === 'nosale' && r.nosale_days > 0)));
+  const key = SORTS.includes(sp.get('sort')) ? sp.get('sort') : 'spend', dir = sp.get('dir') === 'asc' ? 1 : -1;
+  const val = (r) => (key === 'name' ? null : r[key] === null || r[key] === undefined || r[key] === '' ? null : Number(r[key]));
+  list.sort((a, b) => {
+    if (key === 'name') return dir * String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+    const x = val(a), y = val(b);
+    if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1; // vazios sempre no fim
+    return dir * (x - y);
+  });
+  const limit = Math.max(1, Math.min(500, Number(sp.get('limit')) || 25)), offset = Math.max(0, Number(sp.get('offset')) || 0);
+  const sum = list.reduce((a, r) => { a.spend += Number(r.spend) || 0; a.revenue += Number(r.revenue) || 0; a.sales += Number(r.sales) || 0; a.clicks += Number(r.clicks) || 0;
+    a.impressions += Number(r.impressions) || 0; if (r.budget && r.budget_mode !== 'BUDGET_MODE_TOTAL') a.budget += Number(r.budget); return a; },
+  { spend: 0, revenue: 0, sales: 0, clicks: 0, impressions: 0, budget: 0 });
+  return { rows: list.slice(offset, offset + limit), total: list.length, offset, limit, sort: key, dir: dir > 0 ? 'asc' : 'desc', counts, sum };
+}
 
 // Painel e Campanhas: gasto de hoje por linha (barra de ritmo do orçamento), selo da regra com horário,
 // campanhas gastando sem vender há N dias, o que a regra fez hoje (por hora) e contas suspensas.
@@ -505,7 +615,7 @@ async function overviewExtras({ level, rows, adv, today }) {
   const spendDays = await all(`SELECT campaign_id AS id, day::text AS day, sum(spend) AS spend, max(campaign_name) AS name, max(advertiser_id) AS advertiser_id
     FROM spend_daily WHERE workspace_id=$1 AND day > $2::date - 14 AND campaign_id IS NOT NULL AND ($3::text[] IS NULL OR advertiser_id = ANY($3)) GROUP BY 1, 2`, [ws(), today, adv]);
   const soldDays = new Set((await all(`SELECT DISTINCT campaign_id || '|' || (sold_at AT TIME ZONE 'America/Sao_Paulo')::date::text AS k FROM sales
-    WHERE workspace_id=$1 AND status='approved' AND campaign_id IS NOT NULL AND sold_at > now() - interval '16 days'`, [ws()])).map((x) => x.k));
+    WHERE workspace_id=$1 AND status='approved' AND NOT is_test AND campaign_id IS NOT NULL AND sold_at > now() - interval '16 days'`, [ws()])).map((x) => x.k));
   const status = new Map((await all(`SELECT c.campaign_id AS id, c.status FROM campaigns c WHERE c.workspace_id=$1
     UNION ALL SELECT campaign_id, CASE WHEN bool_or(status='ENABLE') THEN 'ENABLE' ELSE 'DISABLE' END FROM adgroups WHERE workspace_id=$1 AND campaign_id IS NOT NULL
       AND campaign_id NOT IN (SELECT campaign_id FROM campaigns WHERE workspace_id=$1) GROUP BY campaign_id`, [ws()])).map((x) => [x.id, x.status]));
@@ -562,7 +672,7 @@ r.on('POST', '/api/connections/:id/sync', async (req, res, p) => { await syncCon
 r.on('POST', '/api/connections/:id/revoke', async (req, res, p) => {
   const r2 = await q(`UPDATE connections SET revoked = true, token_enc = '' WHERE workspace_id=$2 AND id = $1`, [p.id, ws()]);
   if (!r2.rowCount) throw new HttpError(404, 'conexão não encontrada');
-  await logEvent('info', 'conexoes', `conexão #${p.id} removida (token apagado)`);
+  await logEvent('info', 'conexoes', `conexão #${p.id} removida (token apagado)`, 'conexao.removida', { connection_id: Number(p.id) });
   send(res, 200, { ok: true });
 });
 r.on('PATCH', '/api/accounts/:id', async (req, res, p) => {
@@ -597,15 +707,20 @@ r.on('DELETE', '/api/accounts/:id', async (req, res, p) => {
 r.on('GET', '/api/videos', async (req, res) => send(res, 200, await listVideos()));
 r.on('POST', '/api/videos/import-cdn', async (req, res) => {
   if (ws() !== 1) throw new HttpError(403, 'o CDN de vídeos é só da Digital Mastery Hub: adicione seus vídeos por link');
-  send(res, 200, await importFromCdn());
+  const b = await readBody(req);
+  send(res, 200, await importFromCdn(b.offset !== undefined ? { offset: b.offset, limit: b.limit } : {}));
 });
 r.on('POST', '/api/videos', async (req, res) => {
   const b = await readBody(req);
   const urls = String(b.urls || b.url || '').split(/\s+/).filter(Boolean);
   const out = [];
-  for (const url of urls) out.push(await addVideoUrl(url, urls.length === 1 ? b.name : undefined));
+  for (const url of urls) out.push(await addVideoUrl(url, urls.length === 1 ? b.name : undefined, urls.length === 1 ? b : {}));
   send(res, 200, out);
 });
+// Duração e tamanho medidos no navegador para vídeos que ainda não têm (só preenche o vazio)
+r.on('PATCH', '/api/videos/meta', async (req, res) => send(res, 200, await fillVideoMeta((await readBody(req)).items)));
+// Refaz o envio do vídeo numa conta e devolve à fila as campanhas com erro dessa conta que usam o vídeo
+r.on('POST', '/api/videos/:id/retry', async (req, res, p) => send(res, 200, await retryVideo(Number(p.id) || 0, (await readBody(req)).advertiser_id)));
 r.on('DELETE', '/api/videos/:id', async (req, res, p) => { await q('DELETE FROM videos WHERE workspace_id=$2 AND id=$1', [p.id, ws()]); send(res, 200, { ok: true }); });
 // Exclusão em grupo (só da biblioteca: não apaga do TikTok nem do CDN)
 r.on('POST', '/api/videos/delete', async (req, res) => {
@@ -630,10 +745,17 @@ r.on('PUT', '/api/templates/:id', async (req, res, p) => {
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
   send(res, 200, await one('UPDATE templates SET name=$2, kind=$3, config=$4, updated_at=now() WHERE workspace_id=$5 AND id=$1 RETURNING *', [p.id, b.name, b.kind, JSON.stringify(b.config || {}), ws()]));
 });
+// Público do modelo: listas do TikTok lidas por uma conta conectada (países, idiomas, interesses, comportamentos, sistema)
+r.on('GET', '/api/targeting/regions', async (req, res) => send(res, 200, await targetingRegions(qs(req).get('advertiser_id'))));
+r.on('GET', '/api/targeting/options', async (req, res) => send(res, 200, await targetingOptions(qs(req).get('advertiser_id'))));
+// Públicos personalizados e semelhantes de todas as contas, agrupados pelo nome
+r.on('GET', '/api/targeting/audiences', async (req, res) => send(res, 200, await targetingAudiences((qs(req).get('advertiser_ids') || '').split(',').filter(Boolean))));
 r.on('DELETE', '/api/templates/:id', async (req, res, p) => { await q('DELETE FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]); send(res, 200, { ok: true }); });
 
 /* ---------------- Subida em massa ---------------- */
 r.on('POST', '/api/batches/preview', async (req, res) => send(res, 200, await planBatch(await readBody(req))));
+// Antes de criar: pixel e identidade conta por conta (quais vão falhar e por quê)
+r.on('POST', '/api/batches/check', async (req, res) => send(res, 200, await checkAccounts(await readBody(req))));
 r.on('POST', '/api/batches', async (req, res) => send(res, 200, await createBatch(await readBody(req))));
 r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
   SELECT b.id, b.name, b.kind, b.status, b.created_at, b.activated_at, t.name AS template, b.template_id,
@@ -649,10 +771,22 @@ r.on('GET', '/api/batches/:id', async (req, res, p) => {
   const items = await all(`SELECT i.*, a.name AS account, a.bc_id, a.currency, b.name AS bc_name FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id LEFT JOIN bcs b ON b.bc_id=a.bc_id WHERE batch_id=$1 ORDER BY seq`, [p.id]);
   // error_kind: causa do erro em código estável (pixel, video, identity, token, rate, balance, account, other) para a tela agrupar
   for (const i of items) i.error_kind = i.error ? errorKind(i.error) : null;
-  send(res, 200, { batch, items });
+  // vídeos que falharam ao subir em cada conta com erro (para o botão "refazer o vídeo nesta conta")
+  const errAccs = [...new Set(items.filter((i) => i.state === 'error').map((i) => i.advertiser_id))];
+  if (errAccs.length) {
+    const vu = await all(`SELECT u.video_id, u.advertiser_id, u.error, v.name FROM video_uploads u JOIN videos v ON v.id = u.video_id
+      WHERE v.workspace_id=$1 AND u.advertiser_id = ANY($2) AND u.status = 'error'`, [ws(), errAccs]);
+    for (const i of items) {
+      if (i.state !== 'error') continue;
+      const mine = new Set((i.plan?.adgroups || []).flatMap((g) => g.ads.flatMap((a) => (a.video_ids?.length ? a.video_ids : a.video_id != null ? [a.video_id] : []))).map(Number));
+      i.video_errors = vu.filter((u) => u.advertiser_id === i.advertiser_id && mine.has(Number(u.video_id))).map((u) => ({ video_id: u.video_id, name: u.name, error: u.error }));
+    }
+  }
+  send(res, 200, { batch, items, eta: etaOf(items) });
 });
 r.on('POST', '/api/batches/:id/activate', async (req, res, p) => send(res, 200, await activateBatch(Number(p.id), await readBody(req))));
 r.on('POST', '/api/batches/:id/retry', async (req, res, p) => { await retryErrors(Number(p.id)); send(res, 200, { ok: true }); });
+r.on('POST', '/api/batches/:id/items/:item/retry', async (req, res, p) => send(res, 200, await retryItem(Number(p.id) || 0, Number(p.item) || 0)));
 r.on('POST', '/api/batches/:id/cancel', async (req, res, p) => { await cancelBatch(Number(p.id)); send(res, 200, { ok: true }); });
 
 /* ---------------- Catálogos ---------------- */
@@ -701,20 +835,31 @@ r.on('POST', '/api/media/upload', async (req, res) => send(res, 200, await uploa
 r.on('POST', '/api/uploads/video', async (req, res) => send(res, 200, await uploadToken({ ...(await readBody(req)), kind: 'video' }))); // compatível
 r.on('POST', '/api/media', async (req, res) => {
   const m = await registerMedia(await readBody(req));
-  if (m.kind === 'video') await addVideoUrl(m.url, m.name).catch(() => {}); // também vira criativo para campanhas
+  if (m.kind === 'video') await addVideoUrl(m.url, m.name, m).catch(() => {}); // também vira criativo para campanhas (com capa e duração)
   send(res, 200, m);
 });
 r.on('GET', '/api/media', async (req, res) => {
   const u = new URL(req.url, 'http://x');
-  send(res, 200, await listMedia({ kind: ['image', 'video'].includes(u.searchParams.get('kind')) ? u.searchParams.get('kind') : null, q: u.searchParams.get('q') || '' }));
+  const g = (k) => u.searchParams.get(k);
+  send(res, 200, await listMedia({ kind: ['image', 'video'].includes(g('kind')) ? g('kind') : null, q: g('q') || '', sort: g('sort') || 'new', shape: g('shape') || '', limit: g('limit'), offset: g('offset') }));
 });
 r.on('DELETE', '/api/media/:id', async (req, res, p) => send(res, 200, await deleteMedia(Number(p.id) || 0)));
 r.on('POST', '/api/catalogs/:id/products', async (req, res, p) => {
   const b = await readBody(req, 20 * 1024 * 1024);
   const report = b.url ? await importFromUrl(p.id, b) : await importProducts(p.id, b);
+  if (report.dry_run) { if (b.url) delete report.skus; return send(res, 200, report); } // prévia: nada foi gravado
   const cat = await getCatalog(p.id);
   if (b.send && cat.bc_id && report.valid) report.push = await pushCatalog(p.id);
   send(res, 200, report);
+});
+// "Substituir tudo": quantos produtos saem se o catálogo ficar só com estes SKUs (arquivo grande vem em partes)
+r.on('POST', '/api/catalogs/:id/products/compare', async (req, res, p) => send(res, 200, await compareSkus(p.id, (await readBody(req, 20 * 1024 * 1024)).skus || [])));
+// Leituras do link do feed: quando o TikTok (ou outro) buscou e o que respondemos
+r.on('GET', '/api/catalogs/:id/feed-reads', async (req, res, p) => {
+  const cat = await getCatalog(p.id);
+  const reads = await all('SELECT id, at, status, products, ms, ua FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 ORDER BY id DESC LIMIT 30', [ws(), cat.catalog_id]);
+  const sum = await one(`SELECT count(*) FILTER (WHERE at > now() - interval '7 days')::int AS n_7d, max(at) FILTER (WHERE status=200) AS last_ok_at FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2`, [ws(), cat.catalog_id]);
+  send(res, 200, { reads: reads.map((x) => ({ ...x, tiktok: /tiktok|bytedance|bytespider/i.test(x.ua || '') })), n_7d: sum.n_7d, last_ok_at: sum.last_ok_at });
 });
 r.on('PUT', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await upsertProduct(p.id, p.sku, await readBody(req))));
 r.on('DELETE', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await deleteProducts(p.id, { sku_ids: [p.sku] })));
@@ -734,15 +879,43 @@ r.on('GET', '/feeds/:file', async (req, res, p) => {
   const token = p.file.replace(/\.(csv|txt)$/i, '');
   const cat = token.length >= 16 ? await catalogByFeedToken(token) : null;
   if (!cat) throw new HttpError(404, 'feed não encontrado');
+  const t0 = Date.now();
+  // cada leitura fica registrada (aba Publicar do catálogo); guarda as 500 últimas por catálogo
+  const read = (status, products = null) => q(`INSERT INTO feed_reads(workspace_id, catalog_id, status, products, ms, ua, ip) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [cat.workspace_id, cat.catalog_id, status, products, Date.now() - t0, String(req.headers['user-agent'] || '').slice(0, 200), shortIp(clientIp(req))])
+    .then(() => Math.random() < 0.05 && q(`DELETE FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 AND id < (SELECT min(id) FROM (SELECT id FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 ORDER BY id DESC LIMIT 500) x)`, [cat.workspace_id, cat.catalog_id]))
+    .catch(() => {});
   const access = accessOf(await one('SELECT * FROM workspaces WHERE id=$1', [cat.workspace_id]));
-  if (!access.ok) throw new HttpError(402, 'feed pausado: a assinatura deste console não está ativa');
+  if (!access.ok) { await read(402); throw new HttpError(402, 'feed pausado: a assinatura deste console não está ativa'); }
   const rows = await all('SELECT data FROM catalog_products WHERE catalog_id=$1 AND valid ORDER BY sku_id', [cat.catalog_id]);
+  await read(200, rows.length);
   send(res, 200, productsCsv(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL'), { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' });
 }, { public: true });
 
 /* ---------------- Gestão (ligar/pausar) e planilha de campanhas ---------------- */
 r.on('POST', '/api/status-update', async (req, res) => send(res, 200, await setStatus(await readBody(req))));
 r.on('POST', '/api/budget-update', async (req, res) => send(res, 200, await setBudget(await readBody(req))));
+// Orçamento em massa: { items: [{ advertiser_id, level, id, budget }] } → resultado por item
+r.on('POST', '/api/budget-update/bulk', async (req, res) => send(res, 200, await setBudgets((await readBody(req)).items)));
+// Preferências do usuário (ex.: colunas da tabela de Campanhas), por espaço de trabalho
+const PREF_KEYS = ['campanhas'];
+r.on('GET', '/api/prefs/:key', async (req, res, p) => {
+  if (!PREF_KEYS.includes(p.key)) throw new HttpError(404, 'preferência desconhecida');
+  const c = await loadCtx(req);
+  const row = c?.user ? await one('SELECT value FROM user_prefs WHERE user_id=$1 AND workspace_id=$2 AND key=$3', [c.user.id, ws(), p.key]) : null;
+  send(res, 200, row?.value ?? {});
+});
+r.on('PUT', '/api/prefs/:key', async (req, res, p) => {
+  if (!PREF_KEYS.includes(p.key)) throw new HttpError(404, 'preferência desconhecida');
+  const c = await loadCtx(req);
+  if (!c?.user) throw new HttpError(401, 'entre no painel');
+  const b = await readBody(req);
+  const v = JSON.stringify(b ?? {});
+  if (v.length > 4000 || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(400, 'preferência inválida');
+  await q(`INSERT INTO user_prefs(user_id, workspace_id, key, value) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (user_id, workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [c.user.id, ws(), p.key, v]);
+  send(res, 200, { ok: true });
+});
 r.on('GET', '/api/adgroups', async (req, res) => {
   const u = qs(req), args = [dayIn('America/Sao_Paulo'), ws()], where = ['g.workspace_id=$2'];
   if (u.get('advertiser_id')) { args.push(u.get('advertiser_id')); where.push(`g.advertiser_id=$${args.length}`); }
@@ -758,14 +931,16 @@ r.on('GET', '/api/batches/:id/plan.csv', async (req, res, p) => { const r2 = awa
 r.on('*', '/mcp/:token', (req, res, p) => mcpHandler(req, res, p.token, handler), { public: true });
 // Chave do MCP do cliente (Ajustes)
 r.on('GET', '/api/mcp', async (req, res) => {
-  const w = await one('SELECT mcp_token FROM workspaces WHERE id=$1', [ws()]);
+  const w = await one('SELECT * FROM workspaces WHERE id=$1', [ws()]);
   const token = w.mcp_token || (ws() === 1 ? config.mcpToken : '');
-  send(res, 200, { enabled: await hasFeature('mcp'), url: token ? `${config.publicUrl}/mcp/${token}` : null });
+  // created_at: quando o link atual foi gerado (null = link do servidor, MCP_TOKEN); used_at: última chamada do Claude com ele
+  send(res, 200, { enabled: await hasFeature('mcp'), url: token ? `${config.publicUrl}/mcp/${token}` : null,
+    created_at: w.mcp_token ? w.mcp_token_at || null : null, server_token: !w.mcp_token && !!token, used_at: token ? w.mcp_used_at || null : null });
 });
 r.on('POST', '/api/mcp/rotate', async (req, res) => {
   if (!(await hasFeature('mcp'))) throw new HttpError(403, 'o conector do Claude (MCP) faz parte dos planos Pro e Escala');
   const token = randomId(24);
-  await q('UPDATE workspaces SET mcp_token=$2 WHERE id=$1', [ws(), token]);
+  await q('UPDATE workspaces SET mcp_token=$2, mcp_token_at=now(), mcp_used_at=NULL WHERE id=$1', [ws(), token]);
   send(res, 200, { url: `${config.publicUrl}/mcp/${token}` });
 });
 r.on('*', '/mcp', (req, res) => mcpHandler(req, res, (req.headers.authorization || '').replace(/^Bearer\s+/i, ''), handler), { public: true });
@@ -779,6 +954,14 @@ function salesScope(u, args) {
   if (u.get('from')) add(u.get('from'), `(s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date >= ?::date`);
   if (u.get('to')) add(u.get('to'), `(s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date <= ?::date`);
   if (u.get('gateway')) add(u.get('gateway'), 's.gateway = ?');
+  // BC e conta (o mesmo filtro do Painel): só vendas ligadas a uma conta do recorte
+  const bc = u.get('bc') || null, acc = u.get('acc') || null;
+  if (bc || acc) {
+    args.push(bc === 'manual' ? '' : bc, acc);
+    const i = args.length - 1;
+    w.push(`COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id) IN (SELECT advertiser_id FROM accounts WHERE workspace_id=$1
+      AND ($${i}::text IS NULL OR COALESCE(bc_id,'')=$${i}) AND ($${i + 1}::text IS NULL OR advertiser_id=$${i + 1}))`);
+  }
   if (u.get('q')) add(`%${u.get('q').replace(/[%_\\]/g, '\\$&')}%`, '(s.id ILIKE ? OR s.raw::text ILIKE $X OR c.name ILIKE $X OR g.name ILIKE $X OR n.campaign_name ILIKE $X)'.replace(/\$X/g, () => `$${args.length + 1}`));
   return w;
 }
@@ -793,11 +976,13 @@ r.on('GET', '/api/sales', async (req, res) => {
   const u = qs(req), args = [ws()];
   const w = salesScope(u, args);
   const f = u.get('filter');
-  if (f === 'unattributed') w.push(`s.status='approved' AND (s.adgroup_id IS NULL OR ${OUTSIDE})`);
-  else if (f === 'attributed') w.push(`s.status='approved' AND s.adgroup_id IS NOT NULL AND NOT ${OUTSIDE}`);
-  else if (f === 'refunded') w.push(`s.status='refunded'`);
+  if (f === 'unattributed') w.push(`s.status='approved' AND NOT s.is_test AND (s.adgroup_id IS NULL OR ${OUTSIDE})`);
+  else if (f === 'attributed') w.push(`s.status='approved' AND NOT s.is_test AND s.adgroup_id IS NOT NULL AND NOT ${OUTSIDE}`);
+  else if (f === 'refunded') w.push(`s.status IN ('refunded','chargeback')`);
+  else if (f === 'test') w.push('s.is_test');
   const limit = Math.min(500, Math.max(1, Number(u.get('limit')) || 300)), offset = Math.max(0, Number(u.get('offset')) || 0);
   const rows = await all(`SELECT s.id, s.gateway, s.status, s.amount, s.currency, s.campaign_id, s.adgroup_id, s.ad_id, s.utm, s.sold_at, s.received_at, s.event_sent, s.raw,
+      s.is_test, s.test_source, s.event_at, s.event_status, s.event_error,
       COALESCE(c.name, n.campaign_name) AS campaign_name, COALESCE(g.name, n.adgroup_name) AS adgroup_name,
       COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id) AS advertiser_id, a.name AS account, ${OUTSIDE} AS outside
     ${SALES_FROM} LEFT JOIN accounts a ON a.workspace_id = s.workspace_id AND a.advertiser_id = COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id)
@@ -810,12 +995,16 @@ r.on('GET', '/api/sales/summary', async (req, res) => {
   const u = qs(req), args = [ws()];
   const w = salesScope(u, args);
   const t = await one(`SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE s.status='approved')::int AS approved, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved'), 0) AS approved_amount,
-      count(*) FILTER (WHERE s.status='approved' AND s.adgroup_id IS NOT NULL AND NOT ${OUTSIDE})::int AS attributed,
-      count(*) FILTER (WHERE s.status='approved' AND (s.adgroup_id IS NULL OR ${OUTSIDE}))::int AS unattributed,
-      COALESCE(sum(s.amount) FILTER (WHERE s.status='approved' AND (s.adgroup_id IS NULL OR ${OUTSIDE})), 0) AS unattributed_amount,
-      count(*) FILTER (WHERE s.status='refunded')::int AS refunded, COALESCE(sum(s.amount) FILTER (WHERE s.status='refunded'), 0) AS refunded_amount,
-      count(*) FILTER (WHERE s.status='approved' AND s.event_sent)::int AS sent, max(s.received_at) AS last_at
+      count(*) FILTER (WHERE s.status='approved' AND NOT s.is_test)::int AS approved, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved' AND NOT s.is_test), 0) AS approved_amount,
+      count(*) FILTER (WHERE s.status='approved' AND NOT s.is_test AND s.adgroup_id IS NOT NULL AND NOT ${OUTSIDE})::int AS attributed,
+      count(*) FILTER (WHERE s.status='approved' AND NOT s.is_test AND (s.adgroup_id IS NULL OR ${OUTSIDE}))::int AS unattributed,
+      COALESCE(sum(s.amount) FILTER (WHERE s.status='approved' AND NOT s.is_test AND (s.adgroup_id IS NULL OR ${OUTSIDE})), 0) AS unattributed_amount,
+      count(*) FILTER (WHERE s.status IN ('refunded','chargeback') AND NOT s.is_test)::int AS refunded,
+      COALESCE(sum(s.amount) FILTER (WHERE s.status IN ('refunded','chargeback') AND NOT s.is_test), 0) AS refunded_amount,
+      count(*) FILTER (WHERE s.status='chargeback' AND NOT s.is_test)::int AS chargeback, COALESCE(sum(s.amount) FILTER (WHERE s.status='chargeback' AND NOT s.is_test), 0) AS chargeback_amount,
+      count(*) FILTER (WHERE s.is_test)::int AS test,
+      count(*) FILTER (WHERE s.status='approved' AND NOT s.is_test AND s.event_sent)::int AS sent,
+      count(*) FILTER (WHERE s.status='approved' AND NOT s.is_test AND s.event_status='error')::int AS event_errors, max(s.received_at) AS last_at
     ${SALES_FROM} WHERE ${w.join(' AND ')}`, args);
   const ev = await getSetting('events', { enabled: false });
   send(res, 200, { ...t, events_on: !!(ev.enabled && ev.pixel_code), last_any: (await one('SELECT max(received_at) AS at FROM sales WHERE workspace_id=$1', [ws()]))?.at || null });
@@ -842,6 +1031,32 @@ r.on('DELETE', '/api/gateways/:key', async (req, res, p) => {
   await setSetting('gateways', g);
   send(res, 200, { ok: true });
 });
+// Marcar/desmarcar venda de teste à mão (fica fora de receita, ROI, lucro e regra)
+r.on('PATCH', '/api/sales/:id', async (req, res, p) => {
+  const b = await readBody(req);
+  if (typeof b.is_test !== 'boolean') throw new HttpError(400, 'informe is_test');
+  const row = await one(`UPDATE sales SET is_test=$3, test_source='manual' WHERE workspace_id=$1 AND id=$2 RETURNING id, is_test, test_source`, [ws(), p.id, b.is_test]);
+  if (!row) throw new HttpError(404, 'venda não encontrada');
+  await logEvent('info', 'vendas', `${b.is_test ? 'marcou como teste' : 'tirou a marca de teste de'} a venda ${p.id.replace(/^[^:]+:/, '')}`);
+  send(res, 200, row);
+});
+// "Enviar venda de teste": manda uma venda de R$ 1,00 marcada como teste para o próprio link do gateway (confere link e segredo)
+r.on('POST', '/api/gateways/:key/test', async (req, res, p) => {
+  const g = (await getSetting('gateways', { list: [] })).list.find((x) => x.key === p.key);
+  if (!g) throw new HttpError(404, 'gateway não cadastrado');
+  const code = `TESTE-${randomId(6).toUpperCase()}`;
+  const body = { code, status: 'approved', amount: g.cents ? 100 : 1, currency: g.currency || 'BRL', test: true, kardume_test: true,
+    product: { name: 'Venda de teste' }, created_at: new Date().toISOString() };
+  let r0, data;
+  try {
+    r0 = await fetch(`${config.publicUrl}/webhooks/sales/${encodeURIComponent(g.key)}?s=${encodeURIComponent(g.secret)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    data = await r0.json().catch(() => ({}));
+  } catch (e) { throw new HttpError(502, `o link do webhook não respondeu (${e.message})`); }
+  if (!r0.ok) throw new HttpError(502, `o link do webhook respondeu ${r0.status}: ${data?.error || 'erro'}`);
+  send(res, 200, { ok: true, id: data.id, status: data.status, order: code });
+});
+// Verificação de UTM dos modelos e lotes (também usada pela tela de Modelos)
+r.on('GET', '/api/utm-check', async (req, res) => send(res, 200, await utmCheck()));
 r.on('POST', '/webhooks/sales/:key', async (req, res, p) => {
   // o segredo do link diz de qual cliente é o gateway
   const given = new URL(req.url, 'http://x').searchParams.get('s') || req.headers['x-webhook-secret'] || '';
@@ -860,7 +1075,7 @@ r.on('POST', '/webhooks/sales/:key', async (req, res, p) => {
       const s = await recordSale(g.key, body, g);
       send(res, 200, { ok: true, id: s.id, status: s.status, attributed: !!s.adgroup_id, duplicate: s.duplicate });
     } catch (e) {
-      await logEvent('warn', 'webhook', `${g.key}: ${e.message}`);
+      await logEvent('warn', 'webhook', `${g.key}: ${e.message}`, 'webhook.erro', { gateway: g.key });
       throw new HttpError(400, e.message);
     }
   });
@@ -896,7 +1111,7 @@ r.on('PUT', '/api/rules', async (req, res) => {
   if (next.mode !== cur.mode || !cur.mode_since) next.mode_since = new Date().toISOString(); // "em modo aviso há N dias"
   if ((next.pause_enabled || next.resume_enabled) && !(await hasFeature('rules'))) throw new HttpError(403, 'a regra automática faz parte dos planos Pro e Escala');
   await setSetting('rules', next);
-  await logEvent('info', 'regra', `ajustes da regra alterados: pausar ${next.pause_enabled ? 'ligado' : 'desligado'}, religar ${next.resume_enabled ? 'ligado' : 'desligado'}, modo ${next.mode}`);
+  await logEvent('info', 'regra', `ajustes da regra alterados: pausar ${next.pause_enabled ? 'ligado' : 'desligado'}, religar ${next.resume_enabled ? 'ligado' : 'desligado'}, modo ${next.mode}`, 'regra.ajustes', { pause: !!next.pause_enabled, resume: !!next.resume_enabled, mode: next.mode });
   send(res, 200, next);
 });
 
@@ -917,10 +1132,13 @@ function avisoPreviews() {
 const tokenTail = (enc) => { if (!enc) return null; try { return String(decrypt(enc)).slice(-4); } catch { return null; } };
 r.on('GET', '/api/settings', async (req, res) => {
   const ev = await getSetting('events', { enabled: false });
+  // última venda enviada ao TikTok (Events API): sales.event_at/event_status (migração 8); sem as colunas, cai para null
+  const lastSent = await one(`SELECT max(event_at) AS at FROM sales WHERE workspace_id=$1 AND event_status='sent'`, [ws()]).catch(() => null);
   send(res, 200, {
     telegram: await getSetting('telegram', { enabled: true, chat_id: ws() === 1 ? config.telegram.chatId : '' }),
     telegram_test: await getSetting('telegram_test', null),
-    events: { enabled: !!ev.enabled, pixel_code: ev.pixel_code || '', test_event_code: ev.test_event_code || '', has_token: !!ev.token_enc, token_tail: tokenTail(ev.token_enc) },
+    telegram_bot: await botInfo(),
+    events: { enabled: !!ev.enabled, pixel_code: ev.pixel_code || '', test_event_code: ev.test_event_code || '', has_token: !!ev.token_enc, token_tail: tokenTail(ev.token_enc), last_sent_at: lastSent?.at || null },
     emails: { on: mailReady(), prefs: await emailPrefs(ws()), labels: AVISOS, freq: AVISO_FREQ, previews: avisoPreviews() },
   });
 });

@@ -104,9 +104,16 @@ ROUTES.criativos = async () => {
   $('#addCancel').onclick = () => { $('#urls').value = ''; check(); if (videos.length) { st.add = false; $('#addBox').hidden = true; } };
   $('#crTab') && $('#crTab').addEventListener('change', () => openAdd(segValue($('#crTab'))));
   $('#add').onclick = (e) => run(e.target, async () => { const r = await api('POST', '/api/videos', { urls: ready.join('\n') }); toast(`${r.length} ${r.length === 1 ? 'vídeo adicionado' : 'vídeos adicionados'}`); st.add = false; route(); });
+  // CDN em fatias de 40: cada chamada é curta e devolve quantos já foram lidos, então a barra anda ao vivo
   const importCdn = (b) => run(b, async () => {
-    const t = document.createElement('div'); t.className = 'cr-busy'; t.innerHTML = `<span class="spin"></span>Lendo o CDN e trazendo os vídeos novos…`; b.closest('.card, .head')?.after(t);
-    try { const r = await api('POST', '/api/videos/import-cdn'); toast(r.added ? `${r.added} ${r.added === 1 ? 'vídeo novo' : 'vídeos novos'} do CDN` : 'Nada novo no CDN'); st.add = false; route(); } finally { t.remove(); }
+    const t = document.createElement('div'); t.className = 'cr-busy cr-prog'; t.setAttribute('role', 'status');
+    const paint = (done, total, added) => { t.innerHTML = `<span class="spin"></span><div class="cr-pt"><b>${total ? `Importando do CDN · ${num(done)} de ${num(total)}` : 'Lendo a lista do CDN…'}</b><span class="small muted">${total ? `${num(added)} ${added === 1 ? 'vídeo novo' : 'vídeos novos'} até agora` : 'pode levar alguns segundos'}</span></div><div class="cr-pbar"><i style="width:${total ? Math.max(3, Math.round((done / total) * 100)) : 3}%"></i></div><span class="mono small">${total ? Math.round((done / total) * 100) : 0}%</span>`; };
+    paint(0, 0, 0); b.closest('.card, .head')?.after(t);
+    try {
+      let off = 0, added = 0, r;
+      do { r = await api('POST', '/api/videos/import-cdn', { offset: off, limit: 40 }); added += r.added; off = r.next ?? r.done; paint(r.done, r.total, added); } while (r.next !== null && r.next !== undefined);
+      toast(added ? `${added} ${added === 1 ? 'vídeo novo' : 'vídeos novos'} do CDN` : `Nada novo no CDN (${num(r.total)} ${r.total === 1 ? 'vídeo conferido' : 'vídeos conferidos'})`); st.add = false; route();
+    } finally { t.remove(); }
   });
   $('#imp') && ($('#imp').onclick = (e) => importCdn(e.currentTarget));
   $('#imp2') && ($('#imp2').onclick = (e) => importCdn(e.currentTarget));

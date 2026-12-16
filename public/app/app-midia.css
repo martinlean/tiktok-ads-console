@@ -150,3 +150,6 @@ dialog.md-pkdlg { width:min(760px,96vw); }
   .md-empty { grid-template-columns:1fr; }
   .md-fab { display:inline-flex; position:fixed; right:16px; bottom:18px; z-index:40; border-radius:var(--pill); height:44px; padding:0 18px; box-shadow:var(--shadow-lg); }
 }
+
+/* Mais itens (página seguinte do servidor) */
+.md-more { display:flex; align-items:center; justify-content:center; gap:12px; margin-top:14px; }

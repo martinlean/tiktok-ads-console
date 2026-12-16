@@ -27,37 +27,57 @@ function vdSource(s) {
   if (/google|gads/.test(v)) return '<span class="vd-src">Google</span>';
   return `<span class="vd-src">${esc(s)}</span>`;
 }
-const vdStatus = (s) => ({ approved: pill('ok', 'Aprovada'), refunded: pill('err', 'Estornada'), canceled: pill('off', 'Cancelada'), pending: pill('warn', 'Pendente') }[s] || '');
+const VD_ST = { approved: ['ok', 'Aprovada'], refunded: ['err', 'Reembolsada'], chargeback: ['err', 'Chargeback'], canceled: ['off', 'Cancelada'], pending: ['warn', 'Pendente'] };
+const vdStatus = (s) => (VD_ST[s] ? pill(...VD_ST[s]) : '');
+const vdTest = (s) => (s.is_test ? `<span class="vd-test" title="${s.test_source === 'gateway' ? 'O gateway avisou que é teste' : s.test_source === 'kardume' ? 'Enviada pelo botão de teste' : 'Marcada como teste'}">Teste</span>` : '');
+const vdStrike = (s) => s.status === 'refunded' || s.status === 'chargeback' || s.status === 'canceled';
+const vdHm = (d, sec = false) => new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', ...(sec ? { second: '2-digit' } : {}), ...VD_TZ });
+// Envio ao TikTok (Events API): enviado, falhou, pulado (teste) ou nada
+function vdEv(s) {
+  if (s.event_status === 'sent' || (s.event_sent && !s.event_status)) return `<span class="vd-sent" title="Evento de compra enviado${s.event_at ? ` às ${vdHm(s.event_at)}` : ''}">${ic('check')}</span>`;
+  if (s.event_status === 'error') return `<span class="vd-sent err" title="O envio falhou: ${esc(s.event_error || 'erro')}">${ic('alert')}</span>`;
+  if (s.event_status === 'skipped') return '<span class="vd-sent skip" title="Venda de teste: não vai ao TikTok">—</span>';
+  return '<span class="faint">—</span>';
+}
+function vdEvLine(s) {
+  if (s.event_status === 'sent' || (s.event_sent && !s.event_status)) return `<span class="ok-t">${pnIc('send')}Compra enviada ao TikTok${s.event_at ? ` às ${vdHm(s.event_at, true)}` : ''}</span>`;
+  if (s.event_status === 'error') return `<span class="err-t">${ic('alert')}Envio ao TikTok falhou${s.event_at ? ` às ${vdHm(s.event_at, true)}` : ''}: ${esc(s.event_error || 'erro')}</span>`;
+  if (s.event_status === 'skipped') return `<span class="faint">${pnIc('send')}Não enviada ao TikTok: venda de teste</span>`;
+  return '';
+}
 const vdOrder = (id) => String(id).replace(/^[^:]+:/, '');
 const vdMask = (url) => url.replace(/([?&]s=)([^&]+)/, (_, a, sec) => `${a}••••${sec.slice(-4)}`);
 
 ROUTES.vendas = async (arg) => {
   pnInit();
-  const st = ROUTES.vendas.st ||= { tab: '', q: '', gateway: '', show: 50, open: null, add: null, cur: 'BRL', cents: null, reveal: {} };
+  const st = ROUTES.vendas.st ||= { tab: '', q: '', gateway: '', show: 50, open: null, add: null, cur: 'BRL', cents: null, reveal: {}, testGw: '' };
   if (arg === 'sem') { st.tab = 'unattributed'; history.replaceState(null, '', '#vendas'); }
-  const base = `from=${PN.from}&to=${PN.to}${st.gateway ? `&gateway=${encodeURIComponent(st.gateway)}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`;
-  const [gws, sales, sum] = await Promise.all([api('GET', '/api/gateways'), api('GET', `/api/sales?${base}&filter=${st.tab}&limit=${st.show}`), api('GET', `/api/sales/summary?${base}`)]);
+  const base = `from=${PN.from}&to=${PN.to}${pnScopeQs()}${st.gateway ? `&gateway=${encodeURIComponent(st.gateway)}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}`;
+  const [gws, sales, sum, conns, utm] = await Promise.all([api('GET', '/api/gateways'), api('GET', `/api/sales?${base}&filter=${st.tab}&limit=${st.show}`), api('GET', `/api/sales/summary?${base}`),
+    api('GET', '/api/connections').catch(() => ({ bcs: [], accounts: [] })), api('GET', '/api/utm-check').catch(() => null)]);
+  if (st.tab === 'test' && !sum.test) st.tab = '';
   const first = !gws.length && !sum.last_any;
   const pct = (a, b) => (b ? (a / b) * 100 : 0);
   const attrPct = pct(sum.attributed, sum.approved);
-  const tabN = { '': sum.total, attributed: sum.attributed, unattributed: sum.unattributed, refunded: sum.refunded };
+  const tabN = { '': sum.total, attributed: sum.attributed, unattributed: sum.unattributed, refunded: sum.refunded, test: sum.test };
+  const TABS = [['', 'Todas'], ['attributed', 'Atribuídas'], ['unattributed', 'Sem atribuição'], ['refunded', 'Estornos'], ...(sum.test ? [['test', 'Testes']] : [])];
   const card = ({ icon, label, help, value, sub, bar, cls = '' }) => `<div class="kpi vd-kpi ${cls}"><div class="l">${icon}${label}${tip(help)}</div><div class="v">${value}</div><div class="h">${sub}</div><div class="vd-kbar"><i style="width:${Math.max(0, Math.min(100, bar)).toFixed(1)}%"></i></div></div>`;
 
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('vendas')}Visão geral</div><h1>Vendas</h1>
     <span class="sub">Cada venda do gateway, ligada ao anúncio que a trouxe${tip('O link do anúncio leva as UTMs com o ID da campanha, do conjunto e do anúncio. O gateway devolve essas UTMs no webhook e o Kardume liga a venda à campanha certa.')}<span class="pn-sep"></span>${pnLive(sum.last_any, 'última venda')}</span>
     <div class="push">${pnPeriodHtml()}</div></div>
-  <div class="pn-bar">${gws.length > 1 ? `<label class="pn-pill${st.gateway ? ' on' : ''}">${ic('link')}<span>Gateway</span><select id="vdGw" aria-label="Gateway"><option value="">Todos (${gws.length})</option>${gws.map((g) => `<option value="${esc(g.key)}" ${st.gateway === g.key ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>${pnIc('caret')}</label>` : ''}
+  <div class="pn-bar">${pnScopeHtml(conns)}${gws.length > 1 ? `<label class="pn-pill${st.gateway ? ' on' : ''}">${ic('link')}<span>Gateway</span><select id="vdGw" aria-label="Gateway"><option value="">Todos (${gws.length})</option>${gws.map((g) => `<option value="${esc(g.key)}" ${st.gateway === g.key ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>${pnIc('caret')}</label>` : ''}
     <span class="pn-bar-r"><button type="button" class="btn sm" id="vdCsv">${ic('download')}Exportar CSV</button></span></div>
   ${first ? vdFirst(st) : `<div class="kpis vd-kpis">
     ${card({ icon: ic('cart'), label: 'Vendas aprovadas', help: 'Vendas com pagamento aprovado no período, de todos os gateways.', value: num(sum.approved), sub: `${money(sum.approved_amount)}${sum.approved ? ` · ticket ${money(sum.approved_amount / sum.approved)}` : ''}`, bar: sum.approved ? 100 : 0 })}
     ${card({ icon: ic('link'), label: 'Atribuídas', help: 'Vendas ligadas a uma campanha das suas contas. Só estas entram no ROI de cada campanha.', value: sum.approved ? `${num(attrPct, 1)}%` : '—', sub: `${num(sum.attributed)} de ${num(sum.approved)} ligadas a um anúncio`, bar: attrPct })}
     ${card({ icon: ic('unlink'), label: 'Sem atribuição', help: 'Vendas que chegaram sem UTM de campanha, de outro canal ou de uma campanha fora das contas conectadas. Contam no total, mas em nenhuma campanha.', value: num(sum.unattributed), sub: `${money(sum.unattributed_amount)} fora do ROI`, bar: pct(sum.unattributed, sum.approved), cls: sum.unattributed ? 'vd-bad' : '' })}
-    ${card({ icon: ic('refresh'), label: 'Estornos', help: 'Reembolsos e chargebacks no período. Saem da receita.', value: num(sum.refunded), sub: `${money(sum.refunded_amount)} devolvidos`, bar: pct(sum.refunded, sum.total) })}
+    ${card({ icon: ic('refresh'), label: 'Estornos', help: 'Reembolsos e chargebacks no período. Saem da receita. O chargeback aparece separado quando o gateway avisa que foi contestação no cartão.', value: num(sum.refunded), sub: `${money(sum.refunded_amount)} devolvidos${sum.chargeback ? ` · ${num(sum.chargeback)} chargeback${sum.chargeback > 1 ? 's' : ''}` : ''}`, bar: pct(sum.refunded, sum.total) })}
     ${card({ icon: pnIc('send'), label: 'Enviadas ao TikTok', help: 'Vendas aprovadas mandadas ao TikTok como evento de compra (Events API). Ajudam o algoritmo a achar quem compra.', value: sum.events_on ? num(sum.sent) : '—', sub: sum.events_on ? `${num(pct(sum.sent, sum.approved), 1)}% como evento de compra` : '<a href="#ajustes">ligue em Ajustes</a>', bar: pct(sum.sent, sum.approved) })}
   </div>`}
-  ${first ? '' : `<div class="grid2">${vdHooks(gws, st)}${vdHealth(sum, attrPct)}</div>`}
+  ${first ? '' : `<div class="grid2">${vdHooks(gws, st)}${vdHealth(sum, attrPct, utm, gws, st)}</div>`}
   ${first ? '' : `<div class="card vd-list"><div class="vd-list-h"><h2>Vendas recebidas</h2>
-      <div class="cp-levels" role="tablist" aria-label="Filtro">${[['', 'Todas'], ['attributed', 'Atribuídas'], ['unattributed', 'Sem atribuição'], ['refunded', 'Estornos']].map(([k, l]) => `<button type="button" role="tab" aria-selected="${st.tab === k}" class="${st.tab === k ? 'on' : ''}${k === 'unattributed' && tabN[k] ? ' bad' : ''}" data-tab="${k}">${l}<span class="mono">${num(tabN[k] || 0)}</span></button>`).join('')}</div></div>
+      <div class="cp-levels" role="tablist" aria-label="Filtro">${TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${st.tab === k}" class="${st.tab === k ? 'on' : ''}${k === 'unattributed' && tabN[k] ? ' bad' : ''}" data-tab="${k}">${l}<span class="mono">${num(tabN[k] || 0)}</span></button>`).join('')}</div></div>
     <div class="cp-tools"><label class="cp-search">${ic('search')}<input id="vdQ" value="${esc(st.q)}" placeholder="Buscar pedido, produto ou campanha" aria-label="Buscar venda"></label><span class="small faint push">Clique numa venda para ver o caminho até o anúncio</span></div>
     ${sales.length ? `<table class="vd-table"><thead><tr><th class="vd-x"></th><th>Quando</th><th>Pedido</th><th>Produto</th><th>Origem${tip('De onde veio o clique, pelo utm_source do link.')}</th><th>Campanha ligada${tip('Campanha, conta e conjunto do anúncio que trouxe a venda.')}</th><th class="n">Valor</th><th>Situação</th><th class="vd-tt">TikTok${tip('Evento de compra enviado ao TikTok.')}</th></tr></thead>
       <tbody>${sales.map((s) => vdRow(s, gws, st)).join('')}</tbody></table>
@@ -67,14 +87,16 @@ ROUTES.vendas = async (arg) => {
     : emptyState('vendas', st.q || st.tab ? 'Nenhuma venda com esse filtro' : 'Nenhuma venda no período', st.q || st.tab ? 'Troque a busca, a aba ou o período.' : 'As vendas chegam pelo webhook do gateway e aparecem aqui em segundos.')}</div>`}`;
 
   pnBindPeriod(route);
+  pnBindScope(() => { st.show = 50; route(); });
   $('#vdGw') && ($('#vdGw').onchange = (e) => { st.gateway = e.target.value; route(); });
   $$('[data-tab]').forEach((b) => (b.onclick = () => { st.tab = b.dataset.tab; st.show = 50; route(); }));
   $('#vdMore') && ($('#vdMore').onclick = () => { st.show += 50; route(); });
   let tq; $('#vdQ') && ($('#vdQ').oninput = (e) => { clearTimeout(tq); tq = setTimeout(async () => { st.q = e.target.value.trim(); st.show = 50; await route(); const i = $('#vdQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); });
   $('#vdCsv').onclick = (e) => run(e.currentTarget, async () => {
     const all = await api('GET', `/api/sales?${base}&filter=${st.tab}&limit=500`);
-    pnCsv(`vendas-${PN.from}_${PN.to}.csv`, ['quando', 'gateway', 'pedido', 'produto', 'situação', 'valor', 'moeda', 'origem', 'campanha', 'conjunto', 'conta', 'atribuída', 'enviada ao TikTok'],
-      all.map((s) => [new Date(s.sold_at).toLocaleString('pt-BR'), vdGwName(s.gateway, gws), vdOrder(s.id), s.product || '', s.status, Number(s.amount), s.currency, s.source || '', s.campaign_name || vdNamePart(s.utm?.utm_campaign), s.adgroup_name || vdNamePart(s.utm?.utm_medium), s.account || '', s.matched ? 'sim' : 'não', s.event_sent ? 'sim' : 'não']));
+    const evTxt = (s) => (s.event_status === 'error' ? 'falhou' : s.event_status === 'skipped' ? 'não (teste)' : s.event_sent ? 'sim' : 'não');
+    pnCsv(`vendas-${PN.from}_${PN.to}.csv`, ['quando', 'gateway', 'pedido', 'produto', 'situação', 'teste', 'valor', 'moeda', 'origem', 'campanha', 'conjunto', 'conta', 'atribuída', 'enviada ao TikTok', 'enviada em'],
+      all.map((s) => [new Date(s.sold_at).toLocaleString('pt-BR'), vdGwName(s.gateway, gws), vdOrder(s.id), s.product || '', VD_ST[s.status]?.[1] || s.status, s.is_test ? 'sim' : 'não', Number(s.amount), s.currency, s.source || '', s.campaign_name || vdNamePart(s.utm?.utm_campaign), s.adgroup_name || vdNamePart(s.utm?.utm_medium), s.account || '', s.matched ? 'sim' : 'não', evTxt(s), s.event_at ? new Date(s.event_at).toLocaleString('pt-BR') : '']));
   });
   // linha expansível
   $$('[data-open]').forEach((tr) => {
@@ -83,25 +105,31 @@ ROUTES.vendas = async (arg) => {
     tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
   });
   $$('[data-raw]').forEach((b) => (b.onclick = () => vdDetails(sales.find((s) => s.id === b.dataset.raw), gws)));
+  $$('[data-mark]').forEach((b) => (b.onclick = () => run(b, async () => {
+    const on = b.dataset.on === '1';
+    await api('PATCH', `/api/sales/${encodeURIComponent(b.dataset.mark)}`, { is_test: on });
+    toast(on ? 'Marcada como teste: saiu da receita, do ROI e da regra' : 'Venda voltou a contar na receita'); route();
+  })));
+  vdBindHealth(gws, st);
   $$('[data-panel]').forEach((b) => (b.onclick = () => { const s = sales.find((x) => x.id === b.dataset.panel); const c = ROUTES.campanhas.st ||= { level: 'campaign', q: '', status: 'all', sort: 'spend', dir: -1, show: 25, sel: new Set(), camp: null }; c.level = 'campaign'; c.status = 'all'; c.camp = null; c.q = s.campaign_name || s.campaign_id || ''; location.hash = 'campanhas'; }));
   vdBindHooks(gws, st);
 };
 
 function vdRow(s, gws, st) {
-  const open = st.open === s.id, bad = s.status === 'approved' && !s.matched;
-  const strike = s.status === 'refunded' || s.status === 'canceled';
+  const open = st.open === s.id, bad = s.status === 'approved' && !s.matched && !s.is_test;
+  const strike = vdStrike(s);
   const camp = s.campaign_name || vdNamePart(s.utm?.utm_campaign), grp = s.adgroup_name || vdNamePart(s.utm?.utm_medium);
   const d = new Date(s.sold_at), isToday = vdDay(d) === today();
-  return `<tr class="vd-row${bad ? ' bad' : ''}${open ? ' open' : ''}" data-open="${esc(s.id)}" tabindex="0" aria-expanded="${open}">
+  return `<tr class="vd-row${bad ? ' bad' : ''}${s.is_test ? ' test' : ''}${open ? ' open' : ''}" data-open="${esc(s.id)}" tabindex="0" aria-expanded="${open}">
     <td class="vd-x">${ic('chevron')}</td>
     <td class="vd-when"><b class="mono">${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', ...VD_TZ })}</b><small>${isToday ? 'hoje' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', ...VD_TZ }).replace('.', '')}</small></td>
     <td><b class="mono">${esc(vdOrder(s.id))}</b><small>${esc(vdGwName(s.gateway, gws))}</small></td>
     <td class="vd-prod">${s.product ? esc(s.product) : '<span class="faint">—</span>'}</td>
-    <td>${vdSource(s.source)}</td>
-    <td class="vd-camp">${s.matched ? `<b>${esc(camp || 'Campanha')}</b><small>${[s.account, grp].filter(Boolean).map(esc).join(' · ')}</small>` : s.status === 'approved' ? `<span class="vd-why">${ic('unlink')}${VD_REASON[s.reason] || 'Sem atribuição'}</span>` : camp ? `<b>${esc(camp)}</b>` : '<span class="faint">—</span>'}</td>
+    <td>${s.is_test && !s.source ? '<span class="faint">—</span>' : vdSource(s.source)}</td>
+    <td class="vd-camp">${s.is_test && !s.matched ? '<span class="faint">Fora da receita e do ROI</span>' : s.matched ? `<b>${esc(camp || 'Campanha')}</b><small>${[s.account, grp].filter(Boolean).map(esc).join(' · ')}</small>` : s.status === 'approved' ? `<span class="vd-why">${ic('unlink')}${VD_REASON[s.reason] || 'Sem atribuição'}</span>` : camp ? `<b>${esc(camp)}</b>` : '<span class="faint">—</span>'}</td>
     <td class="n mono${strike ? ' vd-strike' : ''}">${money(s.amount, s.currency)}</td>
-    <td>${vdStatus(s.status)}</td>
-    <td class="vd-tt">${s.event_sent ? `<span class="vd-sent" title="Evento de compra enviado">${ic('check')}</span>` : '<span class="faint">—</span>'}</td></tr>
+    <td><span class="vd-stc">${vdStatus(s.status)}${vdTest(s)}</span></td>
+    <td class="vd-tt">${vdEv(s)}</td></tr>
   ${open ? `<tr class="vd-path"><td></td><td colspan="8">${vdPath(s)}</td></tr>` : ''}`;
 }
 function vdPath(s) {
@@ -111,20 +139,21 @@ function vdPath(s) {
   return `<div class="vd-path-in"><div class="vd-crumbs"><span class="vd-ph">Caminho da venda${tip(`UTMs recebidas: ${utmTxt}`)}</span>
     ${s.matched || camp ? `<span class="vd-crumb">${pnIc('tiktok')}${esc(s.account ? `TikTok · ${s.account}` : 'TikTok')}</span>${ic('chevron')}
       <span class="vd-crumb"><small>Campanha</small>${esc(camp || '—')}</span>${ic('chevron')}<span class="vd-crumb"><small>Conjunto</small>${esc(grp || '—')}</span>${ic('chevron')}<span class="vd-crumb on"><small>Anúncio</small>${esc(ad || '—')}</span>`
+    : s.is_test ? `<span class="faint">Venda de teste: aparece aqui, mas fica fora da receita, do ROI, do lucro e da regra.</span>`
     : `<span class="vd-why">${ic('unlink')}${VD_REASON[s.reason] || 'Sem atribuição'}: a venda conta no total, mas em nenhuma campanha.</span>`}</div>
-    <div class="vd-time"><span>Pago às ${t(s.sold_at)}</span><span>Recebido pelo webhook às ${t(s.received_at)}</span>${s.event_sent ? `<span class="ok-t">${pnIc('send')}Compra enviada ao TikTok</span>` : ''}
-      <span class="vd-act">${s.matched ? `<button type="button" class="btn sm" data-panel="${esc(s.id)}">Ver em Campanhas</button>` : ''}<button type="button" class="btn sm" data-raw="${esc(s.id)}">${ic('eye')}Dados do pedido</button></span></div></div>`;
+    <div class="vd-time"><span>Pago às ${t(s.sold_at)}</span><span>Recebido pelo webhook às ${t(s.received_at)}</span>${vdEvLine(s)}
+      <span class="vd-act"><button type="button" class="btn sm ghost" data-mark="${esc(s.id)}" data-on="${s.is_test ? '0' : '1'}">${s.is_test ? 'Não é teste' : 'Marcar como teste'}</button>${tip('Venda de teste aparece na lista, mas não entra na receita, no ROI, no lucro nem na regra automática.')}${s.matched ? `<button type="button" class="btn sm" data-panel="${esc(s.id)}">Ver em Campanhas</button>` : ''}<button type="button" class="btn sm" data-raw="${esc(s.id)}">${ic('eye')}Dados do pedido</button></span></div></div>`;
 }
 function vdCard(s) {
-  const camp = s.campaign_name || vdNamePart(s.utm?.utm_campaign), bad = s.status === 'approved' && !s.matched;
-  return `<div class="vd-mcard${bad ? ' bad' : ''}"><div><b>${esc(s.product || vdOrder(s.id))}</b><small>${bad ? `<span class="err-t">${ic('unlink')}Sem atribuição</span>` : camp ? `${pnIc('tiktok')}${esc(camp)}` : ''}</small></div>
-    <div class="n"><b class="mono${s.status === 'refunded' || s.status === 'canceled' ? ' vd-strike' : ''}">${money(s.amount, s.currency)}</b><small class="mono">${new Date(s.sold_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', ...VD_TZ })}</small></div></div>`;
+  const camp = s.campaign_name || vdNamePart(s.utm?.utm_campaign), bad = s.status === 'approved' && !s.matched && !s.is_test;
+  return `<div class="vd-mcard${bad ? ' bad' : ''}${s.is_test ? ' test' : ''}"><div><b>${esc(s.product || vdOrder(s.id))}</b><small>${s.is_test ? vdTest(s) : ''}${bad ? `<span class="err-t">${ic('unlink')}Sem atribuição</span>` : camp ? `${pnIc('tiktok')}${esc(camp)}` : ''}</small></div>
+    <div class="n"><b class="mono${vdStrike(s) ? ' vd-strike' : ''}">${money(s.amount, s.currency)}</b><small class="mono">${new Date(s.sold_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', ...VD_TZ })}</small></div></div>`;
 }
 function vdDetails(s, gws) {
   if (!s) return;
   const u = s.utm || {};
-  const rows = [['Pedido', vdOrder(s.id)], ['Gateway', vdGwName(s.gateway, gws)], ['Produto', s.product || '—'], ['Valor', money(s.amount, s.currency)], ['Situação', { approved: 'Aprovada', refunded: 'Estornada', canceled: 'Cancelada', pending: 'Pendente' }[s.status]],
-    ['Pago em', new Date(s.sold_at).toLocaleString('pt-BR')], ['Recebido em', new Date(s.received_at).toLocaleString('pt-BR')], ['Evento no TikTok', s.event_sent ? 'enviado' : 'não enviado'],
+  const rows = [['Pedido', vdOrder(s.id)], ['Gateway', vdGwName(s.gateway, gws)], ['Produto', s.product || '—'], ['Valor', money(s.amount, s.currency)], ['Situação', VD_ST[s.status]?.[1] || s.status], ['Teste', s.is_test ? (s.test_source === 'gateway' ? 'sim, avisado pelo gateway' : s.test_source === 'kardume' ? 'sim, venda de teste do Kardume' : 'sim, marcada à mão') : 'não'],
+    ['Pago em', new Date(s.sold_at).toLocaleString('pt-BR')], ['Recebido em', new Date(s.received_at).toLocaleString('pt-BR')], ['Evento no TikTok', s.event_status === 'error' ? `falhou: ${s.event_error || 'erro'}` : s.event_status === 'skipped' ? 'não enviado (teste)' : s.event_sent ? `enviado${s.event_at ? ` em ${new Date(s.event_at).toLocaleString('pt-BR')}` : ''}` : 'não enviado'],
     ['Campanha', s.campaign_name || vdNamePart(u.utm_campaign) || '—'], ['Conjunto', s.adgroup_name || vdNamePart(u.utm_medium) || '—'], ['Conta', s.account || '—']];
   const utm = Object.entries(u).filter(([k]) => k.startsWith('utm_') || k === 'ttclid');
   modal('Dados do pedido', `<dl class="vd-dl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
@@ -180,7 +209,36 @@ function vdBindHooks(gws, st) {
 }
 function vdCloseMenus(e) { if (!e.target.closest?.('.vd-menu')) $$('.vd-menu-pop').forEach((x) => (x.hidden = true)); if (!$('.vd-menu')) document.removeEventListener('click', vdCloseMenus); }
 
-function vdHealth(sum, attrPct) {
+// Verificação de UTM: modelos e lotes cujo link não leva o ID da campanha, do conjunto e do anúncio
+const VD_UTM_K = { utm_campaign: 'campanha', utm_medium: 'conjunto', utm_content: 'anúncio' };
+const vdUtmWhy = (x) => (x.status === 'no_url' ? 'sem link de destino' : x.status === 'bad_url' ? 'link inválido' : x.status === 'off' ? 'rastreio de vendas desligado' : `falta o ID do ${x.missing.map((k) => VD_UTM_K[k]).join(', do ')}`);
+function vdUtm(utm) {
+  if (!utm) return '';
+  const t = utm.summary.templates, bad = [...utm.templates, ...utm.batches].filter((x) => !['ok', 'skip'].includes(x.status));
+  if (!t.total && !utm.batches.length) return '';
+  const sub = bad.length ? `${num(bad.length)} sem UTM completa` : t.total ? `${num(t.ok)} de ${num(t.total)} modelo${t.total > 1 ? 's' : ''}${utm.summary.batches.total ? ` · ${num(utm.summary.batches.ok)} de ${num(utm.summary.batches.total)} lotes` : ''}` : `${num(utm.summary.batches.ok)} de ${num(utm.summary.batches.total)} lotes`;
+  return `<li class="${bad.length ? 'bad' : 'ok'}"><span class="vd-ck">${bad.length ? ic('alert') : ic('check')}</span><div><b>Links dos modelos com UTMs${tip('Confere se o link de cada modelo e lote leva o ID da campanha, do conjunto e do anúncio. Sem isso a venda chega sem atribuição.')}</b><small>${sub}</small>
+    ${bad.length ? `<ul class="vd-utm">${bad.slice(0, 5).map((x) => `<li><a href="${x.kind === 'batch' ? `#lote/${x.id}` : '#modelos'}">${esc(x.kind === 'batch' ? `Lote #${x.id} · ${x.name}` : x.name)}</a><span>${esc(vdUtmWhy(x))}</span></li>`).join('')}${bad.length > 5 ? `<li class="faint">e mais ${num(bad.length - 5)}</li>` : ''}</ul>` : ''}</div>${bad.length && bad.some((x) => x.kind === 'template') ? '<a class="btn sm" href="#modelos">Corrigir</a>' : ''}</li>`;
+}
+// Testar um gateway: manda uma venda de R$ 1,00 marcada como teste para o próprio link
+function vdTester(gws, st) {
+  if (!gws.length) return '';
+  const cur = gws.find((g) => g.key === st.testGw) || gws[0];
+  return `<div class="vd-tester"><div><b>Testar um gateway</b>${tip('Mandamos uma venda de R$ 1,00 marcada como teste para o seu próprio link. Ela aparece na lista e não entra na receita, no ROI nem na regra.')}<small>Confere se o link e o segredo estão certos.</small></div>
+    ${gws.length > 1 ? `<label class="pn-pill"><select id="vdTestGw" aria-label="Gateway para testar">${gws.map((g) => `<option value="${esc(g.key)}" ${g.key === cur.key ? 'selected' : ''}>${esc(vdGwName(g.key, gws))}</option>`).join('')}</select>${pnIc('caret')}</label>` : ''}
+    <button type="button" class="btn sm" id="vdTestGo" data-key="${esc(cur.key)}">${pnIc('send')}Enviar venda de teste</button></div>`;
+}
+function vdBindHealth(gws, st) {
+  $('#vdTestGw') && ($('#vdTestGw').onchange = (e) => { st.testGw = e.target.value; $('#vdTestGo').dataset.key = e.target.value; });
+  $('#vdTestGo') && ($('#vdTestGo').onclick = (e) => run(e.currentTarget, async () => {
+    const key = e.currentTarget.dataset.key;
+    const r = await api('POST', `/api/gateways/${encodeURIComponent(key)}/test`, {});
+    toast(`Venda de teste ${r.order} recebida pelo link da ${vdGwName(key, gws)}`);
+    st.tab = 'test'; st.open = r.id; PN.to = today(); if (PN.from > PN.to) PN.from = PN.to; route();
+  }));
+}
+
+function vdHealth(sum, attrPct, utm, gws = [], st = {}) {
   const R = 52, C = 2 * Math.PI * R, ok = attrPct >= 95;
   const check = (good, title, sub, act = '') => `<li class="${good ? 'ok' : 'bad'}"><span class="vd-ck">${good ? ic('check') : ic('alert')}</span><div><b>${title}</b><small>${sub}</small></div>${act}</li>`;
   return `<div class="card vd-health"><div class="chart-head"><h2>Saúde da atribuição${tip('Quanto das vendas aprovadas chegou com UTM e foi ligada a uma campanha das suas contas, no período escolhido.')}</h2></div>
@@ -189,9 +247,10 @@ function vdHealth(sum, attrPct) {
       <div><b>${num(sum.attributed)} de ${num(sum.approved)} vendas</b><p class="small muted">ligadas a uma campanha das suas contas no período.</p></div></div>
     <ul class="vd-checks">
       ${check(!!sum.last_any, 'Webhooks recebendo', sum.last_any ? `última venda ${ago(sum.last_any)}` : 'nenhuma venda chegou ainda')}
-      ${check(sum.events_on, 'Eventos de compra no TikTok', sum.events_on ? `${num(sum.sent)} enviados no período` : 'desligado', sum.events_on ? '' : '<a class="btn sm" href="#ajustes">Ligar</a>')}
+      ${vdUtm(utm)}
+      ${check(sum.events_on && !sum.event_errors, 'Eventos de compra no TikTok', sum.events_on ? `${num(sum.sent)} enviados no período${sum.event_errors ? ` · ${num(sum.event_errors)} falharam` : ''}` : 'desligado', sum.events_on ? '' : '<a class="btn sm" href="#ajustes">Ligar</a>')}
       ${sum.unattributed ? check(false, `${num(sum.unattributed)} venda${sum.unattributed > 1 ? 's' : ''} sem atribuição`, `${money(sum.unattributed_amount)} fora do ROI`, '<button type="button" class="btn sm" data-tab="unattributed">Ver</button>') : check(true, 'Todas as vendas com campanha', 'nenhuma sem UTM no período')}
-    </ul></div>`;
+    </ul>${vdTester(gws, st)}</div>`;
 }
 
 // Primeiro acesso: nenhum gateway e nenhuma venda

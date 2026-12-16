@@ -117,6 +117,29 @@
 .vd-dl dd { margin:0; overflow-wrap:anywhere; }
 .vd-dl-h { margin:18px 0 10px; font-size:12px; color:var(--faint); font-weight:500; }
 
+/* venda de teste, chargeback e envio ao TikTok */
+.vd-stc { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.vd-test { display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:6px; border:1px dashed var(--line2); color:var(--muted); font-size:11px; font-weight:500; letter-spacing:.02em; white-space:nowrap; }
+.vd-row.test td:not(.vd-x) { color:var(--muted); }
+.vd-row.test .mono { color:var(--muted); }
+.vd-sent.err { background:var(--err-soft); color:var(--err); }
+.vd-sent.skip { background:transparent; color:var(--faint); }
+.vd-time .err-t, .vd-time .faint { display:inline-flex; align-items:center; gap:5px; }
+.vd-time .err-t .i, .vd-time .faint .i { width:12px; height:12px; }
+.vd-act .tip { margin-left:-4px; align-self:center; }
+.vd-mcard.test { border-style:dashed; }
+.vd-mcard small .vd-test { height:18px; }
+/* verificação de UTM e teste de gateway */
+.vd-checks b .tip { margin-left:4px; vertical-align:-2px; }
+.vd-utm { list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.vd-utm li { display:flex; gap:8px; align-items:baseline; padding:0; border:0; font-size:12px; flex-wrap:wrap; }
+.vd-utm a { color:var(--text); font-weight:500; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vd-utm span { color:var(--err); }
+.vd-tester { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px; padding:14px; border:1px dashed var(--line2); border-radius:var(--r); }
+.vd-tester > div { flex:1; min-width:180px; }
+.vd-tester b { font-weight:550; font-size:13px; }
+.vd-tester small { display:block; color:var(--faint); font-size:12px; }
+
 /* primeiro acesso */
 .vd-first { max-width:760px; }
 .vd-first-h { display:flex; gap:14px; align-items:flex-start; margin-bottom:16px; }

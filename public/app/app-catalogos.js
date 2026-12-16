@@ -5,6 +5,22 @@ const CT_CUR = ['BRL', 'USD', 'EUR', 'MXN'];
 const ctCountry = (code) => CT_COUNTRIES.find((c) => c[0] === code)?.[1] || code || '';
 const ctFlag = (code) => `<i class="ct-flag f-${esc(String(code || '').toLowerCase())}" aria-hidden="true"></i>`;
 const ctPlural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+// Leituras do link do feed (GET /api/catalogs/:id/feed-reads): a última e a lista recente
+const ctWho = (r) => (r.tiktok ? 'TikTok' : 'Outro acesso');
+const ctReadSt = (r) => (r.status === 200 ? pill('ok', `${num(r.products || 0)} ${r.products === 1 ? 'produto' : 'produtos'}`) : r.status === 402 ? pill('err', 'pausado: assinatura') : pill('err', `erro ${r.status}`));
+function ctFeedLine(fr) {
+  if (!fr) return '';
+  const last = fr.reads?.[0];
+  if (!last) return `<span class="ct-fread">${ic('clock')}Ninguém buscou o link ainda${tip('Quando o TikTok (ou qualquer um com o link) baixar o feed, a hora aparece aqui.')}</span>`;
+  const lastTk = fr.reads.find((r) => r.tiktok);
+  return `<span class="ct-fread${last.status === 200 ? '' : ' bad'}">${ic('clock')}${lastTk ? `TikTok buscou ${ctAgo(lastTk.at)}` : `Buscado ${ctAgo(last.at)}`}${last.status === 200 ? '' : ` · ${last.status === 402 ? 'pausado' : `erro ${last.status}`}`}${tip(`${num(fr.n_7d)} leitura${fr.n_7d === 1 ? '' : 's'} nos últimos 7 dias. A lista completa fica na aba Publicar.`)}</span>`;
+}
+function ctFeedReads(fr) {
+  const reads = (fr?.reads || []).slice(0, 6);
+  return `<div class="ct-reads"><span class="ct-lbl">Leituras do link${tip('Cada vez que o link é baixado: quando, por quem (pelo navegador que pediu) e o que respondemos. Feed pausado quer dizer assinatura vencida.')}</span>
+    ${reads.length ? `<ul>${reads.map((r) => `<li><span class="mono small">${new Date(r.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span><span class="small${r.tiktok ? '' : ' faint'}">${ctWho(r)}</span>${ctReadSt(r)}</li>`).join('')}</ul>`
+      : `<p class="small faint">${ic('clock')}O TikTok ainda não buscou este link. Depois de cadastrar, a primeira leitura aparece aqui.</p>`}</div>`;
+}
 const ctAgo = (t) => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `em ${new Date(t).toLocaleDateString('pt-BR')}`; };
 // anel: partes [[valor, classe]], total e texto do centro
 function ctRing(parts, total, label, size = 64) {
@@ -226,12 +242,13 @@ async function catalogPage(id) {
   const st = ROUTES.catalogos.st;
   const enc = encodeURIComponent(id);
   const PAGE = 100;
-  let conns, cat, fields, list, iss;
+  let conns, cat, fields, list, iss, fr;
   try {
-    [conns, cat, fields, list, iss] = await Promise.all([
+    [conns, cat, fields, list, iss, fr] = await Promise.all([
       api('GET', '/api/connections'), api('GET', `/api/catalogs/${enc}`), FIELDS_CACHE.v ||= api('GET', '/api/catalogs/fields'),
       api('GET', `/api/catalogs/${enc}/products?limit=${PAGE}&offset=${st.page * PAGE}${st.filter ? `&status=${st.filter}` : ''}${st.review ? `&review=${st.review}` : ''}${st.q ? `&q=${encodeURIComponent(st.q)}` : ''}${st.issue ? `&issue=${encodeURIComponent(st.issue)}` : ''}${st.skus ? `&skus=${encodeURIComponent(st.skus.join(','))}` : ''}`),
       api('GET', `/api/catalogs/${enc}/issues`),
+      api('GET', `/api/catalogs/${enc}/feed-reads`).catch(() => null),
     ]);
   } catch (e) {
     if (!/não encontrado|404/.test(e.message)) throw e;
@@ -281,6 +298,7 @@ async function catalogPage(id) {
     <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : `<button class="btn primary ct-send" id="pushTop" ${STATUS.tiktok ? '' : 'disabled'}>${ic('upload')}Enviar ao TikTok${changes ? `<span class="ct-badge">${ctPlural(changes, 'mudança', 'mudanças')}</span>` : ''}</button>`}
       <span class="ct-lbl">Link do feed${tip('Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados. O TikTok relê sozinho todo dia.')}</span>
       <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
+      ${ctFeedLine(fr)}
       <div class="ct-two"><a class="btn sm" href="/api/catalogs/${enc}/export.csv">${ic('file')}Planilha TikTok</a><button class="btn sm" data-tab="importar">${ic('upload')}Importar</button></div></section>
   </div>
   <nav class="ct-tabs" role="tablist">${TABS.map(([k, l, i, n]) => `<button role="tab" aria-selected="${st.tab === k}" class="${st.tab === k ? 'on' : ''}" data-tab="${k}">${ic(i)}${l}${n != null ? `<span class="mono">${num(n)}</span>` : ''}</button>`).join('')}</nav>`;
@@ -343,7 +361,7 @@ async function catalogPage(id) {
       <div class="fld"><label>O que fazer com o que já existe</label><div class="ct-where ct-mode" role="radiogroup">
         <button type="button" role="radio" class="on" aria-checked="true" data-mode="upsert"><b>Atualizar e acrescentar</b><small>Pelo SKU. Nada é apagado.</small><i></i></button>
         <button type="button" role="radio" aria-checked="false" data-mode="replace"><b>Substituir tudo</b><small>Quem não está no arquivo sai.</small><i></i></button></div>
-        <div class="ct-warn" id="repWarn" hidden>${ic('alert')}<span>Os produtos que não estiverem no arquivo saem do catálogo (hoje são <b>${num(cat.products)}</b>).</span></div></div>
+        <div class="ct-warn" id="repWarn" hidden>${ic('alert')}<span id="repTxt">Os produtos que não estiverem no arquivo saem do catálogo (hoje são <b>${num(cat.products)}</b>).</span></div></div>
       <div class="ct-impf"><button class="btn primary" id="pimport">${ic('upload')}Importar</button><a class="btn" href="/api/catalogs/template.csv?currency=${esc(cur)}">${ic('download')}Planilha modelo</a></div></section>
     <section class="ct-box ct-rep" id="report">${lastRep ? repHtml(lastRep.r) : `<div class="ct-repe">${ic('file', 'lg')}<b>O relatório aparece aqui</b><span class="small muted">Linhas lidas, produtos salvos e o que precisa de correção.</span></div>`}</section></div>
     <section class="ct-box ct-map" id="colmap" hidden></section>`;
@@ -373,7 +391,7 @@ async function catalogPage(id) {
         <span class="pill"><i></i>relido todo dia</span>
         <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm primary" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
         <ol class="ct-psteps"><li><i>1</i>Abra Ferramentas → Catálogos no TikTok Ads Manager</li><li><i>2</i>Crie ou abra um catálogo de e-commerce em ${esc(cur)}</li><li><i>3</i>Adicionar produtos → Feed de dados: cole o link e escolha diária</li></ol>
-        <span class="small faint ct-pbf">${ic('clock')}só válidos entram</span></section>
+        ${ctFeedReads(fr)}</section>
       <section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('file')}</span><b>Pela planilha</b>${tip('Bom para mandar uma vez, sem conectar o BC.')}</div>
         <span class="pill"><i></i>envio manual</span>
         <div class="ct-fileb"><span class="ct-csv">CSV</span><div><b>${esc(cat.name.toLowerCase().replace(/[^\w]+/g, '-'))}-tiktok.csv</b><small class="mono">${ctPlural(cat.valid, 'produto', 'produtos')} · modelo do TikTok</small></div></div>
@@ -513,11 +531,44 @@ async function catalogPage(id) {
     drop.ondragleave = () => drop.classList.remove('over');
     drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); file.files = e.dataTransfer.files; pick(); };
     $('#purl').oninput = (e) => { const u = e.target.value.trim(); const t = /docs\.google\.com\/spreadsheets/.test(u) ? 'Google Planilhas' : /\.xml(\?|$)|feed/i.test(u) ? 'Feed XML' : /\.csv(\?|$)/i.test(u) ? 'CSV' : ''; $('#ltype').hidden = !t; $('#ltype').textContent = t; };
-    $$('[data-mode]').forEach((b) => (b.onclick = () => { mode = b.dataset.mode; $$('[data-mode]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); $('#repWarn').hidden = mode !== 'replace' || !cat.products; }));
+    // "Substituir tudo": prévia no servidor (lê o arquivo ou o link sem gravar) e diz exatamente quantos saem
+    let prevKey = '', prev = null;
+    const preview = async () => {
+      const url = $('#purl').value.trim(), f = file.files[0];
+      if (!f && !url) return null;
+      const key = url || `${f.name}|${f.size}|${f.lastModified}`;
+      if (key === prevKey && prev) return prev;
+      let r;
+      if (url) r = await api('POST', `/api/catalogs/${enc}/products`, { url, mode: 'replace', dry_run: true });
+      else {
+        // arquivo grande vai em partes: junta os SKUs de todas e compara de uma vez
+        const parts = splitCsv(await f.text(), f.name), skus = new Set();
+        for (const t of parts) { r = await api('POST', `/api/catalogs/${enc}/products`, { text: t, filename: f.name, mode: 'replace', dry_run: true }); r.skus.forEach((s) => skus.add(s)); }
+        if (parts.length > 1) r = await api('POST', `/api/catalogs/${enc}/products/compare`, { skus: [...skus] });
+      }
+      prevKey = key; prev = r; return r;
+    };
+    const repPaint = (r) => {
+      const t = $('#repTxt'); if (!t) return;
+      t.innerHTML = r ? (r.remove ? `<b>${ctPlural(r.remove, 'produto sai', 'produtos saem')}</b> do catálogo (de ${num(r.current)} hoje): não estão no arquivo. ${num(r.update)} ${r.update === 1 ? 'é atualizado' : 'são atualizados'} e ${num(r.add)} ${r.add === 1 ? 'entra' : 'entram'}.` : `Nenhum produto sai: os ${num(r.current)} de hoje estão no arquivo. ${num(r.add)} ${r.add === 1 ? 'entra' : 'entram'}.`)
+        : `Os produtos que não estiverem no arquivo saem do catálogo (hoje são <b>${num(cat.products)}</b>). Escolha o arquivo para ver quantos.`;
+    };
+    const repCheck = async () => {
+      if (mode !== 'replace' || !cat.products) return;
+      const t = $('#repTxt'); if (file.files[0] || $('#purl').value.trim()) t.innerHTML = '<span class="spin"></span>Conferindo o arquivo…';
+      try { repPaint(await preview()); } catch (er) { t.textContent = `Não deu para conferir o arquivo: ${er.message}`; }
+    };
+    $$('[data-mode]').forEach((b) => (b.onclick = () => { mode = b.dataset.mode; $$('[data-mode]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); $('#repWarn').hidden = mode !== 'replace' || !cat.products; repCheck(); }));
+    file.addEventListener('change', () => repCheck());
+    $('#purl').addEventListener('change', () => repCheck());
     $('#pimport').onclick = (e) => run(e.currentTarget, async () => {
       const url = $('#purl').value.trim(), f = file.files[0];
       if (!f && !url) throw new Error('escolha o arquivo ou cole o link');
-      if (mode === 'replace' && cat.products && !(await confirmBox('Substituir o catálogo inteiro?', `Os produtos que não estiverem no arquivo saem do catálogo (hoje são ${num(cat.products)}).`, 'Substituir', true))) return;
+      if (mode === 'replace' && cat.products) {
+        const pv = await preview();
+        const msg = pv.remove ? `<b>${ctPlural(pv.remove, 'produto sai', 'produtos saem')}</b> do catálogo (de ${num(pv.current)} hoje), porque não ${pv.remove === 1 ? 'está' : 'estão'} no arquivo. ${num(pv.update)} ${pv.update === 1 ? 'é atualizado' : 'são atualizados'} e ${num(pv.add)} ${pv.add === 1 ? 'entra' : 'entram'}.` : `Nenhum produto sai: os ${num(pv.current)} de hoje estão no arquivo.`;
+        if (!(await confirmBox(pv.remove ? `Tirar ${ctPlural(pv.remove, 'produto', 'produtos')} do catálogo?` : 'Substituir o catálogo inteiro?', msg, pv.remove ? `Substituir e tirar ${num(pv.remove)}` : 'Substituir', !!pv.remove))) return;
+      }
       let r;
       if (url) r = await api('POST', `/api/catalogs/${enc}/products`, { url, mode });
       else {

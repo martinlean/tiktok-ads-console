@@ -1,6 +1,7 @@
 // Vendas: webhook do gateway → venda única pelo ID → atribuição pelas UTMs (ID no fim de cada UTM).
 // Venda sem ID de anúncio fica "sem atribuição": conta no dia, mas em nenhum conjunto.
-import { q, one, getSetting, logEvent } from '../db.js';
+import { q, one, all, getSetting, logEvent } from '../db.js';
+import { KINDS, landingUrl } from '../tiktok/payloads.js';
 import { decrypt, sha256 } from '../crypto.js';
 import { post } from '../tiktok/client.js';
 import { idFromUtm } from '../util.js';
@@ -38,12 +39,23 @@ function utmsFrom(body) {
   return utm;
 }
 
-export function statusOf(body) {
+// split=true separa o chargeback do reembolso (vendas); sem ele, chargeback conta como reembolso (cobrança do plano)
+export function statusOf(body, split = false) {
   const raw = String(firstOf(body, ['sale_status_enum', 'status', 'payment_status', 'sale_status', 'order_status', 'event', 'type']) ?? '').toLowerCase();
   if (/^(2|10)$/.test(raw) || /approv|aprovad|paid|pago|complete|conclu|success/.test(raw)) return 'approved';
-  if (/^(7|9)$/.test(raw) || /refund|reembols|estorn|chargeback|dispute/.test(raw)) return 'refunded';
+  // Perfect Pay 9 = charged_back; Kiwify "chargedback"; Hotmart PURCHASE_CHARGEBACK / CHARGEBACK; Braip/Monetizze "Chargeback"
+  if (/^9$/.test(raw) || /charge_?d?_?back|contesta|disput/.test(raw)) return split ? 'chargeback' : 'refunded';
+  if (/^7$/.test(raw) || /refund|reembols|estorn|devolvid/.test(raw)) return 'refunded';
   if (/^(5|6)$/.test(raw) || /cancel|recus|reject|fail|expired/.test(raw)) return 'canceled';
   return 'pending';
+}
+
+// Venda de teste avisada pelo próprio gateway (modo teste / sandbox). Tolerante: cada gateway usa um nome.
+const TRUE = (v) => v === true || v === 1 || /^(true|1|yes|sim|s)$/i.test(String(v));
+export function isTestSale(body) {
+  if (deepFind(body, (k, v) => ['test', 'is_test', 'teste', 'sandbox', 'is_sandbox', 'test_mode', 'testmode', 'test_sale'].includes(k) && typeof v !== 'object' && TRUE(v)).length) return true;
+  if (deepFind(body, (k, v) => k === 'livemode' && (v === false || String(v) === 'false')).length) return true;
+  return deepFind(body, (k, v) => ['environment', 'env', 'ambiente'].includes(k) && typeof v === 'string' && /^(test|teste|sandbox|homolog)/i.test(v)).length > 0;
 }
 
 export function parseSale(gateway, body, opts = {}) {
@@ -56,7 +68,7 @@ export function parseSale(gateway, body, opts = {}) {
   const when = firstOf(body, ['date_approved', 'approved_at', 'paid_at', 'created_at', 'date_created', 'sale_date']);
   const ttclid = firstOf(body, ['ttclid']) || utm.ttclid || null;
   return {
-    id: `${gateway}:${id}`, gateway, status: statusOf(body), amount, currency,
+    id: `${gateway}:${id}`, gateway, status: statusOf(body, true), amount, currency, is_test: isTestSale(body),
     campaign_id: idFromUtm(utm.utm_campaign), adgroup_id: idFromUtm(utm.utm_medium), ad_id: idFromUtm(utm.utm_content),
     utm, ttclid: ttclid && ttclid !== '__CLICKID__' ? String(ttclid) : null,
     sold_at: when && !isNaN(Date.parse(when)) ? new Date(when) : new Date(),
@@ -66,22 +78,41 @@ export function parseSale(gateway, body, opts = {}) {
 
 export async function recordSale(gateway, body, opts) {
   const s = parseSale(gateway, body, opts);
-  const prev = await one('SELECT status FROM sales WHERE workspace_id=$1 AND id=$2', [ws(), s.id]);
-  await q(`INSERT INTO sales(id, gateway, status, amount, currency, campaign_id, adgroup_id, ad_id, utm, ttclid, sold_at, raw, workspace_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-           ON CONFLICT (workspace_id, id) DO UPDATE SET status = CASE WHEN sales.status IN ('refunded') THEN sales.status ELSE EXCLUDED.status END,
+  const forced = !!opts.forceTest || body?.kardume_test === true; // botão "Enviar venda de teste"
+  if (forced) s.is_test = true;
+  const prev = await one('SELECT status, is_test, test_source FROM sales WHERE workspace_id=$1 AND id=$2', [ws(), s.id]);
+  // marcação manual vence a do gateway; reembolso e chargeback não voltam a "aprovada"
+  if (prev?.test_source === 'manual') s.is_test = prev.is_test;
+  else if (prev?.is_test) s.is_test = true;
+  const testSource = prev?.test_source === 'manual' ? 'manual' : s.is_test ? (forced ? 'kardume' : prev?.test_source || 'gateway') : null;
+  await q(`INSERT INTO sales(id, gateway, status, amount, currency, campaign_id, adgroup_id, ad_id, utm, ttclid, sold_at, raw, workspace_id, is_test, test_source)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           ON CONFLICT (workspace_id, id) DO UPDATE SET status = CASE WHEN sales.status IN ('refunded', 'chargeback') AND EXCLUDED.status <> 'chargeback' THEN sales.status ELSE EXCLUDED.status END,
+             is_test = EXCLUDED.is_test, test_source = EXCLUDED.test_source,
              amount = CASE WHEN EXCLUDED.amount > 0 THEN EXCLUDED.amount ELSE sales.amount END,
              campaign_id = COALESCE(sales.campaign_id, EXCLUDED.campaign_id), adgroup_id = COALESCE(sales.adgroup_id, EXCLUDED.adgroup_id),
              ad_id = COALESCE(sales.ad_id, EXCLUDED.ad_id), utm = COALESCE(sales.utm, EXCLUDED.utm), raw = EXCLUDED.raw`,
-  [s.id, gateway, s.status, s.amount, s.currency, s.campaign_id, s.adgroup_id, s.ad_id, JSON.stringify(s.utm), s.ttclid, s.sold_at, JSON.stringify(body), ws()]);
-  if (s.status === 'approved' && prev?.status !== 'approved') sendEvent(s).catch((e) => logEvent('warn', 'events-api', e.message));
+  [s.id, gateway, s.status, s.amount, s.currency, s.campaign_id, s.adgroup_id, s.ad_id, JSON.stringify(s.utm), s.ttclid, s.sold_at, JSON.stringify(body), ws(), s.is_test, testSource]);
+  if (s.status === 'approved' && prev?.status !== 'approved') {
+    const wsId = ws();
+    const done = sendEvent(s).catch(async (e) => {
+      await q(`UPDATE sales SET event_status='error', event_error=$3, event_at=now() WHERE workspace_id=$1 AND id=$2`, [wsId, s.id, String(e.message).slice(0, 300)]).catch(() => {});
+      await logEvent('warn', 'events-api', e.message, 'vendas.evento_falhou');
+    });
+    if (opts.waitEvent) await done;
+  }
   return { ...s, duplicate: !!prev };
 }
 
 // Events API: manda a venda ao TikTok (event_id = ID da venda; o TikTok conta só uma vez com o pixel)
+// Venda de teste só vai ao TikTok com o código de teste de eventos (aparece em "Testar eventos" e não conta).
 async function sendEvent(s) {
   const ev = await getSetting('events', { enabled: false });
   if (!ev.enabled || !ev.pixel_code || !ev.token_enc) return;
+  if (s.is_test && !ev.test_event_code) {
+    await q(`UPDATE sales SET event_status='skipped', event_error='venda de teste', event_at=now() WHERE workspace_id=$1 AND id=$2`, [ws(), s.id]);
+    return;
+  }
   await post('event/track/', {
     event_source: 'web', event_source_id: ev.pixel_code,
     ...(ev.test_event_code ? { test_event_code: ev.test_event_code } : {}),
@@ -91,7 +122,7 @@ async function sendEvent(s) {
       properties: { currency: s.currency, value: s.amount },
     }],
   }, { token: decrypt(ev.token_enc), retries: 2 });
-  await q('UPDATE sales SET event_sent = true WHERE workspace_id=$1 AND id=$2', [ws(), s.id]);
+  await q(`UPDATE sales SET event_sent = true, event_status='sent', event_error=NULL, event_at=now() WHERE workspace_id=$1 AND id=$2`, [ws(), s.id]);
 }
 
 // Nome do produto no corpo do webhook (cada gateway manda de um jeito): chave direta ou objeto product/items/offer
@@ -114,4 +145,27 @@ export function unattributedReason(utm, outside) {
   if (!Object.keys(u).some((k) => k.startsWith('utm_'))) return 'no_utm';
   if (u.utm_source && !/tiktok|tt/i.test(u.utm_source)) return 'other_source';
   return 'no_id';
+}
+
+// Verificação de UTM: o link que cada modelo e lote manda ao TikTok leva o ID da campanha, do conjunto e do anúncio?
+// A atribuição lê o ID no fim de utm_campaign (campanha), utm_medium (conjunto) e utm_content (anúncio).
+const UTM_NEED = [['utm_campaign', '__CAMPAIGN_ID__', 'campanha'], ['utm_medium', '__AID__', 'conjunto'], ['utm_content', '__CID__', 'anúncio']];
+export function utmIssues(cfg, kind) {
+  const base = String(cfg?.ad?.landing_page_url || '').trim();
+  if (!base) return { status: KINDS[kind]?.catalog ? 'skip' : 'no_url', missing: [] };
+  if (cfg.ad?.utm !== false && !/__CID__/.test(base)) return { status: 'ok', missing: [], url: landingUrl(cfg) };
+  const url = landingUrl(cfg);
+  let params;
+  try { params = new URL(url).searchParams; } catch { return { status: 'bad_url', missing: UTM_NEED.map((x) => x[0]), url }; }
+  const missing = UTM_NEED.filter(([k, macro]) => !String(params.get(k) || '').includes(macro)).map((x) => x[0]);
+  return { status: missing.length ? (cfg.ad?.utm === false && missing.length === UTM_NEED.length ? 'off' : 'partial') : 'ok', missing, url };
+}
+export async function utmCheck() {
+  const pick = (x, kind) => { const r = utmIssues(x.config, x.kind); return { id: x.id, name: x.name, kind, type: x.kind, ...r }; };
+  const templates = (await all('SELECT id, name, kind, config FROM templates WHERE workspace_id=$1 ORDER BY id', [ws()])).map((x) => pick(x, 'template'));
+  // lotes que ainda podem estar no ar (não cancelados, dos últimos 90 dias)
+  const batches = (await all(`SELECT id, name, kind, config FROM batches WHERE workspace_id=$1 AND status <> 'canceled' AND created_at > now() - interval '90 days' ORDER BY id DESC LIMIT 200`, [ws()])).map((x) => pick(x, 'batch'));
+  const count = (l) => { const c = l.filter((x) => x.status !== 'skip'); return { total: c.length, ok: c.filter((x) => x.status === 'ok').length }; };
+  const all_ = [...templates, ...batches];
+  return { templates, batches, summary: { templates: count(templates), batches: count(batches), problems: all_.filter((x) => !['ok', 'skip'].includes(x.status)).length } };
 }

@@ -2,16 +2,15 @@
 // Carregado depois de app.js e app-ui.js; tudo no mesmo escopo global. Os ajudantes TPL_* também são usados em Subir em massa.
 
 /* ---------- Ajudantes compartilhados ---------- */
-// Países por nome. O TikTok usa o ID do GeoNames; o modelo continua salvando targeting.location_ids.
-const TPL_COUNTRIES = [
-  ['BR', 'Brasil', '3469034'], ['PT', 'Portugal', '2264397'], ['US', 'Estados Unidos', '6252001'], ['MX', 'México', '3996063'],
-  ['AR', 'Argentina', '3865483'], ['CO', 'Colômbia', '3686110'], ['CL', 'Chile', '3895114'], ['PE', 'Peru', '3932488'],
-  ['ES', 'Espanha', '2510769'], ['UY', 'Uruguai', '3439705'], ['PY', 'Paraguai', '3437598'], ['EC', 'Equador', '3658394'],
-  ['BO', 'Bolívia', '3923057'], ['CR', 'Costa Rica', '3624060'], ['PA', 'Panamá', '3703430'], ['GT', 'Guatemala', '3595528'],
-  ['DO', 'República Dominicana', '3508796'], ['CA', 'Canadá', '6251999'], ['GB', 'Reino Unido', '2635167'], ['FR', 'França', '3017382'],
-  ['DE', 'Alemanha', '2921044'], ['IT', 'Itália', '3175395'], ['AO', 'Angola', '3351879'], ['MZ', 'Moçambique', '1036973'],
-  ['JP', 'Japão', '1861060'], ['AU', 'Austrália', '2077456'],
-];
+// Países em que o TikTok entrega anúncios, servidos pelo backend (GET /api/targeting/regions) como [código, nome, ID GeoNames].
+// O modelo salva targeting.location_ids. Fica guardado no navegador para Subir em massa mostrar os nomes sem esperar.
+const TPL_REG_KEY = 'kardume-paises';
+let TPL_COUNTRIES = (() => { try { return JSON.parse(localStorage.getItem(TPL_REG_KEY)) || []; } catch { return []; } })();
+let tplRegionsP = null;
+const tplRegions = () => (tplRegionsP ||= fetch('/api/targeting/regions').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`erro ${r.status}`))))
+  .then((d) => { TPL_COUNTRIES = d.list.map((c) => [c.code, c.name, String(c.id)]); try { localStorage.setItem(TPL_REG_KEY, JSON.stringify(TPL_COUNTRIES)); } catch {} return TPL_COUNTRIES; })
+  .catch((e) => { tplRegionsP = null; if (TPL_COUNTRIES.length) return TPL_COUNTRIES; throw e; }));
+if (!TPL_COUNTRIES.length) tplRegions().catch(() => {});
 const tplCountry = (id) => TPL_COUNTRIES.find((c) => c[2] === String(id));
 const TPL_AGES = [['AGE_13_17', '13–17'], ['AGE_18_24', '18–24'], ['AGE_25_34', '25–34'], ['AGE_35_44', '35–44'], ['AGE_45_54', '45–54'], ['AGE_55_100', '55+']];
 const TPL_EVENTS = [['SHOPPING', 'Compra', 'cart'], ['ON_WEB_ORDER', 'Pedido feito', 'package'], ['INITIATE_ORDER', 'Início de checkout', 'card'], ['ON_WEB_CART', 'Adicionar ao carrinho', 'plus'], ['FORM', 'Cadastro', 'userplus'], ['LANDING_PAGE_VIEW', 'Visita à página', 'file']];
@@ -30,7 +29,10 @@ const tplAgeText = (ages = []) => {
   return contiguous ? (hi === '55+' ? `${lo}+ anos` : `${lo}–${hi} anos`) : idx.map((i) => TPL_AGES[i][1]).join(', ');
 };
 const tplCountriesText = (ids = []) => (ids.length ? ids : ['3469034']).map((id) => tplCountry(id)?.[0] || `ID ${id}`).join(', ');
-const tplAudience = (cfg) => `${tplCountriesText(cfg?.targeting?.location_ids)} · ${tplAgeText(cfg?.targeting?.age_groups)} · ${TPL_GENDER[cfg?.targeting?.gender || 'GENDER_UNLIMITED']}`;
+// Quantos critérios de público avançado o modelo usa (idiomas, interesses, comportamentos, sistema, públicos)
+const tplAdvCount = (t = {}) => (t.languages?.length || 0) + (t.interest_category_ids?.length || 0) + (t.actions || []).reduce((n, a) => n + (a.action_category_ids?.length || 0), 0)
+  + (t.operating_systems?.length === 1 ? 1 : 0) + (t.audience_names?.length || 0) + (t.excluded_audience_names?.length || 0) + (t.audience_ids?.length || 0) + (t.excluded_audience_ids?.length || 0);
+const tplAudience = (cfg) => { const n = tplAdvCount(cfg?.targeting); return `${tplCountriesText(cfg?.targeting?.location_ids)} · ${tplAgeText(cfg?.targeting?.age_groups)} · ${TPL_GENDER[cfg?.targeting?.gender || 'GENDER_UNLIMITED']}${n ? ` · +${n} critério${n === 1 ? '' : 's'}` : ''}`; };
 const tplEvent = (k) => TPL_EVENTS.find(([x]) => x === (k || 'SHOPPING'))?.[1] || k;
 const tplHost = (u) => { try { const x = new URL(u); return (x.host + x.pathname).replace(/\/$/, ''); } catch { return u || ''; } };
 // Regras de nome iguais às do servidor (bulk.js: slug, pad; util.js: fillName)
@@ -51,12 +53,12 @@ function tplNames(cfg, { product, lote = 7, conta = 'Conta01', contaId = '700000
 const TPL_VIEW = 'kardume-modelos-vista';
 ROUTES.modelos = async (arg) => {
   if (arg) {
-    const [list, cats, batches] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs'), api('GET', '/api/batches').catch(() => [])]);
+    const [list, cats, batches] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs'), api('GET', '/api/batches').catch(() => []), tplRegions().catch(() => [])]);
     const t = arg === 'novo' ? null : list.find((x) => String(x.id) === arg);
     if (arg !== 'novo' && !t) { view().innerHTML = `<div class="card">${emptyState('modelos', 'Modelo não encontrado', 'Ele pode ter sido excluído.', `<a class="btn" href="#modelos">${ic('back')}Voltar para Modelos</a>`)}</div>`; return; }
     return editTemplate(t, { cats, nextLote: (batches[0]?.id || 0) + 1 });
   }
-  const [list, cats] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs').catch(() => ({ catalogs: [] }))]);
+  const [list, cats] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs').catch(() => ({ catalogs: [] })), tplRegions().catch(() => [])]);
   const st = ROUTES.modelos.st ||= { q: '', f: 'all', sort: 'used', vw: localStorage.getItem(TPL_VIEW) || 'cards' };
   const catName = (id) => cats.catalogs.find((k) => k.catalog_id === id);
   const head = `<div class="head"><div class="eyebrow">${ic('modelos')}Anúncios</div><h1>Modelos</h1>${list.length ? `<span class="tpl-count mono">${list.length} modelo${list.length === 1 ? '' : 's'}</span>` : ''}${tip('Um modelo guarda tipo de campanha, orçamento, público, textos e link. Em Subir em massa você só escolhe as contas e os vídeos.')}
@@ -146,6 +148,22 @@ const varLabel = (lvl, k) => [...NAME_VARS[lvl], ...NAME_VARS.campaign, ...NAME_
 const parseName = (p) => { const out = []; String(p || '').replace(/\{(\w+)\}|([^{}]+|[{}])/g, (m, v, t) => { out.push(v ? { v } : { t }); return m; }); return out; };
 const joinName = (parts) => parts.map((x) => (x.v ? `{${x.v}}` : x.t)).join('');
 
+// Lista de escolha com busca e fichas (idiomas, interesses, comportamentos); o conteúdo é desenhado em drawPick
+const tplPicker = (k, ph) => `<div class="tpl-ctry tpl-pick" data-pick="${k}"><div class="tpl-ctry-top"><span id="pkC-${k}"></span><label class="tpl-ctry-q">${ic('search')}<input data-pq="${k}" placeholder="${ph}" aria-label="${ph}"></label></div><div class="tpl-ctry-list tpl-pick-list" id="pkL-${k}"></div></div>`;
+// Verificação de UTM do link (mesma regra de GET /api/utm-check): a atribuição lê o ID no fim de utm_campaign, utm_medium e utm_content.
+const TPL_UTM_NEED = [['utm_campaign', '__CAMPAIGN_ID__', 'campanha'], ['utm_medium', '__AID__', 'conjunto'], ['utm_content', '__CID__', 'anúncio']];
+function tplUtmIssues(cfg, kind) {
+  const base = String(cfg?.ad?.landing_page_url || '').trim();
+  if (!base) return { status: tplKind(kind).catalog ? 'skip' : 'no_url', missing: [] };
+  if (cfg.ad?.utm !== false && !/__CID__/.test(base)) return { status: 'ok', missing: [] };
+  let params; try { params = new URL(base).searchParams; } catch { return { status: 'bad_url', missing: TPL_UTM_NEED.map((x) => x[0]) }; }
+  const missing = TPL_UTM_NEED.filter(([k, m]) => !String(params.get(k) || '').includes(m)).map((x) => x[0]);
+  return { status: missing.length ? (cfg.ad?.utm === false && missing.length === TPL_UTM_NEED.length ? 'off' : 'partial') : 'ok', missing };
+}
+const TPL_VERBS = [['WATCHED_TO_END', 'assistiram até o fim'], ['LIKED', 'curtiram'], ['COMMENTED', 'comentaram'], ['SHARED', 'compartilharam']];
+const TPL_SCENE = { VIDEO_RELATED: 'Vídeos', CREATOR_RELATED: 'Criadores', HASHTAG_RELATED: 'Hashtags' };
+const TPL_AUD_TYPE = (a) => (a.lookalike ? 'Semelhante' : /file|arquivo/i.test(a.type) ? 'Lista de clientes' : /web|site|pixel/i.test(a.type) ? 'Visitantes do site' : /engag|envolv/i.test(a.type) ? 'Envolvimento' : 'Personalizado');
+
 async function editTemplate(t, { cats, nextLote }) {
   const qsKind = new URLSearchParams(location.hash.split('?')[1] || '').get('tipo');
   const c0 = structuredClone(t?.config || {});
@@ -160,6 +178,8 @@ async function editTemplate(t, { cats, nextLote }) {
   C.pixel = { mode: 'first', name: '', ...(C.pixel || {}) };
   C.targeting = { location_ids: ['3469034'], gender: 'GENDER_UNLIMITED', age_groups: [], ...(C.targeting || {}) };
   if (!C.targeting.location_ids?.length) C.targeting.location_ids = ['3469034'];
+  C.targeting.languages ||= []; C.targeting.interest_category_ids ||= []; C.targeting.actions ||= [];
+  C.targeting.audience_names ||= []; C.targeting.excluded_audience_names ||= [];
   C.placements ??= 'auto';
   C.identity = { display_name: '', ...(C.identity || {}) };
   C.ad = { call_to_action: 'SHOP_NOW', landing_page_url: '', utm: true, texts: [], ...(C.ad || {}) };
@@ -167,7 +187,15 @@ async function editTemplate(t, { cats, nextLote }) {
   C.catalog = { catalog_id: '', bc_id: '', product_set_id: '', ...(C.catalog || {}) };
   C.extra ||= {};
   const linked = cats.catalogs.filter((k) => k.bc_id);
-  const ui = { lvl: 'campaign', sep: '_', extraTxt: Object.fromEntries(['campaign', 'adgroup', 'ad', 'creative'].map((l) => [l, C.extra[l] ? JSON.stringify(C.extra[l], null, 2) : ''])), xl: 'campaign', calc: 10, showUrl: false, cq: '' };
+  const ui = { lvl: 'campaign', sep: '_', extraTxt: Object.fromEntries(['campaign', 'adgroup', 'ad', 'creative'].map((l) => [l, C.extra[l] ? JSON.stringify(C.extra[l], null, 2) : ''])), xl: 'campaign', calc: 10, showUrl: false, cq: '', pq: {}, aq: '' };
+  // Público avançado: listas do TikTok carregadas depois da primeira pintura
+  const OPT = { source: 'loading', languages: [], interests: [], actions: [], os_versions: { ANDROID: [], IOS: [] } };
+  let AUD = null; // { accounts, list } ou { error }
+  let utmSaved = null; // resultado do servidor para o modelo salvo (vale enquanto o link e a chave não mudarem)
+  const act0 = C.targeting.actions.find((a) => a.action_scene === 'VIDEO_RELATED') || C.targeting.actions[0];
+  ui.actPer = Number(act0?.action_period) || 15;
+  ui.actVerbs = act0?.action_scene === 'VIDEO_RELATED' && act0.video_user_actions?.length ? [...act0.video_user_actions] : TPL_VERBS.map(([k]) => k);
+  const sceneOf = new Map(C.targeting.actions.flatMap((a) => (a.action_category_ids || []).map((i) => [String(i), a.action_scene])));
   const snapshot = () => JSON.stringify({ n: S.name, k: S.kind, c: collect() });
   const kindCard = (k) => { const m = tplKind(k), off = m.catalog && !linked.length;
     return `<button type="button" class="opt-card tpl-kind${S.kind === k ? ' on' : ''}" data-kind="${k}"${off ? ' disabled title="Ligue um catálogo ao TikTok em Catálogos"' : ''}>
@@ -225,8 +253,16 @@ async function editTemplate(t, { cats, nextLote }) {
       <div class="tpl-agebar" id="agebar">${TPL_AGES.map(() => '<i></i>').join('')}</div></div>
     <div class="tpl-2">
       <div class="fld"><label>Gênero</label>${seg('gender', Object.entries(TPL_GENDER), C.targeting.gender)}</div>
-      <div class="fld"><label>&nbsp;</label><div class="tpl-adv-seg">${ic('sliders')}<span>Segmentação avançada</span><span class="pill">${C.targeting.languages?.length || C.targeting.interest_category_ids?.length || C.targeting.audience_ids?.length ? 'definida no avançado' : 'Em breve'}</span>${tip('Idiomas, interesses e públicos salvos. Por enquanto, dá para enviar esses campos em Ajustes avançados.')}</div></div>
+      <div class="fld"><label>Sistema do celular${tip('Mostra os anúncios só para quem usa Android ou iPhone. Dá para pedir uma versão mínima do sistema.')}</label><div class="tpl-os">${seg('os', [['all', 'Todos'], ['ANDROID', 'Android'], ['IOS', 'iOS']], C.targeting.operating_systems?.length === 1 ? C.targeting.operating_systems[0] : 'all')}<select id="osmin" aria-label="Versão mínima do sistema"></select></div></div>
     </div>
+    <details class="tpl-advp" id="advP"${tplAdvCount(C.targeting) ? ' open' : ''}><summary><span class="tpl-advp-i">${ic('sliders')}</span><b>Público avançado</b><span class="pill" id="advN"></span>${tip('Idiomas, interesses, comportamentos e públicos da conta. Sem nada marcado, o TikTok não filtra por esses critérios.')}<span class="faint small push" id="advSrc"></span>${ic('down')}</summary>
+      <div class="tpl-advp-b">
+        <div class="fld"><label>Idiomas${tip('Idioma do aplicativo TikTok da pessoa.')}</label>${tplPicker('lang', 'Buscar idioma')}</div>
+        <div class="fld"><label>Interesses${tip('Categorias de interesse do TikTok, calculadas pelo que a pessoa assiste e com que interage a longo prazo.')}</label>${tplPicker('int', 'Buscar interesse')}</div>
+        <div class="fld"><label>Comportamentos${tip('Quem interagiu recentemente com vídeos ou criadores desses assuntos. Vale para os últimos 7 ou 15 dias.')}</label>${tplPicker('act', 'Buscar comportamento')}
+          <div class="tpl-act-o" id="actOpts"><span class="muted small">Nos últimos</span>${seg('actper', [['7', '7 dias'], ['15', '15 dias']], String(ui.actPer))}<span class="tpl-vsep"></span><span class="muted small">Com vídeos, quem</span><div class="pchips" id="actVerbs"></div></div></div>
+        <div class="fld"><label>Públicos personalizados e semelhantes${tip('Os públicos são de cada conta. O modelo guarda o nome e, em cada conta, usa o público com esse nome. Conta sem o público incluído dá erro no lote; exclusão que falta é ignorada.')}</label><div id="audBox" class="tpl-aud"></div></div>
+      </div></details>
     <div class="fld"><label>Onde aparece</label><div class="tpl-2">
       <button type="button" class="opt-card" data-place="auto">${ic('sparkles')}<span><b>Automático</b><small>TikTok e apps parceiros</small></span><span class="radio"></span></button>
       <button type="button" class="opt-card" data-place="tiktok">${ic('phone')}<span><b>Só TikTok</b><small>Feed Para Você</small></span><span class="radio"></span></button></div></div>
@@ -238,7 +274,7 @@ async function editTemplate(t, { cats, nextLote }) {
       <div class="fld"><label>Link de destino${tip('A página que abre ao tocar no anúncio.')}</label><label class="tpl-ico-in">${ic('globe')}<input id="url" type="url" inputmode="url" value="${esc(C.ad.landing_page_url || '')}" aria-label="Link de destino"><span id="urlOk"></span></label></div>
     </div>
     <div class="tpl-utm"><div class="tpl-utm-h">${toggle('utm', C.ad.utm !== false, '<b>Rastrear vendas por anúncio</b>')}${tip('Acrescenta ao link os parâmetros com nome e ID da campanha, do conjunto e do anúncio. É assim que o Kardume liga cada venda ao anúncio certo.')}<button type="button" class="btn sm ghost" id="showUrl">${ic('eye')}Ver link final</button></div>
-      <div class="tpl-utm-chips" id="utmChips"><span><em>Origem</em>tiktok</span><span><em>Campanha</em>nome + ID</span><span><em>Conjunto</em>nome + ID</span><span><em>Anúncio</em>nome + ID</span></div><div class="tpl-final mono" id="finalUrl" hidden></div></div>
+      <div class="tpl-utm-chips" id="utmChips"><span><em>Origem</em>tiktok</span><span><em>Campanha</em>nome + ID</span><span><em>Conjunto</em>nome + ID</span><span><em>Anúncio</em>nome + ID</span></div><div class="tpl-final mono" id="finalUrl" hidden></div><div id="utmWarn" class="tpl-utmw" hidden></div></div>
     <div class="fld"><label>Botão do anúncio</label><div class="pchips" id="cta">${TPL_CTAS.map(([k, l]) => `<button type="button" class="pchip" data-cta="${k}">${l}</button>`).join('')}</div></div>
     <div class="fld"><label>Textos do anúncio${tip('No controle manual cada anúncio usa um texto, em rodízio. No Smart+ automático o TikTok combina todos com os vídeos.')}<span class="opt tpl-lim">até 100 caracteres cada</span></label><div id="texts" class="tpl-texts"></div>
       <button type="button" class="tpl-addtxt" id="addTxt">${ic('plus')}Adicionar texto</button></div>
@@ -331,8 +367,100 @@ async function editTemplate(t, { cats, nextLote }) {
     const ids = C.targeting.location_ids;
     x('ctryChips').innerHTML = ids.map((id) => { const c = tplCountry(id); return `<span class="tpl-cc"><b class="mono">${c ? c[0] : 'ID'}</b>${esc(c ? c[1] : id)}<button type="button" data-cdel="${esc(id)}" aria-label="Remover ${esc(c ? c[1] : id)}">${ic('x')}</button></span>`; }).join('');
     const q = fold(ui.cq);
-    const list = TPL_COUNTRIES.filter((c) => !q || fold(`${c[1]} ${c[0]}`).includes(q));
-    x('ctryList').innerHTML = list.slice(0, q ? 40 : 8).map(([iso, n, id]) => `<button type="button" class="tpl-ci${ids.includes(id) ? ' on' : ''}" data-cid="${id}"><span class="tpl-ck"></span><span class="mono faint">${iso}</span>${esc(n)}</button>`).join('') || '<span class="faint small" style="padding:8px">Nenhum país com esse nome</span>';
+    const TOP = ['BR', 'PT', 'US', 'MX', 'AR', 'CO', 'CL', 'ES'];
+    const list = q ? TPL_COUNTRIES.filter((c) => fold(`${c[1]} ${c[0]}`).includes(q)) : TOP.map((k) => TPL_COUNTRIES.find((c) => c[0] === k)).filter(Boolean);
+    if (!TPL_COUNTRIES.length) { x('ctryList').innerHTML = '<span class="faint small tpl-pk-msg"><span class="spin"></span>Carregando países</span>'; return; }
+    x('ctryList').innerHTML = list.slice(0, q ? 60 : 8).map(([iso, n, id]) => `<button type="button" class="tpl-ci${ids.includes(id) ? ' on' : ''}" data-cid="${id}"><span class="tpl-ck"></span><span class="mono faint">${iso}</span>${esc(n)}</button>`).join('') || '<span class="faint small" style="padding:8px">Nenhum país com esse nome</span>';
+  };
+  /* ---- público avançado ---- */
+  const actIds = () => C.targeting.actions.flatMap((a) => (a.action_category_ids || []).map(String));
+  const setActs = (ids) => {
+    const by = {};
+    for (const i of ids) { const sc = OPT.actions.find((a) => a.id === i)?.scene || sceneOf.get(i) || 'VIDEO_RELATED'; sceneOf.set(i, sc); (by[sc] ||= []).push(i); }
+    C.targeting.actions = Object.entries(by).map(([sc, list]) => ({ action_scene: sc, action_period: ui.actPer, video_user_actions: sc === 'CREATOR_RELATED' ? ['FOLLOWING', 'VIEW_HOMEPAGE'] : [...ui.actVerbs], action_category_ids: list }));
+  };
+  // Árvore em ordem: cada categoria seguida das filhas, com o caminho como subtítulo
+  const treeItems = (list, sub = () => '') => {
+    const kids = new Map(), byId = new Map(list.map((c) => [c.id, c])), out = [];
+    for (const c of list) if (c.parent && byId.has(c.parent)) { if (!kids.has(c.parent)) kids.set(c.parent, []); kids.get(c.parent).push(c); }
+    const walk = (c, path) => { out.push({ id: c.id, name: c.name, sub: [sub(c), ...path].filter(Boolean).join(' · ') }); for (const k of kids.get(c.id) || []) walk(k, [...path, c.name]); };
+    for (const c of list) if (!c.parent || !byId.has(c.parent)) walk(c, []);
+    return out;
+  };
+  const PK = {
+    lang: { items: () => OPT.languages.map((l) => ({ id: l.code, name: l.name, tag: l.code })), sel: () => C.targeting.languages, set: (v) => { C.targeting.languages = v; } },
+    int: { items: () => treeItems(OPT.interests), sel: () => C.targeting.interest_category_ids.map(String), set: (v) => { C.targeting.interest_category_ids = v; } },
+    act: { items: () => treeItems(OPT.actions.filter((a) => a.scene !== 'HASHTAG_RELATED'), (c) => (c.parent ? '' : TPL_SCENE[c.scene] || '')), sel: actIds, set: setActs },
+  };
+  const pkCache = {};
+  const drawPick = (k) => {
+    const P = PK[k], sel = P.sel(), items = (pkCache[k] ||= P.items()), byId = new Map(items.map((i) => [i.id, i]));
+    x(`pkC-${k}`).innerHTML = sel.map((id) => { const it = byId.get(id), nm = it ? it.name : OPT.source === 'loading' ? '…' : `ID ${id}`;
+      return `<span class="tpl-cc">${it?.tag ? `<b class="mono">${esc(it.tag)}</b>` : ''}${esc(nm)}<button type="button" data-pk="${k}" data-pkdel="${esc(id)}" aria-label="Remover ${esc(nm)}">${ic('x')}</button></span>`; }).join('');
+    const box = x(`pkL-${k}`);
+    if (OPT.source === 'loading') { box.innerHTML = '<span class="faint small tpl-pk-msg"><span class="spin"></span>Carregando opções do TikTok</span>'; return; }
+    if (!items.length) {
+      box.innerHTML = OPT.source === 'none' ? `<span class="faint small tpl-pk-msg">Conecte uma conta do TikTok para ver as opções. <a href="#conexoes">Ir para Conexões</a></span>`
+        : `<span class="faint small tpl-pk-msg">O TikTok não devolveu esta lista agora.<button type="button" class="btn sm ghost" data-optretry="1">${ic('refresh')}Tentar de novo</button></span>`;
+      return;
+    }
+    const q = fold(ui.pq[k] || '');
+    const list = q ? items.filter((i) => fold(`${i.name} ${i.sub || ''} ${i.tag || ''}`).includes(q)) : items;
+    box.innerHTML = list.slice(0, 400).map((i) => `<button type="button" class="tpl-ci${sel.includes(i.id) ? ' on' : ''}" data-pk="${k}" data-pid="${esc(i.id)}"><span class="tpl-ck"></span>${i.tag ? `<span class="mono faint">${esc(i.tag)}</span>` : ''}<span class="tpl-ci-t">${hilite(i.name, ui.pq[k])}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</span></button>`).join('')
+      || '<span class="faint small tpl-pk-msg">Nada com esse nome</span>';
+  };
+  const drawActOpts = () => {
+    x('actOpts').hidden = !C.targeting.actions.length;
+    x('actVerbs').innerHTML = TPL_VERBS.map(([k, l]) => `<button type="button" class="pchip${ui.actVerbs.includes(k) ? ' on' : ''}" data-verb="${k}">${l}</button>`).join('');
+  };
+  const drawOs = () => {
+    const os = C.targeting.operating_systems?.length === 1 ? C.targeting.operating_systems[0] : '';
+    const sel = x('osmin'), key = os === 'IOS' ? 'min_ios_version' : 'min_android_version', vs = OPT.os_versions?.[os] || [];
+    sel.hidden = !os || !vs.length;
+    sel.innerHTML = `<option value="">Qualquer versão</option>${vs.map((v) => `<option value="${esc(v.version)}"${C.targeting[key] === v.version ? ' selected' : ''}>${esc(os === 'IOS' ? 'iOS' : 'Android')} ${esc(v.version)} ou mais novo</option>`).join('')}`;
+  };
+  const audMode = (nm) => { const f = (l) => l.some((v) => v.toLowerCase() === nm.toLowerCase()); return f(C.targeting.audience_names) ? 'inc' : f(C.targeting.excluded_audience_names) ? 'exc' : 'off'; };
+  const drawAud = () => {
+    const box = x('audBox');
+    if (!AUD) { box.innerHTML = '<span class="faint small tpl-pk-msg"><span class="spin"></span>Lendo os públicos das contas</span>'; return; }
+    if (AUD.error) { box.innerHTML = `<span class="faint small tpl-pk-msg">Não deu para ler os públicos agora.<button type="button" class="btn sm ghost" data-audretry="1">${ic('refresh')}Tentar de novo</button></span>`; return; }
+    const n = AUD.accounts.length, rows = [...AUD.list];
+    for (const nm of [...C.targeting.audience_names, ...C.targeting.excluded_audience_names]) if (!rows.some((r) => r.name.toLowerCase() === nm.toLowerCase())) rows.push({ name: nm, accounts: [], gone: true });
+    if (!n && !rows.length) { box.innerHTML = '<span class="faint small tpl-pk-msg">Conecte uma conta do TikTok para usar os públicos dela. <a href="#conexoes">Ir para Conexões</a></span>'; return; }
+    if (!rows.length) { box.innerHTML = '<span class="faint small tpl-pk-msg">Nenhum público nas contas conectadas. Crie no Gerenciador de Anúncios do TikTok e volte aqui.</span>'; return; }
+    const q = fold(ui.aq), vis = rows.filter((r) => !q || fold(r.name).includes(q));
+    const head = rows.length > 6 ? `<label class="tpl-ctry-q tpl-aud-q">${ic('search')}<input id="audQ" value="${esc(ui.aq)}" placeholder="Buscar público" aria-label="Buscar público"></label>` : '';
+    box.innerHTML = head + `<div class="tpl-aud-l">${vis.map((r) => {
+      const m = audMode(r.name), miss = AUD.accounts.filter((a) => !r.accounts.includes(a.advertiser_id));
+      const cov = r.gone ? pill('err', 'em nenhuma conta') : !miss.length ? pill('ok', n === 1 ? 'na conta' : `nas ${n} contas`)
+        : `<span class="tpl-aud-cov">${pill('warn', `em ${r.accounts.length} de ${n} contas`)}${tip(`Falta em: ${miss.map((a) => a.name).join(', ')}`)}</span>`;
+      return `<div class="tpl-aud-r${m !== 'off' ? ` on ${m}` : ''}"><span class="tpl-aud-i">${ic(r.lookalike ? 'users' : 'userplus')}</span>
+        <div class="tpl-aud-n"><b>${hilite(r.name, ui.aq)}</b><small>${r.gone ? 'Não existe mais nas contas' : `${TPL_AUD_TYPE(r)}${r.size ? ` · ~${num(r.size)} pessoas` : ''}`}</small></div>${cov}
+        <div class="seg tpl-aud-m" role="radiogroup" aria-label="${esc(r.name)}">${[['off', 'Não usar'], ['inc', 'Incluir'], ['exc', 'Excluir']].map(([v, l]) => `<button type="button" role="radio" data-aud="${esc(r.name)}" data-v="${v}" aria-checked="${m === v}"${m === v ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>`;
+    }).join('') || '<span class="faint small tpl-pk-msg">Nenhum público com esse nome</span>'}</div>`;
+  };
+  const drawAdv = () => {
+    const n = tplAdvCount(C.targeting);
+    x('advN').textContent = n ? `${n} critério${n === 1 ? '' : 's'}` : 'Nenhum critério';
+    x('advN').className = `pill${n ? ' info' : ''}`;
+    x('advSrc').textContent = OPT.source === 'tiktok' ? 'Opções do TikTok' : '';
+  };
+  const loadOptions = () => {
+    OPT.source = 'loading'; for (const k of Object.keys(pkCache)) delete pkCache[k];
+    ['lang', 'int', 'act'].forEach(drawPick);
+    return api('GET', '/api/targeting/options').then((o) => { Object.assign(OPT, o); }).catch(() => { OPT.source = 'erro'; })
+      .then(() => { if (!x('advP')) return; for (const k of Object.keys(pkCache)) delete pkCache[k]; setActs(actIds()); ['lang', 'int', 'act'].forEach(drawPick); drawOs(); drawAdv(); });
+  };
+  const loadAud = () => { AUD = null; drawAud(); return api('GET', '/api/targeting/audiences').then((a) => { AUD = a; }).catch((e) => { AUD = { error: e.message }; }).then(() => { if (x('audBox')) drawAud(); }); };
+  const drawUtm = () => {
+    const cfg = collect(), box = x('utmWarn');
+    const same = t && utmSaved && cfg.ad.landing_page_url === (t.config?.ad?.landing_page_url || '') && cfg.ad.utm === (t.config?.ad?.utm !== false);
+    const r = same ? utmSaved : tplUtmIssues(cfg, S.kind);
+    const lbl = (k) => TPL_UTM_NEED.find((q) => q[0] === k)?.[2] || k;
+    let html = '';
+    if (r.status === 'partial') html = `${pill('warn', 'UTM incompleta')}<span>O link não leva o ID ${r.missing.map((k) => `do ${lbl(k)}`).join(', ').replace(/, ([^,]*)$/, ' e $1')}${tip(`Faltam: ${r.missing.join(', ')}. Sem esses IDs as vendas não ficam ligadas ao anúncio certo. Ligue "Rastrear vendas por anúncio" e tire os parâmetros manuais do link.`)}</span>`;
+    else if (r.status === 'off') html = `${pill('warn', 'Sem rastreamento')}<span>As vendas destes anúncios não vão aparecer por campanha.</span><button type="button" class="btn sm" data-utmon="1">Ligar rastreamento</button>`;
+    box.innerHTML = html; box.hidden = !html;
   };
   const drawAges = () => {
     const a = C.targeting.age_groups;
@@ -383,6 +511,7 @@ async function editTemplate(t, { cats, nextLote }) {
     x('urlOk').innerHTML = validUrl(cfg.ad.landing_page_url) ? `<span class="tpl-urlok">${ic('tick')}</span>` : '';
     x('finalUrl').textContent = cfg.ad.landing_page_url ? (cfg.ad.utm && !/__CID__/.test(cfg.ad.landing_page_url) ? cfg.ad.landing_page_url + (cfg.ad.landing_page_url.includes('?') ? '&' : '?') + STATUS.defaultUtm : cfg.ad.landing_page_url) : 'Informe o link de destino.';
     x('utmChips').classList.toggle('off', !cfg.ad.utm);
+    drawUtm();
     x('prodSlug').textContent = tplSlug(cfg.product) || '';
     x('prodSlug').hidden = !tplSlug(cfg.product);
     x('xcount').textContent = `${Object.values(cfg.extra).reduce((s, o) => s + Object.keys(o).length, 0)} campos extras`;
@@ -401,11 +530,16 @@ async function editTemplate(t, { cats, nextLote }) {
   /* ---- primeira pintura ---- */
   ui.psSet = !!C.catalog.product_set_id;
   drawNames(); whenBox('start'); whenBox('end'); drawCountries(); drawAges(); drawPlace(); drawTexts(); drawCatalog();
+  ['lang', 'int', 'act'].forEach(drawPick); drawActOpts(); drawOs(); drawAud(); drawAdv();
   $$('[data-cta]').forEach((b) => b.classList.toggle('on', b.dataset.cta === C.ad.call_to_action));
   x('bidBox').hidden = C.bid.type !== 'BID_TYPE_CUSTOM'; x('pxBox').hidden = C.pixel.mode !== 'name';
   x('xtxt').value = ui.extraTxt.campaign;
   const base = JSON.stringify({ n: S.name, k: S.kind, c: collect() });
   refresh();
+  // listas do TikTok depois da primeira pintura (a tela não espera por elas)
+  loadOptions(); loadAud();
+  if (t) api('GET', '/api/utm-check').then((r) => { utmSaved = (r.templates || []).find((q) => String(q.id) === String(t.id)) || null; if (x('utmWarn')) drawUtm(); }).catch(() => {});
+  if (!TPL_COUNTRIES.length || !tplRegionsP) tplRegions().then(() => { if (x('ctry')) drawCountries(); }).catch(() => {});
 
   /* ---- eventos ---- */
   const root = $('.tpl-form');
@@ -419,6 +553,8 @@ async function editTemplate(t, { cats, nextLote }) {
       if (el.dataset.t === 'end') { if (!el.value) return; parts.push({ t: el.value }); C.naming[ui.lvl] = joinName(parts); drawNames(); const last = $$('.tok-t:not(.tok-end)').at(-1); last?.focus(); last?.setSelectionRange(99, 99); return; }
       parts[Number(el.dataset.t)].t = el.value; C.naming[ui.lvl] = joinName(parts); drawPreview();
     } else if (el.id === 'ctryQ') { ui.cq = el.value; drawCountries(); return; }
+    else if (el.dataset.pq) { ui.pq[el.dataset.pq] = el.value; drawPick(el.dataset.pq); return; }
+    else if (el.id === 'audQ') { ui.aq = el.value; const pos = el.selectionStart; drawAud(); const n = x('audQ'); n?.focus(); n?.setSelectionRange(pos, pos); return; }
     else if (el.id === 'xtxt') ui.extraTxt[ui.xl] = el.value;
     refresh();
   });
@@ -430,6 +566,15 @@ async function editTemplate(t, { cats, nextLote }) {
     else if (el.id === 'bid') { C.bid.type = segValue(el); x('bidBox').hidden = C.bid.type !== 'BID_TYPE_CUSTOM'; }
     else if (el.id === 'pxmode') { C.pixel.mode = segValue(el); x('pxBox').hidden = C.pixel.mode !== 'name'; if (C.pixel.mode === 'name') x('pxname').focus(); }
     else if (el.id === 'gender') C.targeting.gender = segValue(el);
+    else if (el.id === 'os') { const v = segValue(el); C.targeting.operating_systems = v === 'all' ? [] : [v]; delete C.targeting.min_android_version; delete C.targeting.min_ios_version; drawOs(); }
+    else if (el.id === 'osmin') { const k = C.targeting.operating_systems[0] === 'IOS' ? 'min_ios_version' : 'min_android_version'; if (el.value) C.targeting[k] = el.value; else delete C.targeting[k]; }
+    else if (el.id === 'actper') { ui.actPer = Number(segValue(el)); setActs(actIds()); }
+    else if (el.classList.contains('tpl-aud-m')) {
+      const b = el.querySelector('.on'), nm = b.dataset.aud, v = b.dataset.v, low = nm.toLowerCase(), drop = (l) => l.filter((q) => q.toLowerCase() !== low);
+      C.targeting.audience_names = drop(C.targeting.audience_names); C.targeting.excluded_audience_names = drop(C.targeting.excluded_audience_names);
+      if (v === 'inc') C.targeting.audience_names.push(nm); else if (v === 'exc') C.targeting.excluded_audience_names.push(nm);
+      drawAud(); drawAdv();
+    }
     else if (el.id === 'xl') { ui.xl = segValue(el); x('xtxt').value = ui.extraTxt[ui.xl]; }
     else if (el.id === 'psmode') { ui.psSet = segValue(el) === 'set'; if (!ui.psSet) C.catalog.product_set_id = ''; drawCatalog(); }
     else if (el.id === 'pset') C.catalog.product_set_id = el.value;
@@ -452,6 +597,15 @@ async function editTemplate(t, { cats, nextLote }) {
     else if (d.wdef || d.wopen) { const k = d.wdef || d.wopen; if (d.wdef) return; x(`${k}Box`).dataset.open = 1; whenBox(k); $(`#${k}Box input[type=date]`).focus(); try { $(`#${k}Box input[type=date]`).showPicker(); } catch {} return; }
     else if (d.wclear) { C.schedule[d.wclear] = ''; delete x(`${d.wclear}Box`).dataset.open; whenBox(d.wclear); }
     else if (d.cid) { const ids = C.targeting.location_ids; const i = ids.indexOf(d.cid); if (i >= 0) { if (ids.length > 1) ids.splice(i, 1); else return toast('Deixe ao menos um país'); } else ids.push(d.cid); drawCountries(); }
+    else if (d.pk && (d.pid || d.pkdel)) {
+      const P = PK[d.pk], cur = [...P.sel()], id = d.pid || d.pkdel, i = cur.indexOf(id);
+      if (i >= 0) cur.splice(i, 1); else if (d.pid) cur.push(id);
+      P.set(cur); drawPick(d.pk); if (d.pk === 'act') drawActOpts(); drawAdv();
+    }
+    else if (d.verb) { const v = ui.actVerbs, i = v.indexOf(d.verb); if (i >= 0) { if (v.length === 1) return toast('Deixe ao menos uma ação'); v.splice(i, 1); } else v.push(d.verb); setActs(actIds()); drawActOpts(); }
+    else if (d.optretry) { loadOptions(); return; }
+    else if (d.utmon) { x('utm').checked = true; }
+    else if (d.audretry) { loadAud(); return; }
     else if (d.cdel) { const ids = C.targeting.location_ids; if (ids.length === 1) return toast('Deixe ao menos um país'); ids.splice(ids.indexOf(d.cdel), 1); drawCountries(); }
     else if (d.age) { const a = C.targeting.age_groups; if (d.age === 'all') a.length = 0; else { const i = a.indexOf(d.age); i >= 0 ? a.splice(i, 1) : a.push(d.age); a.sort((p, q) => TPL_AGES.findIndex(([k]) => k === p) - TPL_AGES.findIndex(([k]) => k === q)); if (a.length === TPL_AGES.length) a.length = 0; } drawAges(); }
     else if (d.place) { C.placements = d.place === 'tiktok' ? ['PLACEMENT_TIKTOK'] : 'auto'; drawPlace(); }

@@ -190,7 +190,9 @@ const MD_STEPS = ['Ler', 'Tratar', 'Enviar', 'Pronto'];
 ROUTES.midia = async () => {
   const st = ROUTES.midia.st ||= { kind: '', q: '', shape: '', sort: 'new', grid: true, min: false };
   const queue = ROUTES.midia.queue ||= [];
-  const r = await api('GET', `/api/media?${st.kind ? `kind=${st.kind}&` : ''}q=${encodeURIComponent(st.q)}`);
+  // ordem e formato saem do servidor (biblioteca grande): 200 por página, "Carregar mais" busca o resto
+  const mdQs = (off = 0) => `/api/media?${st.kind ? `kind=${st.kind}&` : ''}q=${encodeURIComponent(st.q)}&sort=${st.sort}${st.shape ? `&shape=${st.shape}` : ''}&limit=200&offset=${off}`;
+  const r = await api('GET', mdQs());
   const bk = r.by_kind || { image: { n: 0, bytes: 0 }, video: { n: 0, bytes: 0 } };
   const unlimited = r.quota_bytes >= 1e15 || !r.quota_bytes;
   const scale = unlimited ? Math.max(1, r.used_bytes) : r.quota_bytes;
@@ -211,7 +213,7 @@ ROUTES.midia = async () => {
   ${totalN ? `<div class="toolbar md-tb">${seg('mdK', [['', `Tudo <small>${totalN}</small>`], ['image', `Fotos <small>${bk.image.n}</small>`], ['video', `Vídeos <small>${bk.video.n}</small>`]], st.kind)}
     <div class="md-shapes" role="group" aria-label="Formato">${[['vertical', 'Vertical'], ['square', 'Quadrada'], ['horizontal', 'Horizontal']].map(([k, l]) => `<button class="${st.shape === k ? 'on' : ''}" data-shape="${k}" aria-pressed="${st.shape === k}"><i class="sh-${k}"></i>${l}</button>`).join('')}</div>
     <div class="search">${ic('search')}<input id="mdQ" placeholder="Buscar pelo nome" value="${esc(st.q)}"></div>
-    <div class="push row"><select id="mdSort" aria-label="Ordenar">${[['new', 'Mais novos'], ['big', 'Maiores'], ['name', 'Nome']].map(([k, l]) => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <div class="push row"><select id="mdSort" aria-label="Ordenar">${[['new', 'Mais novos'], ['old', 'Mais antigos'], ['big', 'Maiores'], ['small', 'Menores'], ['name', 'Nome']].map(([k, l]) => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${seg('mdV', [['1', ic('painel')], ['0', ic('menu')]], st.grid ? '1' : '0')}</div></div>
     <div id="mdList"></div>`
   : `<div class="card md-empty"><div class="md-eill" aria-hidden="true"><span class="a">${ic('image', 'lg')}</span><span class="b">${ic('play', 'lg')}</span><span class="c">${ic('image', 'lg')}</span><em>${ic('upload')}solte aqui</em></div>
@@ -222,15 +224,16 @@ ROUTES.midia = async () => {
   /* ---- lista ---- */
   const paintList = () => {
     const box = $('#mdList'); if (!box) return;
-    let items = r.items.filter((m) => !st.shape || mdShape(m) === st.shape);
-    const by = { new: (a, b) => b.id - a.id, big: (a, b) => Number(b.size) - Number(a.size), name: (a, b) => String(a.name).localeCompare(String(b.name)) }[st.sort];
-    items = items.sort(by);
+    const items = r.items;
+    const more = (r.total ?? items.length) > items.length;
+    const moreHtml = more ? `<div class="md-more"><span class="small muted">Mostrando ${num(items.length)} de ${num(r.total)}</span><button class="btn" id="mdMore">${ic('k-down')}Carregar mais</button></div>` : '';
     box.innerHTML = !items.length ? `<div class="card">${emptyState('search', 'Nada com esse filtro', '', '<button class="btn sm" id="mdClr">Limpar filtros</button>')}</div>`
-      : st.grid ? `<div class="md-grid">${items.map((m) => mediaCard(m)).join('')}</div>`
+      : st.grid ? `<div class="md-grid">${items.map((m) => mediaCard(m)).join('')}</div>${moreHtml}`
       : `<div class="card md-lcard"><div class="tbl"><table class="md-list"><thead><tr><th>Arquivo</th><th>Tipo</th><th>Tamanho</th><th>Formato</th><th class="n">Peso</th><th>Em uso</th><th></th></tr></thead><tbody>
         ${items.map((m) => `<tr data-card="${m.id}"><td><div class="md-lname">${mdThumb(m)}<b title="${esc(m.name)}">${esc(m.name)}</b></div></td><td>${m.kind === 'video' ? `Vídeo${m.duration ? ` · ${mdDur(Number(m.duration))}` : ''}` : 'Foto'}</td>
           <td class="mono">${m.width ? `${m.width}×${m.height}` : '—'}</td><td>${{ vertical: 'Vertical', square: 'Quadrada', horizontal: m.kind === 'video' ? '<span class="warn-t">Horizontal</span>' : 'Horizontal' }[mdShape(m)] || '—'}</td>
-          <td class="n mono">${fmtBytes(Number(m.size))}</td><td>${mdUse(m)}</td><td class="n"><div class="md-act static"><button class="btn sm icon ghost" data-copy="${esc(m.url)}" aria-label="Copiar link">${ic('copy')}</button><a class="btn sm icon ghost" href="${esc(m.url)}" target="_blank" rel="noopener" aria-label="Abrir">${ic('external')}</a><button class="btn sm icon ghost danger" data-mdel="${m.id}" aria-label="Apagar">${ic('trash')}</button></div></td></tr>`).join('')}</tbody></table></div></div>`;
+          <td class="n mono">${fmtBytes(Number(m.size))}</td><td>${mdUse(m)}</td><td class="n"><div class="md-act static"><button class="btn sm icon ghost" data-copy="${esc(m.url)}" aria-label="Copiar link">${ic('copy')}</button><a class="btn sm icon ghost" href="${esc(m.url)}" target="_blank" rel="noopener" aria-label="Abrir">${ic('external')}</a><button class="btn sm icon ghost danger" data-mdel="${m.id}" aria-label="Apagar">${ic('trash')}</button></div></td></tr>`).join('')}</tbody></table></div></div>${moreHtml}`;
+    $('#mdMore', box) && ($('#mdMore', box).onclick = (e) => run(e.currentTarget, async () => { const nx = await api('GET', mdQs(r.items.length)); r.items.push(...nx.items); r.total = nx.total; paintList(); }));
     $$('[data-copy]', box).forEach((el) => (el.onclick = () => copy(el.dataset.copy)));
     $('#mdClr', box) && ($('#mdClr', box).onclick = () => { Object.assign(st, { kind: '', q: '', shape: '' }); route(); });
     $$('[data-mdel]', box).forEach((b) => (b.onclick = async () => {
@@ -314,8 +317,8 @@ ROUTES.midia = async () => {
   if (!totalN) return;
   $('#mdK').addEventListener('change', () => { st.kind = segValue($('#mdK')); route(); });
   $('#mdV').addEventListener('change', () => { st.grid = segValue($('#mdV')) === '1'; paintList(); });
-  $('#mdSort').onchange = (e) => { st.sort = e.target.value; paintList(); };
-  $$('[data-shape]').forEach((b) => (b.onclick = () => { st.shape = st.shape === b.dataset.shape ? '' : b.dataset.shape; $$('[data-shape]').forEach((x) => { x.classList.toggle('on', x.dataset.shape === st.shape); x.setAttribute('aria-pressed', x.dataset.shape === st.shape); }); paintList(); }));
+  $('#mdSort').onchange = (e) => { st.sort = e.target.value; route(); };
+  $$('[data-shape]').forEach((b) => (b.onclick = () => { st.shape = st.shape === b.dataset.shape ? '' : b.dataset.shape; route(); }));
   let qt; $('#mdQ').oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; route().then(() => { const i = $('#mdQ'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 350); };
 };
 // Arquivo grande: manda em partes (o servidor aceita ~4 MB por envio). Repete o cabeçalho em cada parte.

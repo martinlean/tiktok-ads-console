@@ -34,7 +34,7 @@ export async function evaluate(override = {}) {
            sd.spend, sd.read_at, sd.day,
            extract(epoch FROM now() - sd.read_at) / 60 AS age_min,
            COALESCE((SELECT json_agg(json_build_object('amount', amount, 'currency', currency)) FROM sales
-                     WHERE workspace_id = $1 AND adgroup_id = g.adgroup_id AND status = 'approved'
+                     WHERE workspace_id = $1 AND adgroup_id = g.adgroup_id AND status = 'approved' AND NOT is_test
                        AND (sold_at AT TIME ZONE COALESCE(t.timezone, 'America/Sao_Paulo'))::date = t.day), '[]') AS sales
     FROM adgroups g
     JOIN today t ON t.advertiser_id = g.advertiser_id
@@ -68,7 +68,7 @@ export async function runRules() {
   const todo = decisions.filter((d) => (d.action === 'pause' && s.pause_enabled) || (d.action === 'resume' && s.resume_enabled));
   if (!todo.length) return { acted: 0, decisions };
   if (!s.sales_source_ok) {
-    await logEvent('warn', 'regra', 'fonte de vendas marcada como fora do ar: a regra não agiu');
+    await logEvent('warn', 'regra', 'fonte de vendas marcada como fora do ar: a regra não agiu', 'regra.sem_vendas');
     return { acted: 0, blocked: 'fonte de vendas fora do ar', decisions };
   }
   let acted = 0;

@@ -129,8 +129,8 @@
 .ms-vids { display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:12px; }
 .ms-vid { display:flex; flex-direction:column; gap:4px; padding:0; border:0; background:transparent; color:var(--text); text-align:left; font:inherit; cursor:pointer; min-width:0; }
 .ms-th { position:relative; aspect-ratio:9/16; border-radius:10px; overflow:hidden; background:linear-gradient(160deg,var(--panel2),color-mix(in srgb,var(--well) 70%,transparent)); border:1px solid var(--line-soft); transition:box-shadow .15s ease, border-color .15s ease; }
-.ms-th video { width:100%; height:100%; object-fit:cover; display:block; }
-.ms-th.noimg video { display:none; }
+.ms-th video, .ms-th img { width:100%; height:100%; object-fit:cover; display:block; }
+.ms-th.noimg video, .ms-th.noimg img { display:none; }
 .ms-th.noimg::after { content:''; position:absolute; inset:0; margin:auto; width:28px; height:28px; border-radius:50%; border:2px solid var(--line2); }
 .ms-vid:hover .ms-th { border-color:var(--line2); }
 .ms-vid.on .ms-th { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
@@ -335,3 +335,10 @@
   .ms-block { flex-wrap:wrap; }
   .ms-names > div { grid-template-columns:62px minmax(0,1fr) auto; }
 }
+
+/* passo 4: conferência de pixel e identidade por conta */
+#msCheck:not(:empty) { margin-top:12px; padding-top:12px; border-top:1px solid var(--line-soft); }
+.ms-warn li.err > .i { color:var(--err); }
+.ms-warn li.info > .i { color:var(--info); }
+.ms-ck-act { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.ms-ck-wait { display:flex; align-items:center; gap:8px; margin:0; }

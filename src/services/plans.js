@@ -139,7 +139,7 @@ export async function recordBilling(body) {
     note = 'reembolso/estorno: acesso pago encerrado';
   } else note = `status ${status}: nada a fazer`;
   await q('UPDATE billing_events SET note=$2, workspace_id=COALESCE(workspace_id, $3) WHERE id=$1', [ev.id, note, user?.workspace_id || null]);
-  await logEvent('info', 'cobranca', `HubPay ${status} ${email || '(sem e-mail)'}: ${note}`);
+  await logEvent('info', 'cobranca', `HubPay ${status} ${email || '(sem e-mail)'}: ${note}`, 'cobranca.hubpay', { status });
   return { ok: true, applied: !!(user && status === 'approved' && m), note };
 }
 

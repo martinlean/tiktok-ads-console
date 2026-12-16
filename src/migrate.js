@@ -133,6 +133,83 @@ CREATE TABLE IF NOT EXISTS email_log (
   UNIQUE (workspace_id, kind, ref)
 );`,
   },
+  {
+    // Gasto e status por anúncio, preferências por usuário (colunas da tabela de Campanhas) e capa/duração dos vídeos
+    v: 7,
+    sql: `
+CREATE TABLE IF NOT EXISTS ads (
+  ad_id text NOT NULL,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  advertiser_id text NOT NULL,
+  adgroup_id text, campaign_id text, name text, status text, secondary_status text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, ad_id)
+);
+CREATE TABLE IF NOT EXISTS ad_spend_daily (
+  ad_id text NOT NULL,
+  day date NOT NULL,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  advertiser_id text NOT NULL,
+  adgroup_id text, campaign_id text, ad_name text, adgroup_name text, campaign_name text,
+  spend numeric NOT NULL DEFAULT 0, impressions bigint NOT NULL DEFAULT 0, clicks bigint NOT NULL DEFAULT 0, conversions numeric NOT NULL DEFAULT 0,
+  read_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, ad_id, day)
+);
+CREATE INDEX IF NOT EXISTS ad_spend_daily_day ON ad_spend_daily(workspace_id, day);
+CREATE TABLE IF NOT EXISTS user_prefs (
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  key text NOT NULL,
+  value jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, workspace_id, key)
+);
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS poster_url text;
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS duration numeric(8,2);
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS width int;
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS height int;
+UPDATE videos v SET poster_url = m.poster_url, duration = m.duration, width = m.width, height = m.height
+  FROM media m WHERE m.workspace_id = v.workspace_id AND m.url = v.url AND m.kind = 'video' AND v.poster_url IS NULL AND v.duration IS NULL;`,
+  },
+  {
+    // Vendas: venda de teste (fora de receita, ROI e regra), chargeback separado e resultado do envio ao TikTok (Events API)
+    v: 8,
+    sql: `
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS test_source text;      -- gateway | manual | kardume
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS event_at timestamptz;  -- quando o envio ao TikTok terminou
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS event_status text;     -- sent | error | skipped
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS event_error text;
+CREATE INDEX IF NOT EXISTS sales_ws_sold ON sales(workspace_id, sold_at);`,
+  },
+  {
+    // v9 (conta, catálogo, registro): código estável dos eventos, sessões por aparelho, uso do link do Claude, leituras do feed
+    v: 9,
+    sql: `
+ALTER TABLE events_log ADD COLUMN IF NOT EXISTS code text;
+ALTER TABLE events_log ADD COLUMN IF NOT EXISTS meta jsonb;
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id serial PRIMARY KEY,
+  token text NOT NULL UNIQUE,
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  ua text, ip text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS user_sessions_user ON user_sessions(user_id, last_seen_at DESC);
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS mcp_token_at timestamptz;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS mcp_used_at timestamptz;
+CREATE TABLE IF NOT EXISTS feed_reads (
+  id bigserial PRIMARY KEY,
+  workspace_id int NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  catalog_id text NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(),
+  status int NOT NULL, products int, ms int, ua text, ip text
+);
+CREATE INDEX IF NOT EXISTS feed_reads_cat ON feed_reads(workspace_id, catalog_id, id DESC);`,
+  },
 ];
 
 let done = null;
