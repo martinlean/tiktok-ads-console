@@ -9,7 +9,10 @@ import { syncSpend, syncAdgroups, syncAds, backfillAds } from './src/services/sp
 import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { checkAlerts } from './src/services/alerts.js';
-import { checkLifecycle, checkActivity } from './src/services/emails.js';
+import { checkLifecycle, checkActivity, catalogoAnalisado } from './src/services/emails.js';
+import { autoReview } from './src/services/catalog.js';
+import { notify as telegram } from './src/services/telegram.js';
+import { ws } from './src/tenant.js';
 import { sleep } from './src/util.js';
 
 const PARALLEL = Number(process.env.WORKER_PARALLEL || 3);
@@ -65,6 +68,15 @@ const timers = [
   every(10 * 60e3, 'anuncios-30d', perWorkspace('anuncios-30d', () => backfillAds())),
   every(60e3, 'regra', perWorkspace('regra', () => runRules().then((r) => r.acted), 'rules')),
   every(5 * 60e3, 'revisao', perWorkspace('revisao', () => syncReview())),
+  // aprovação dos produtos do catálogo: confere sozinho enquanto houver produto em análise; avisa quando termina
+  every(5 * 60e3, 'catalogo-aprovacao', perWorkspace('catalogo-aprovacao', async () => {
+    const r = await autoReview();
+    for (const c of r.done) {
+      await telegram(`Catálogo "${c.name}": análise do TikTok terminou. ${c.approved} aprovado(s)${c.rejected ? `, ${c.rejected} reprovado(s): veja o motivo no catálogo` : ''}.`);
+      await catalogoAnalisado(ws(), c).catch(() => {});
+    }
+    return r.checked;
+  })),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
   every(30 * 60e3, 'emails', () => checkLifecycle()), // avisos de teste/plano acabando (uma vez por ciclo)
   every(10 * 60e3, 'avisos', () => checkActivity()), // lote pronto, regra agiu, conexão caiu, resumo semanal

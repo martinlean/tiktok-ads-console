@@ -265,6 +265,22 @@ try {
   assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 0, 'só os não enviados');
   await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { price: 79.9 });
   assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1, 'editado volta a ser enviado');
+  { // aprovação automática: produto enviado e ainda sem análise é conferido sozinho; quando nada mais aguarda, registra e avisa
+    const { autoReview } = await import('../src/services/catalog.js');
+    await q(`UPDATE catalog_products SET review_status=NULL WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [pushed.catalog_id]);
+    await q(`UPDATE catalogs SET review_checked_at=NULL WHERE catalog_id=$1`, [pushed.catalog_id]);
+    const ar = await W(() => autoReview());
+    const ev = await q(`SELECT meta FROM events_log WHERE code='catalogo.analise_concluida' AND meta->>'catalog_id'=$1`, [pushed.catalog_id]);
+    assert.ok(ar.done.some((c) => c.catalog_id === pushed.catalog_id) || ev.rows.length, 'análise concluída registrada');
+    assert.ok(ev.rows.length >= 1 && Number(ev.rows[0].meta.approved) >= 1);
+    const st = await q(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND (review_status IS NULL OR review_status IN ('sent','processing'))`, [pushed.catalog_id]);
+    assert.equal(st.rows[0].n, 0, 'nada mais aguardando');
+    const again = await W(() => autoReview());
+    assert.ok(!again.done.some((c) => c.catalog_id === pushed.catalog_id), 'não confere de novo o que já terminou');
+    const set = await http('GET', '/api/settings');
+    assert.ok(set.emails.labels.catalogo && set.emails.previews.catalogo?.assunto, 'aviso de catálogo aparece em Ajustes');
+    ok('aprovação do catálogo conferida sozinha e avisada');
+  }
   const vurl = 'https://lojateste.public.blob.vercel-storage.com/console/ws-1/produtos/x9-AbC.mp4';
   await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { video_link: vurl });
   assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1);
@@ -1001,7 +1017,7 @@ try {
     const mails = async () => (await fetch(`http://localhost:${MOCK}/__mails`)).json();
     const sentTo = (ms, to, re) => ms.filter((m) => m.to.includes(to) && re.test(m.subject));
     const st = await http('GET', '/api/settings');
-    assert.equal(st.emails.on, true); assert.deepEqual(Object.values(st.emails.prefs), [true, true, true, true]);
+    assert.equal(st.emails.on, true); assert.deepEqual(Object.values(st.emails.prefs), [true, true, true, true, true]);
     await http('PUT', '/api/settings', { emails: { lote: false, regra: true, conexao: true, resumo: true } });
     assert.equal((await http('GET', '/api/settings')).emails.prefs.lote, false);
     const { checkActivity, _teste } = await import('../src/services/emails.js');

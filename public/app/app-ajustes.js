@@ -110,7 +110,7 @@ async function ajConta() {
 
   // E-mails de aviso
   const em = s.emails || {};
-  const mailIco = { lote: 'massa', regra: 'regras', conexao: 'conexoes', resumo: 'calendar' };
+  const mailIco = { catalogo: 'catalogos', lote: 'massa', regra: 'regras', conexao: 'conexoes', resumo: 'calendar' };
   const mailName = (l) => String(l).split(/ \(|, /)[0];
   const prevTip = (k) => { const p = em.previews?.[k]; return p ? kTip(`<span class="k-mp-t">Prévia do e-mail</span><span class="k-mp"><span class="k-mp-from"><span class="logo"></span>Kardume</span><b>${esc(p.assunto)}</b><span class="k-mp-x">${esc(p.texto)}</span><span class="k-mp-b">${esc(p.botao)}</span></span>`, 'k-tip-mail') : ''; };
   const mailsOn = () => Object.values(em.prefs || {}).filter(Boolean).length;
@@ -313,6 +313,9 @@ const REG_CODE = {
   'catalogo.conjunto_apagado': (d) => ({ title: `Conjunto ${d.set} apagado`, sub: d.catalog }),
   'catalogo.aprovacao': (d) => ({ title: `${d.catalog}: ${regN(d.approved, 'produto aprovado', 'produtos aprovados')}`, sub: `${regN(d.rejected, 'reprovado', 'reprovados')} · ${num(d.processing || 0)} em análise`,
     fix: Number(d.rejected) ? 'Abra o catálogo para ver o motivo de cada reprovação. Corrija e envie de novo.' : '', acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] }),
+  'catalogo.analise_concluida': (d) => ({ title: `${d.catalog}: análise do TikTok terminou`, sub: `${regN(d.approved, 'produto aprovado', 'produtos aprovados')} · ${regN(d.rejected, 'reprovado', 'reprovados')}`,
+    fix: Number(d.rejected) ? 'Abra o catálogo e filtre por "Reprovados" para ver o motivo e a sugestão do TikTok. Corrija e envie de novo.' : '', acts: [['Abrir catálogo', `#catalogos/${encodeURIComponent(d.catalog_id)}`]] }),
+  'catalogo.aprovacao_erro': (d) => ({ title: `${d.catalog}: não deu para conferir a aprovação`, sub: 'O Kardume tenta de novo sozinho em 15 minutos.', fix: 'Se continuar, confira a conexão do Business Center em Conexões.', acts: [['Abrir Conexões', '#conexoes']] }),
   'lote.criado': (d) => ({ title: `Lote #${d.batch_id} criado`, sub: `${regN(d.campaigns, 'campanha', 'campanhas')} em ${regN(d.accounts, 'conta', 'contas')}, todas pausadas.`, acts: [['Abrir lote', `#lote/${d.batch_id}`]] }),
   'lote.ativado': (d) => ({ title: `Lote #${d.batch_id} ativado: ${regN(d.campaigns, 'campanha', 'campanhas')} e ${regN(d.ads, 'anúncio', 'anúncios')}`, sub: d.errors ? `${num(d.errors)} com erro ao ativar.` : Number(d.campaigns) ? 'Começou a gastar.' : 'Nada estava pronto para ativar.', fix: d.errors ? 'Abra o lote para ver e refazer os que deram erro.' : '', acts: [['Abrir lote', `#lote/${d.batch_id}`]] }),
   'lote.item_erro': (d) => ({ title: `Erro no lote #${d.batch_id}`, sub: regShort(d.campaign || ''), fix: 'Abra o lote: os itens com erro podem ser refeitos de uma vez. Nada foi ativado.', acts: [['Abrir lote', `#lote/${d.batch_id}`]] }),

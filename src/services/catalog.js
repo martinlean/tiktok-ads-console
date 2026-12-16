@@ -369,7 +369,7 @@ async function feedLog(cat, token, feedLogId) {
   } catch (e) { return { feed_log_id: feedLogId, error: e.message }; }
 }
 
-export async function syncProductReview(catalogId) {
+export async function syncProductReview(catalogId, { quiet = false } = {}) {
   await ensureReviewColumns();
   const cat = await getCatalog(catalogId);
   if (!cat.bc_id) throw Object.assign(new Error('catálogo local: a aprovação só existe depois de enviar ao TikTok (enviar_catalogo_tiktok)'), { status: 400 });
@@ -415,7 +415,36 @@ export async function syncProductReview(catalogId) {
   }
   const summary = { checked_at: new Date().toISOString(), total: rows.length, in_tiktok: seen.size, ...count, uploads };
   await q('UPDATE catalogs SET review_summary=$2, review_checked_at=now() WHERE catalog_id=$1', [catalogId, JSON.stringify(summary)]);
-  await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} aprovado(s), ${count.rejected} reprovado(s), ${count.processing} em análise`, 'catalogo.aprovacao',
+  if (!quiet) await logEvent('info', 'catalogo', `aprovação do catálogo ${cat.name}: ${count.approved} aprovado(s), ${count.rejected} reprovado(s), ${count.processing} em análise`, 'catalogo.aprovacao',
     { catalog_id: cat.catalog_id, catalog: cat.name, approved: count.approved, rejected: count.rejected, processing: count.processing });
   return { catalog_id: catalogId, name: cat.name, ...summary, labels: REVIEW_LABEL, problems: problems.slice(0, 200) };
+}
+
+// Verificação automática (worker): catálogos enviados ao TikTok que ainda têm produto aguardando análise.
+// Cada catálogo é conferido no máximo a cada 15 min; "não está no TikTok" conta como aguardando só nas 24 h depois do envio.
+// Quando a análise termina (nada mais aguardando), grava no registro e devolve o resumo para o aviso.
+export const PENDING_SQL = `(review_status IS NULL OR review_status IN ('sent','processing') OR (review_status = 'not_found' AND sent_at > now() - interval '24 hours'))`;
+export async function autoReview({ max = 3 } = {}) {
+  await ensureReviewColumns();
+  const cats = await all(`SELECT c.catalog_id, c.name FROM catalogs c
+    WHERE c.workspace_id = $1 AND c.bc_id IS NOT NULL
+      AND (c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '15 minutes')
+      AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL AND p.sent_at > now() - interval '7 days' AND ${PENDING_SQL})
+    ORDER BY c.review_checked_at NULLS FIRST LIMIT $2`, [ws(), max]);
+  const done = [];
+  for (const c of cats) {
+    try {
+      const r = await syncProductReview(c.catalog_id, { quiet: true });
+      const left = await one(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND ${PENDING_SQL}`, [c.catalog_id]);
+      if (!left.n) {
+        await logEvent(r.rejected ? 'warn' : 'info', 'catalogo', `análise do catálogo ${r.name} terminou: ${r.approved} aprovado(s), ${r.rejected} reprovado(s)`, 'catalogo.analise_concluida',
+          { catalog_id: c.catalog_id, catalog: r.name, approved: r.approved, rejected: r.rejected, eligible: r.eligible });
+        done.push({ catalog_id: c.catalog_id, name: r.name, approved: r.approved, rejected: r.rejected, eligible: r.eligible, checked_at: r.checked_at, problems: r.problems.slice(0, 5) });
+      }
+    } catch (e) {
+      await q('UPDATE catalogs SET review_checked_at=now() WHERE catalog_id=$1', [c.catalog_id]); // não insiste a cada volta
+      await logEvent('warn', 'catalogo', `aprovação automática do catálogo ${c.name}: ${e.message}`, 'catalogo.aprovacao_erro', { catalog_id: c.catalog_id, catalog: c.name });
+    }
+  }
+  return { checked: cats.length, done };
 }

@@ -15,6 +15,7 @@ Para ver como cada um fica, entre como admin e abra `/api/admin/emails/<tipo>`.
 | `lote_pronto` | quando um lote termina de subir (um e-mail por lote, com os erros) | worker, a cada 10 min |
 | `regra` | a regra automática pausou/religou (ou sugeriu, no modo aviso); no máximo 1 por hora | worker |
 | `conexao_caiu` | a autorização do TikTok venceu ou foi revogada; no máximo 1 por dia por conexão | worker |
+| `catalogo` | quando o TikTok termina de analisar um catálogo enviado (nada mais aguardando): aprovados, reprovados e até 5 motivos. Também vai no Telegram | worker (confere a cada 15 min enquanto houver produto em análise) |
 | `resumo` | segunda depois das 8h (Brasília): gasto, vendas, ROI vs semana anterior, top 5 campanhas, campanhas sem venda | worker |
 
 Os 4 últimos só saem para clientes com acesso ativo, e cada cliente liga/desliga em **Ajustes › E-mails de aviso**. Erro de configuração do servidor (ex.: falta `TIKTOK_APP_ID`) não vira e-mail para o cliente.

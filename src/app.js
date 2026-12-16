@@ -1141,9 +1141,9 @@ r.on('PUT', '/api/rules', async (req, res) => {
 
 /* ---------------- Ajustes ---------------- */
 // Frequência de cada aviso por e-mail (mesmos limites do worker) e prévia curta saída dos modelos do servidor
-const AVISO_FREQ = { lote: 'quando terminar', regra: 'no máximo 1 por hora', conexao: 'no máximo 1 por dia', resumo: 'segunda de manhã' };
-const AVISO_MODELO = { lote: 'lote_pronto', regra: 'regra', conexao: 'conexao_caiu', resumo: 'resumo' };
-const AVISO_EXEMPLO = { id: 1, lote: 'Lote de exemplo', campanhas: 12, erros: 0, contas: 3, anuncios: 36, modo: 'act', resumo: 'pausou 2 conjuntos', tabela: '', cards: '',
+const AVISO_FREQ = { lote: 'quando terminar', regra: 'no máximo 1 por hora', conexao: 'no máximo 1 por dia', catalogo: 'quando a análise terminar', resumo: 'segunda de manhã' };
+const AVISO_MODELO = { catalogo: 'catalogo', lote: 'lote_pronto', regra: 'regra', conexao: 'conexao_caiu', resumo: 'resumo' };
+const AVISO_EXEMPLO = { catalogo: 'Catálogo de exemplo', aprovados: 48, reprovados: 0, motivos: '', id: 1, lote: 'Lote de exemplo', campanhas: 12, erros: 0, contas: 3, anuncios: 36, modo: 'act', resumo: 'pausou 2 conjuntos', tabela: '', cards: '',
   conexao: 'Business Center principal', desde: '', erro: '', periodo: 'da semana', gasto: 'R$ 0,00', receita: 'R$ 0,00', link: '' };
 const plain = (h) => String(h || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').replace(/ ([.,;:!?])/g, '$1').trim();
 function avisoPreviews() {

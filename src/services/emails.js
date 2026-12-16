@@ -97,6 +97,13 @@ ${v.erros ? `<p><b style="color:#FA7F75">${v.erros} campanha${v.erros === 1 ? ''
 <p style="color:#8A8A93;font-size:13px">Detalhe técnico: ${v.erro}</p>`,
     botao: 'Reconectar', link: app('conexoes'),
   }),
+  catalogo: (v) => ({
+    assunto: v.reprovados ? `Catálogo "${v.catalogo}": ${v.aprovados} aprovados, ${v.reprovados} reprovados` : `Catálogo "${v.catalogo}" aprovado no TikTok`,
+    titulo: v.reprovados ? 'O TikTok terminou de analisar seu catálogo' : 'Seu catálogo foi aprovado',
+    corpo: `<p>O TikTok terminou a análise do catálogo <b>${v.catalogo}</b>: <b>${v.aprovados} produto${v.aprovados === 1 ? '' : 's'} aprovado${v.aprovados === 1 ? '' : 's'}</b>${v.reprovados ? ` e <b style="color:#FA7F75">${v.reprovados} reprovado${v.reprovados === 1 ? '' : 's'}</b>` : ''}.</p>
+${v.reprovados ? `<p>No catálogo, o filtro "Reprovados" mostra o motivo e a sugestão do TikTok para cada produto.${v.motivos ? '</p>' + v.motivos + '<p>' : ''}</p>` : '<p>Os produtos aprovados já podem ir para anúncios de catálogo.</p>'}`,
+    botao: 'Abrir o catálogo', link: app(`catalogos/${v.id}`),
+  }),
   resumo: (v) => ({
     assunto: `Sua semana no TikTok Ads: ${v.gasto} gastos, ${v.receita} em vendas`,
     titulo: `Resumo da semana ${v.periodo}`,
@@ -111,6 +118,7 @@ export const AVISOS = {
   lote: 'Lote pronto (com ou sem erros)',
   regra: 'Regra automática pausou ou religou conjuntos (no máximo 1 por hora)',
   conexao: 'Conexão com o TikTok caiu (no máximo 1 por dia)',
+  catalogo: 'Catálogo terminou a análise do TikTok (aprovados e reprovados)',
   resumo: 'Resumo da semana, segunda de manhã',
 };
 export const RESUMO_HORA = 8; // segunda-feira, horário de Brasília
@@ -313,6 +321,16 @@ export async function checkActivity() {
     }
   }
   return sent;
+}
+
+// Catálogo terminou a análise do TikTok: um e-mail por análise concluída (ref = catálogo + hora da conferência)
+export async function catalogoAnalisado(workspaceId, c) {
+  if (!mailReady() || !(await emailPrefs(workspaceId)).catalogo) return false;
+  const motivos = (c.problems || []).filter((p) => p.reasons?.length || p.image_problem).slice(0, 5)
+    .map((p) => [esc(p.sku_id), esc(p.image_problem || p.reasons.map((r) => r.reason).filter(Boolean).join('; ') || p.status)]);
+  return notify(workspaceId, 'catalogo', `catalogo:${c.catalog_id}:${c.checked_at}`, {
+    id: encodeURIComponent(c.catalog_id), catalogo: esc(c.name), aprovados: c.approved || 0, reprovados: c.rejected || 0,
+    motivos: motivos.length ? table(['Produto', 'Motivo'], motivos) : '' });
 }
 
 // Só para os testes: o resumo com uma data escolhida
