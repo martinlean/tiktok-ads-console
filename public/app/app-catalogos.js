@@ -314,7 +314,7 @@ async function catalogPage(id) {
       <button class="btn sm" data-fix="${esc(g.key)}" data-act="${g.action}">${ic(actLabel[g.action][1])}${actLabel[g.action][0]}</button></div>`).join('')}</div></section>` : '');
   const priceCell = (d) => (d.sale_price != null ? `<s>${money(d.price, cur)}</s><b>${money(d.sale_price, cur)}</b>` : d.price != null ? `<b>${money(d.price, cur)}</b>` : '—');
   const okChip = (p) => (p.valid ? (p.issues?.warnings?.length ? pill('warn', ctPlural(p.issues.warnings.length, 'aviso', 'avisos')) : pill('ok', 'válido')) : pill('err', 'com erro'));
-  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = CT_RV[k] || ['', k]; return `<span class="ct-rv"><i class="${c}"></i>${l}</span>${p.review_info?.eligible ? '<span class="ct-elig">pode anunciar</span>' : ''}`; };
+  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = CT_RV[k] || ['', k]; const t = k === 'processing' && p.review_info?.active === 'ACTIVATED' ? ' title="Ligado no catálogo do TikTok, mas a análise ainda não terminou: só pode ir para anúncio depois de aprovado"' : ''; return `<span class="ct-rv"${t}><i class="${c}"></i>${l}${t ? ' · ligado' : ''}</span>${p.review_info?.eligible ? '<span class="ct-elig">pode anunciar</span>' : ''}`; };
   const stockCell = (d) => (d.availability === 'out of stock' ? '<span class="err-t">Esgotado</span>' : CT_AVAIL.find((a) => a[0] === d.availability)?.[1] || 'Em estoque');
   const counts = { '': cat.products, valid: cat.valid, invalid: cat.invalid, unsent: changes };
   const activeIssue = st.issue ? groups.find((g) => g.key === st.issue) : null;
