@@ -767,8 +767,12 @@ try {
     assert.equal(h.get('x-frame-options'), 'DENY'); assert.equal(h.get('x-content-type-options'), 'nosniff');
     assert.ok(h.get('referrer-policy')); assert.ok(h.get('permissions-policy'));
     // o painel não tem script embutido (a CSP bloquearia)
-    const appJs = await (await raw('GET', '/app/app.js')).text();
-    assert.ok(!/\son[a-z]+="/.test(appJs), 'app.js sem on*= embutido');
+    const idx = await (await raw('GET', '/app')).text();
+    const scripts = [...idx.matchAll(/<script src="(\/app\/[^"]+\.js)"><\/script>/g)].map((m) => m[1]);
+    assert.ok(scripts.length >= 10 && scripts[0] === '/app/app.js' && scripts.at(-1) === '/app/app-boot.js', 'telas carregam entre o núcleo e o boot');
+    let appJs = '';
+    for (const sp of scripts) { const r = await raw('GET', sp); assert.equal(r.status, 200, sp); appJs += await r.text(); }
+    assert.ok(!/\son[a-z]+="/.test(appJs), 'app*.js sem on*= embutido');
     assert.ok(!/<script>/.test(await (await raw('GET', '/app')).text()));
     // pedido de outro site
     const ck = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ');
