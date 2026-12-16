@@ -24,11 +24,13 @@ const startProc = (file, name) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let cookies = {};
 async function http(method, path, body, { redirect = 'follow', raw = false } = {}) {
-  const res = await fetch(path.startsWith('http') ? path : BASE + path, {
+  const go = () => fetch(path.startsWith('http') ? path : BASE + path, {
     method, redirect: 'manual',
     headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Cookie: Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ') },
     body: body ? JSON.stringify(body) : undefined,
   });
+  // Uma conexão keep-alive que o servidor acabou de fechar dá "fetch failed" sem a requisição chegar: tenta de novo uma vez.
+  const res = await go().catch((e) => { if (e instanceof TypeError && /fetch failed/.test(e.message)) return go(); throw e; });
   for (const c of res.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const i = kv.indexOf('='); cookies[kv.slice(0, i)] = kv.slice(i + 1); }
   if (redirect === 'follow' && res.status === 302) return http('GET', res.headers.get('location'), null, { redirect, raw });
   if (raw) return res;

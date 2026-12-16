@@ -332,7 +332,7 @@ function lineChart(series, wide = 1) {
     svg.onpointerleave = () => { tip.style.opacity = 0; cross.style.opacity = 0; svg.querySelectorAll('.pt').forEach((c) => (c.style.opacity = 0)); };
   });
   return `<div class="chart-wrap"><svg id="${id}" class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Receita e gasto por dia">
-    <defs><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#338ced" stop-opacity=".28"/><stop offset="1" stop-color="#338ced" stop-opacity="0"/></linearGradient></defs>
+    <defs><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--s1)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--s1)" stop-opacity="0"/></linearGradient></defs>
     <g class="grid">${(empty ? [0] : ticks).map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 10}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}</g>
     ${empty ? `<text x="${(L + W - R) / 2}" y="${(H - B) / 2}" text-anchor="middle" style="font-size:13px;fill:var(--muted)">Sem gasto nem receita no período</text>` : `<path class="area" d="${area('revenue')}" fill="url(#${id}g)"/>`}
     <path class="draw" pathLength="1" d="${path('revenue')}" fill="none" stroke="var(--s1)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
