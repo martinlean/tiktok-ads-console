@@ -211,8 +211,18 @@ Para listas grandes, mande em partes de até ~2000 produtos com mode=upsert.`,
 
   /* ---------- Vendas e regras ---------- */
   { name: 'listar_vendas', title: 'Vendas recebidas', annotations: RO,
-    description: 'Últimas 300 vendas recebidas pelos webhooks, com a campanha/conjunto/anúncio atribuídos pelas UTMs. filter: unattributed (sem atribuição) ou refunded (estornos).',
-    input: S.obj({ filter: S.str('filtro', { enum: ['unattributed', 'refunded'] }) }), call: (a) => ['GET', `/api/sales${qs(a)}`] },
+    description: 'Vendas recebidas pelos webhooks (até 300, mais novas primeiro), com a campanha/conjunto/anúncio atribuídos pelas UTMs, e um resumo do período com chargeback separado do reembolso. Venda de teste (is_test) nunca entra na receita nem no ROI. filter: unattributed (aprovadas sem atribuição), attributed, refunded (reembolsos e chargebacks), chargeback (só chargebacks) ou test (só vendas de teste). teste: exclude tira as vendas de teste da lista; only deixa só elas.',
+    input: S.obj({ filter: S.str('filtro', { enum: ['unattributed', 'attributed', 'refunded', 'chargeback', 'test'] }), teste: S.str('vendas de teste na lista (padrão: aparecem, marcadas com is_test)', { enum: ['exclude', 'only'] }),
+      from: S.str('data inicial AAAA-MM-DD (São Paulo)'), to: S.str('data final AAAA-MM-DD'), q: S.str('busca: ID da venda, campanha ou conjunto'), limit: S.int('máximo de vendas (1 a 500, padrão 300)') }),
+    calls: (a) => [['GET', `/api/sales${qs({ filter: a.filter, test: a.teste, from: a.from, to: a.to, q: a.q, limit: a.limit })}`], ['GET', `/api/sales/summary${qs({ from: a.from, to: a.to, q: a.q })}`]],
+    merge: ([vendas, s]) => ({
+      resumo: {
+        aprovadas: s.approved, receita: Number(s.approved_amount), atribuidas: s.attributed, sem_atribuicao: s.unattributed,
+        reembolsos: s.refunded - s.chargeback, reembolsos_valor: Math.round((Number(s.refunded_amount) - Number(s.chargeback_amount)) * 100) / 100,
+        chargebacks: s.chargeback, chargebacks_valor: Number(s.chargeback_amount), vendas_de_teste: s.test,
+      },
+      vendas: vendas.map((v) => ({ ...v, tipo: v.is_test ? 'teste' : v.status === 'chargeback' ? 'chargeback' : v.status === 'refunded' ? 'reembolso' : v.status === 'approved' ? 'aprovada' : v.status })),
+    }) },
   { name: 'listar_gateways', title: 'Webhooks dos gateways', annotations: RO,
     description: 'Gateways cadastrados e o link de webhook de cada um (o link contém o segredo: não publique).',
     input: S.obj(), call: () => ['GET', '/api/gateways'] },

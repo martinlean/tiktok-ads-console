@@ -5,7 +5,7 @@ import { withWs } from './src/tenant.js';
 import { ensureMigrated } from './src/migrate.js';
 import { hasFeature } from './src/services/plans.js';
 import { claimItem, processItem, syncReview } from './src/services/bulk.js';
-import { syncSpend, syncAdgroups, syncAds } from './src/services/spend.js';
+import { syncSpend, syncAdgroups, syncAds, backfillAds } from './src/services/spend.js';
 import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { checkAlerts } from './src/services/alerts.js';
@@ -61,6 +61,8 @@ const timers = [
   every(5 * 60e3, 'conjuntos', perWorkspace('conjuntos', () => syncAdgroups())),
   // gasto e status por anúncio: a cada 5 min; na virada da hora relê ontem também (fecha o dia)
   every(5 * 60e3, 'anuncios', perWorkspace('anuncios', () => syncAds({ days: new Date().getMinutes() < 5 ? 2 : 1 }))),
+  // uma vez por conta: gasto por anúncio dos últimos 30 dias (poucas contas por rodada, em pedaços)
+  every(10 * 60e3, 'anuncios-30d', perWorkspace('anuncios-30d', () => backfillAds())),
   every(60e3, 'regra', perWorkspace('regra', () => runRules().then((r) => r.acted), 'rules')),
   every(5 * 60e3, 'revisao', perWorkspace('revisao', () => syncReview())),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),

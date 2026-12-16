@@ -55,13 +55,18 @@ async function callTool(appHandler, name, args) {
   for (const k of tool.input.required || []) {
     if (args?.[k] === undefined || args?.[k] === null || args?.[k] === '') return { content: [{ type: 'text', text: `Falta o parâmetro obrigatório "${k}".` }], isError: true };
   }
-  const [method, path, body] = tool.call(args || {});
-  const r = await callApi(appHandler, method, path, body && typeof body === 'object' && !Array.isArray(body) ? clean(body) : body);
-  if (r.status >= 400) {
-    const msg = r.data?.error || (typeof r.data === 'string' ? r.data.replace(/<[^>]+>/g, ' ').trim().slice(0, 500) : `erro ${r.status}`);
-    return { content: [{ type: 'text', text: `Erro (${r.status}): ${msg}` }], isError: true };
+  // call devolve uma rota [método, caminho, corpo]; calls devolve várias (lidas em ordem) e merge junta as respostas
+  const reqs = tool.calls ? tool.calls(args || {}) : [tool.call(args || {})];
+  const got = [];
+  for (const [method, path, body] of reqs) {
+    const r = await callApi(appHandler, method, path, body && typeof body === 'object' && !Array.isArray(body) ? clean(body) : body);
+    if (r.status >= 400) {
+      const msg = r.data?.error || (typeof r.data === 'string' ? r.data.replace(/<[^>]+>/g, ' ').trim().slice(0, 500) : `erro ${r.status}`);
+      return { content: [{ type: 'text', text: `Erro (${r.status}): ${msg}` }], isError: true };
+    }
+    got.push(r.data);
   }
-  const data = tool.pick ? tool.pick(r.data) : r.data;
+  const data = tool.merge ? tool.merge(got, args || {}) : tool.pick ? tool.pick(got[0]) : got[0];
   const out = { content: [{ type: 'text', text: textOf(data) }], isError: false };
   if (data && typeof data === 'object' && !Array.isArray(data)) out.structuredContent = data;
   return out;

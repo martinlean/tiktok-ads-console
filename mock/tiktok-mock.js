@@ -162,15 +162,20 @@ const routes = {
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
     // Nível de anúncio: o gasto de cada conjunto dividido igualmente entre os anúncios dele
     if (p.data_level === 'AUCTION_AD') {
+      // intervalo pedido (a recuperação de 30 dias pede em pedaços); um dia antigo fixo (hoje − 15) simula gasto histórico
+      if (!p.page || Number(p.page) === 1) (S.adReports ||= []).push({ advertiser_id: p.advertiser_id, start_date: p.start_date, end_date: p.end_date });
+      const old = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(Date.now() - 15 * 864e5));
+      const inRange = (d) => (!p.start_date || p.start_date <= d) && (!p.end_date || d <= p.end_date);
+      const days = [day, old].filter(inRange);
       const rows = [];
       for (const g of S.adgroups.filter((x) => x.advertiser_id === p.advertiser_id)) {
         const ads = S.ads.filter((a) => a.adgroup_id === g.adgroup_id);
         if (!ads.length) continue;
         const camp = S.campaigns.find((c) => c.campaign_id === g.campaign_id), each = Math.round((spendOf(g) / ads.length) * 100) / 100;
-        for (const a of ads) {
+        for (const a of ads) for (const dd of days) {
           const m = { spend: String(each), impressions: String(Math.round(each * 90)), clicks: String(Math.round(each * 2)), ad_name: a.ad_name, adgroup_id: g.adgroup_id, adgroup_name: g.adgroup_name, campaign_id: g.campaign_id, campaign_name: camp?.campaign_name };
           if ((p.metrics || []).includes('complete_payment')) m.complete_payment = '0';
-          rows.push({ dimensions: { ad_id: a.smart_plus_ad_id || a.ad_id, stat_time_day: `${day} 00:00:00` }, metrics: m });
+          rows.push({ dimensions: { ad_id: a.smart_plus_ad_id || a.ad_id, stat_time_day: `${dd} 00:00:00` }, metrics: m });
         }
       }
       return [0, 'OK', page(rows, p)];

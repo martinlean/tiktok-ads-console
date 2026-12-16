@@ -219,14 +219,13 @@ function adDrawer(w, o, bill) {
 
 /* ---------------- Planos e preços ---------------- */
 // Impacto de uma mudança no plano para quem já usa: preço (pagantes, próxima renovação, receita mensal), limites abaixo do uso
-// e recursos que saem. Calculado com a lista de clientes e os Pix pagos (o período do último pagamento diz quem é anual).
+// e recursos que saem. Calculado com a lista de clientes (o ciclo do último pagamento, Pix ou checkout, diz quem é anual).
 function adImpact(o, bill, p, b) {
   const out = [];
   if (!b) return out;
   const payers = o.workspaces.filter((w) => w.access.state === 'paid' && w.plan === p.id);
   const users = o.workspaces.filter((w) => w.plan === p.id || (p.id === 'pro' && w.plan === 'trial'));
-  const lastPaid = (w) => (bill?.charges || []).filter((c) => c.workspace_id === w.id && c.status === 'paid').sort((x, y) => new Date(y.paid_at || y.created_at) - new Date(x.paid_at || x.created_at))[0];
-  const yearly = payers.filter((w) => lastPaid(w)?.period === 'year');
+  const yearly = payers.filter((w) => w.cycle === 'year'); // ciclo do último pagamento (Pix ou link de checkout), vindo do servidor
   const monthly = payers.length - yearly.length;
   const first = (list) => list.map((w) => w.access.until).filter(Boolean).sort()[0];
   const cl = (n) => `${n} cliente${n === 1 ? '' : 's'}`;

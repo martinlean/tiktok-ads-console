@@ -629,6 +629,32 @@ try {
     assert.equal(Number(none.totals.spend), 0); assert.equal(none.totals.sales, 0);
   }
   ok('painel por BC e por conta; filtro de BC/conta soma igual ao total e deixa de fora a venda sem atribuição');
+  // Recuperação única dos últimos 30 dias por anúncio: AUCTION_AD em pedaços de até 10 dias, marcada por conta, não repete
+  {
+    const { backfillAds } = await import('../src/services/spend.js');
+    await q('UPDATE accounts SET ad_backfill_at = NULL, ad_backfill_tries = 0 WHERE workspace_id = 1');
+    const day = (n) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(Date.now() - n * 864e5));
+    const h0 = (await http('GET', '/api/overview?level=ad&limit=5')).ad_history;
+    assert.equal(h0.days, 30); assert.ok(h0.accounts >= 2 && h0.done === 0 && h0.complete === false, 'antes: recuperação pendente');
+    const old = await http('GET', `/api/overview?level=ad&limit=5&from=${day(15)}&to=${day(15)}`);
+    assert.equal(old.total, 0, 'antes: sem gasto por anúncio antigo');
+    const reps0 = ((await mock()).adReports || []).length;
+    let bf = { accounts: 1 }, runs = 0;
+    while (bf.accounts && runs++ < 10) { bf = await W(() => backfillAds({ limit: 2 })); assert.equal(bf.errors, 0); }
+    const reps = ((await mock()).adReports || []).slice(reps0);
+    assert.ok(reps.length >= 3, 'pedaços do relatório');
+    assert.ok(reps.every((r) => r.start_date && r.end_date && (Date.parse(r.end_date) - Date.parse(r.start_date)) / 864e5 <= 9), 'cada pedaço com até 10 dias');
+    const one1 = reps.filter((r) => r.advertiser_id === reps[0].advertiser_id);
+    assert.equal(one1.map((r) => r.start_date).sort()[0], day(29)); assert.equal(one1.map((r) => r.end_date).sort().at(-1), day(0), 'cobre os últimos 30 dias');
+    const h1 = (await http('GET', '/api/overview?level=ad&limit=5')).ad_history;
+    assert.equal(h1.done, h1.accounts); assert.equal(h1.complete, true); assert.ok(h1.done_at);
+    const old1 = await http('GET', `/api/overview?level=ad&limit=5&from=${day(15)}&to=${day(15)}`);
+    assert.ok(old1.total > 0 && old1.sum.spend > 0, 'depois: gasto por anúncio de 15 dias atrás');
+    const again = await W(() => backfillAds());
+    assert.equal(again.accounts, 0, 'feita uma vez por conta');
+    assert.equal(((await mock()).adReports || []).length, reps0 + reps.length, 'não pede de novo ao TikTok');
+  }
+  ok('anúncios: recuperação única dos últimos 30 dias por conta (em pedaços, marcada, não repete) e aviso da aba Anúncio');
   // Nunca diminui gasto confirmado
   await q(`UPDATE spend_daily SET spend = spend + 1000 WHERE adgroup_id = $1`, [g2.adgroup_id]);
   await W(() => syncSpend());
@@ -723,6 +749,7 @@ try {
   assert.ok(tl.length >= 35, `ferramentas: ${tl.length}`);
   for (const t of tl) { assert.equal(t.inputSchema.type, 'object'); assert.ok(t.description.length > 20, t.name); }
   const call = async (name, args) => (await rpc('tools/call', { name, arguments: args })).body.result;
+  const { TOOLS } = await import('../src/mcp/tools.js'); const TOOLS_BY = (n) => TOOLS.find((t) => t.name === n);
   const st = await call('status', {});
   assert.equal(st.isError, false); assert.equal(st.structuredContent.tiktok, true);
   const mc = await call('criar_catalogo', { name: 'Pelo Claude' });
@@ -748,6 +775,40 @@ try {
   assert.equal(ob.isError, true); assert.match(ob.content[0].text, /404/);
   const ob2 = await call('ajustar_orcamento', { advertiser_id: '1', level: 'adgroup', id: '999999', budget: '-3' });
   assert.equal(ob2.isError, true); assert.match(ob2.content[0].text, /400/);
+  // vendas pelo Claude: resumo com chargeback separado do reembolso; filtro de venda de teste e de chargeback
+  {
+    const lv = await call('listar_vendas', {});
+    assert.equal(lv.isError, false); const rs = lv.structuredContent.resumo, sm = await http('GET', '/api/sales/summary');
+    assert.equal(rs.chargebacks, sm.chargeback); assert.equal(rs.reembolsos, sm.refunded - sm.chargeback); assert.equal(rs.vendas_de_teste, sm.test); assert.equal(rs.receita, Number(sm.approved_amount));
+    assert.ok(rs.chargebacks >= 1 && rs.vendas_de_teste >= 1, 'há chargeback e venda de teste no cenário');
+    assert.ok(lv.structuredContent.vendas.some((v) => v.tipo === 'chargeback') && lv.structuredContent.vendas.some((v) => v.tipo === 'teste'));
+    const lt = (await call('listar_vendas', { filter: 'test' })).structuredContent.vendas;
+    assert.ok(lt.length === sm.test && lt.every((v) => v.is_test && v.tipo === 'teste'));
+    const ln = (await call('listar_vendas', { teste: 'exclude' })).structuredContent.vendas;
+    assert.ok(ln.length === lv.structuredContent.vendas.length - sm.test && ln.every((v) => !v.is_test));
+    const lc = (await call('listar_vendas', { filter: 'chargeback' })).structuredContent.vendas;
+    assert.ok(lc.length >= 1 && lc.every((v) => v.status === 'chargeback'));
+  }
+  // ligar/pausar e orçamento pelo Claude seguem iguais ao painel (mesmas rotas e validações)
+  {
+    const lp = TOOLS_BY('ligar_pausar'), ao = TOOLS_BY('ajustar_orcamento');
+    assert.deepEqual(lp.call({ advertiser_id: 'A', level: 'adgroup', ids: ['1'], status: 'DISABLE' }), ['POST', '/api/status-update', { advertiser_id: 'A', level: 'adgroup', ids: ['1'], status: 'DISABLE' }]);
+    assert.deepEqual(ao.call({ advertiser_id: 'A', level: 'adgroup', id: '1', budget: '50' }), ['POST', '/api/budget-update', { advertiser_id: 'A', level: 'adgroup', id: '1', budget: '50' }]);
+    assert.ok(lp.annotations.destructiveHint && ao.annotations.destructiveHint, 'continuam marcadas como ações que gastam');
+    const g = (await http('GET', '/api/overview?level=adgroup')).rows.find((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20);
+    assert.ok(g);
+    const off = await call('ligar_pausar', { advertiser_id: g.advertiser_id, level: 'adgroup', ids: [g.id], status: 'DISABLE' });
+    assert.equal(off.isError, false); assert.equal((await mock()).adgroups.find((x) => x.adgroup_id === g.id).operation_status, 'DISABLE');
+    const n0 = (await mock()).perPath['smart_plus/adgroup/status/update/'] || 0;
+    const on = await call('ligar_pausar', { advertiser_id: g.advertiser_id, level: 'adgroup', ids: [g.id], status: 'ENABLE' });
+    // (o estado final pode voltar a DISABLE pela regra automática em modo "agir" rodando no worker; vale o pedido ao TikTok)
+    assert.equal(on.isError, false); assert.deepEqual([on.structuredContent.ok, on.structuredContent.status], [true, 'ENABLE']);
+    assert.ok(((await mock()).perPath['smart_plus/adgroup/status/update/'] || 0) > n0, 'ligar chegou ao TikTok');
+    const bud = await call('ajustar_orcamento', { advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: String(g.budget).replace('.', ',') });
+    assert.equal(bud.isError, false); assert.equal((await mock()).adgroups.find((x) => x.adgroup_id === g.id).budget, Number(g.budget));
+    const low = await call('ajustar_orcamento', { advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: '5' });
+    assert.equal(low.isError, true); assert.match(low.content[0].text, /20/, 'mínimo do painel vale para o Claude');
+  }
   const miss = await call('ver_lote', {});
   assert.equal(miss.isError, true);
   const unknown = await rpc('metodo/inexistente', {});
@@ -894,6 +955,10 @@ try {
   assert.match(unknownPay.note, /oferta reconhecido/);
   const ov2 = await http('GET', '/api/admin/overview');
   assert.equal(ov2.totals.paying, 1); assert.equal(ov2.totals.mrr, 197);
+  // ciclo real de cobrança no admin (impacto de preço): checkout anual da HubPay = 'year', mensal = 'month', sem pagamento = null
+  assert.equal(ov2.workspaces.find((w) => w.users?.some((u) => u.email === 'novo@c.com')).cycle, 'year');
+  assert.equal(ov2.workspaces.find((w) => w.users?.some((u) => u.email === 'cliente@b.com')).cycle, 'month');
+  assert.ok(ov2.workspaces.filter((w) => w.plan === 'trial').every((w) => w.cycle === null));
   ok('HubPay: pagamento aprovado libera 30 dias do plano certo, repetido não soma, pagamento antes do cadastro vale quando a conta nasce (anual = 365 dias), reembolso corta, produto desconhecido fica para o admin; MRR no admin');
 
   // E-mails automáticos: boas-vindas, pagamento, senha, teste/plano acabando (uma vez por ciclo)
@@ -1020,6 +1085,8 @@ try {
   });
   const hb = await http('GET', '/api/admin/billing');
   assert.equal(hb.charges.filter((c) => c.status === 'paid').length, 2);
+  { const yr = hb.charges.find((c) => c.status === 'paid' && c.period === 'year');
+    assert.equal((await http('GET', '/api/admin/overview')).workspaces.find((w) => w.id === yr.workspace_id).cycle, 'year', 'Pix anual pago depois do mensal: ciclo anual'); }
   ok('Pix pela API da HubPay: chave testada e guardada sem aparecer, QR no console, Pix em aberto reaproveitado, cliente não vê Pix de outro, aviso falso não libera, pago = plano e +30 dias uma vez só, anual +365 pelo aviso');
 
   step('Vídeo do produto');
@@ -1078,6 +1145,32 @@ try {
     let appJs = '';
     for (const sp of scripts) { const r = await raw('GET', sp); assert.equal(r.status, 200, sp); appJs += await r.text(); }
     assert.ok(!/\son[a-z]+="/.test(appJs), 'app*.js sem on*= embutido');
+    // Telas carregadas num contexto isolado (sem navegador): Atividade do Painel pelo código do evento e tradução das recusas do TikTok
+    {
+      const vm = await import('node:vm');
+      const escH = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const ctx = vm.createContext({ ROUTES: {}, ICONS: {}, esc: escH, ago: () => 'agora', num: (n) => String(n), money: (n) => `R$ ${n}`, ic: (n) => `<i data-ic="${n}"></i>`, tip: () => '', pill: (k, t) => t,
+        emptyState: (i, t, d) => `<div class="empty">${t} ${d}</div>`, ME: { user: { is_admin: false } }, today: () => '2026-12-16', console });
+      for (const f of ['/app/app-painel.js', '/app/app-campanhas.js', '/app/app-lote.js', '/app/app-ajustes.js']) vm.runInContext(await (await raw('GET', f)).text(), ctx, { filename: f });
+      const act = (evs) => vm.runInContext('pnActivity', ctx)(evs);
+      const h1 = act([{ source: 'lotes', level: 'info', code: 'lote.criado', meta: { batch_id: 7, campaigns: 3, accounts: 1 }, message: 'texto que não deve aparecer', at: new Date().toISOString() },
+        { source: 'catalogo', level: 'info', code: 'catalogo.criado', meta: { catalog: 'Loja <X>', catalog_id: 'c 1' }, message: 'outro texto', at: new Date().toISOString() },
+        { source: 'gestao', level: 'info', code: null, meta: null, message: 'pausou a campanha Verão · Conta 01 (x@y.com)', at: new Date().toISOString() }]);
+      assert.ok(h1.includes('Lote #7 criado') && h1.includes('href="#lote/7"') && !h1.includes('texto que não deve aparecer'), 'título e link pelo código');
+      assert.ok(h1.includes('Catálogo Loja &lt;X&gt; criado') && h1.includes('href="#catalogos/c%201"'), 'link do catálogo e texto escapado');
+      assert.ok(h1.includes('Você pausou a campanha Verão à mão') && !h1.includes('x@y.com'), 'evento antigo sem código ainda cai no texto, sem e-mail');
+      const real = await http('GET', '/api/events?limit=50'), coded = real.find((e) => e.code === 'lote.criado');
+      assert.ok(coded, 'registro real tem evento com código'); assert.ok(act([coded]).includes(`#lote/${coded.meta.batch_id}`));
+      const pt = vm.runInContext('cpErrPt', ctx), lotPt = vm.runInContext('lotErrPt', ctx);
+      assert.match(pt('TikTok 40002: Budget must be at least 20 BRL'), /mínimo do TikTok \(20 BRL\)/);
+      assert.match(pt('The ad is under review'), /revisão/); assert.equal(pt('Já está pausado'), 'Já está pausado');
+      assert.match(lotPt('Advertiser account is suspended'), /suspensa/); assert.equal(lotPt('algo em português'), '');
+      const cpSrc = await (await raw('GET', '/app/app-campanhas.js')).text(), ltSrc = await (await raw('GET', '/app/app-lote.js')).text();
+      assert.ok(/toast\(`Erro: \$\{cpErrPt\(e\.message\)\}`/.test(cpSrc), 'ligar/pausar individual traduz');
+      assert.ok(/budget-update', \{[^\n]+\.catch\(\(e\) => \{ throw new Error\(cpErrPt\(e\.message\)\)/.test(cpSrc), 'orçamento individual traduz');
+      assert.ok(/cpErrPt\(res\.errs\[0\]\)/.test(cpSrc), 'ligar/pausar em massa traduz');
+      assert.ok((ltSrc.match(/lotErrPt\(/g) || []).length >= 4, 'erros de item do lote traduzem');
+    }
     assert.ok(!/<script>/.test(await (await raw('GET', '/app')).text()));
     // pedido de outro site
     const ck = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ');
@@ -1202,6 +1295,15 @@ try {
       const reads = await http('GET', `/api/catalogs/${c.catalog_id}/feed-reads`);
       assert.equal(reads.reads[0].status, 200); assert.equal(reads.reads[0].products, 3); assert.equal(reads.reads[0].tiktok, true);
       assert.ok(reads.last_ok_at && reads.n_7d >= 1);
+      // sem cache público: toda leitura chega ao servidor; com ETag igual responde 304 e também conta como leitura
+      assert.equal(fr.headers.get('cache-control'), 'no-cache'); const etag = fr.headers.get('etag'); assert.ok(etag);
+      const f304 = await fetch(cat.feed_url, { headers: { 'User-Agent': 'TikTok-Feed-Fetcher/1.0', 'If-None-Match': etag } });
+      assert.equal(f304.status, 304); assert.equal(await f304.text(), '');
+      const r2 = await http('GET', `/api/catalogs/${c.catalog_id}/feed-reads`);
+      assert.equal(r2.reads.length, reads.reads.length + 1); assert.equal(r2.reads[0].status, 304); assert.equal(r2.reads[0].products, 3);
+      await http('PUT', `/api/catalogs/${c.catalog_id}/products/P1`, { title: 'Produto P1 novo' });
+      const fNew = await fetch(cat.feed_url, { headers: { 'If-None-Match': etag } });
+      assert.equal(fNew.status, 200); assert.notEqual(fNew.headers.get('etag'), etag, 'feed mudou: ETag novo');
     });
     await as({}, async () => assert.rejects(http('GET', '/api/catalogs/x/feed-reads'), /401/));
     ok('catálogo: prévia exata de "Substituir tudo" sem gravar; leituras do link do feed com status e produtos');

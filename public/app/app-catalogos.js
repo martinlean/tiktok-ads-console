@@ -7,13 +7,14 @@ const ctFlag = (code) => `<i class="ct-flag f-${esc(String(code || '').toLowerCa
 const ctPlural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 // Leituras do link do feed (GET /api/catalogs/:id/feed-reads): a última e a lista recente
 const ctWho = (r) => (r.tiktok ? 'TikTok' : 'Outro acesso');
-const ctReadSt = (r) => (r.status === 200 ? pill('ok', `${num(r.products || 0)} ${r.products === 1 ? 'produto' : 'produtos'}`) : r.status === 402 ? pill('err', 'pausado: assinatura') : pill('err', `erro ${r.status}`));
+const ctReadOk = (r) => r.status === 200 || r.status === 304; // 304: o feed não mudou desde a última busca
+const ctReadSt = (r) => (ctReadOk(r) ? pill('ok', `${num(r.products || 0)} ${r.products === 1 ? 'produto' : 'produtos'}${r.status === 304 ? ' · sem mudança' : ''}`) : r.status === 402 ? pill('err', 'pausado: assinatura') : pill('err', `erro ${r.status}`));
 function ctFeedLine(fr) {
   if (!fr) return '';
   const last = fr.reads?.[0];
   if (!last) return `<span class="ct-fread">${ic('clock')}Ninguém buscou o link ainda${tip('Quando o TikTok (ou qualquer um com o link) baixar o feed, a hora aparece aqui.')}</span>`;
   const lastTk = fr.reads.find((r) => r.tiktok);
-  return `<span class="ct-fread${last.status === 200 ? '' : ' bad'}">${ic('clock')}${lastTk ? `TikTok buscou ${ctAgo(lastTk.at)}` : `Buscado ${ctAgo(last.at)}`}${last.status === 200 ? '' : ` · ${last.status === 402 ? 'pausado' : `erro ${last.status}`}`}${tip(`${num(fr.n_7d)} leitura${fr.n_7d === 1 ? '' : 's'} nos últimos 7 dias. A lista completa fica na aba Publicar.`)}</span>`;
+  return `<span class="ct-fread${ctReadOk(last) ? '' : ' bad'}">${ic('clock')}${lastTk ? `TikTok buscou ${ctAgo(lastTk.at)}` : `Buscado ${ctAgo(last.at)}`}${ctReadOk(last) ? '' : ` · ${last.status === 402 ? 'pausado' : `erro ${last.status}`}`}${tip(`${num(fr.n_7d)} leitura${fr.n_7d === 1 ? '' : 's'} nos últimos 7 dias. A lista completa fica na aba Publicar.`)}</span>`;
 }
 function ctFeedReads(fr) {
   const reads = (fr?.reads || []).slice(0, 6);

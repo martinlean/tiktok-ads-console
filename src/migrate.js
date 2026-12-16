@@ -210,6 +210,13 @@ CREATE TABLE IF NOT EXISTS feed_reads (
 );
 CREATE INDEX IF NOT EXISTS feed_reads_cat ON feed_reads(workspace_id, catalog_id, id DESC);`,
   },
+  {
+    // Recuperação única dos últimos 30 dias de gasto por anúncio, marcada por conta
+    v: 10,
+    sql: `
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ad_backfill_at timestamptz;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ad_backfill_tries int NOT NULL DEFAULT 0;`,
+  },
 ];
 
 let done = null;

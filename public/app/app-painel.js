@@ -306,14 +306,17 @@ function pnTop(rows, rule) {
       <span class="n"><small>Lucro</small><span class="${pf >= 0 ? 'ok-t' : 'err-t'}">${money(pf)}</span></span></a>`; }).join('')}</div></div>`;
 }
 
-// Atividade em frases: ícone por tipo, sem e-mail nem ID cru
+// Atividade em frases: título e link pelo código do evento (o mesmo mapa do Registro, regHuman em app-ajustes.js); ícone por tipo, sem e-mail
 function pnActivity(events) {
-  const KIND = { regra: ['zap', 'Regra'], regras: ['zap', 'Regra'], gestao: ['pencil', 'Gestão'], lote: ['upload', 'Lote'], vendas: ['vendas', 'Vendas'], webhook: ['vendas', 'Vendas'], catalogo: ['catalogos', 'Catálogo'], conexoes: ['conexoes', 'Conexões'], gasto: ['wallet', 'Gasto'], mcp: ['sparkles', 'Claude'], 'events-api': ['send', 'Eventos'] };
+  const KIND = { regra: ['zap', 'Regra'], regras: ['zap', 'Regra'], gestao: ['pencil', 'Gestão'], lote: ['upload', 'Lote'], lotes: ['upload', 'Lote'], vendas: ['vendas', 'Vendas'], webhook: ['vendas', 'Vendas'], catalogo: ['catalogos', 'Catálogo'], conexoes: ['conexoes', 'Conexões'], gasto: ['wallet', 'Gasto'], anuncios: ['wallet', 'Anúncios'], mcp: ['sparkles', 'Claude'], 'events-api': ['send', 'Eventos'], cobranca: ['coins', 'Cobrança'] };
   if (!events.length) return emptyState('clock', 'Nada ainda', 'Pausas, mudanças de orçamento, lotes e vendas aparecem aqui.');
-  const clean = (m) => esc(String(m).replace(/\s*\(?\b[\w.+-]+@[\w-]+\.[\w.]+\)?/g, '').replace(/\b\d{15,}\b/g, '').replace(/\s{2,}/g, ' ').trim());
-  const human = (m) => { const s = clean(m); return s.charAt(0).toUpperCase() + s.slice(1); };
-  return `<ol class="pn-act">${events.slice(0, 6).map((e) => { const k = KIND[e.source] || ['activity', e.source]; const [msg, extra] = human(e.message).split(' · ');
-    return `<li class="${e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : ''} k-${esc(e.source)}"><span class="pn-act-ico">${pnIc(k[0])}</span><div><span class="pn-act-msg">${msg}</span>${extra ? `<small>${extra}</small>` : ''}</div><span class="pn-act-t">${ago(e.at)}<small>${esc(k[1])}</small></span></li>`; }).join('')}</ol>`;
+  const clean = (m) => String(m || '').replace(/\s*\(?\b[\w.+-]+@[\w-]+\.[\w.]+\)?/g, '').replace(/\s{2,}/g, ' ').trim();
+  return `<ol class="pn-act">${events.slice(0, 6).map((e) => {
+    const k = KIND[e.source] || ['activity', typeof regSrc === 'function' ? regSrc(e.source) : e.source];
+    const h = typeof regHuman === 'function' ? regHuman(e) : { title: e.message, sub: '', acts: [] };
+    const title = clean(h.title), sub = clean(h.sub), href = (h.acts || [])[0]?.[1] || '';
+    const msg = href ? `<a class="pn-act-msg" href="${esc(href)}">${esc(title)}</a>` : `<span class="pn-act-msg">${esc(title)}</span>`;
+    return `<li class="${e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : ''} k-${esc(e.source)}"${e.code ? ` data-code="${esc(e.code)}"` : ''}><span class="pn-act-ico">${pnIc(k[0])}</span><div>${msg}${sub ? `<small>${esc(sub)}</small>` : ''}</div><span class="pn-act-t">${ago(e.at)}<small>${esc(k[1])}</small></span></li>`; }).join('')}</ol>`;
 }
 
 /* ======================= Conexões (usado também por Subir em massa) ======================= */

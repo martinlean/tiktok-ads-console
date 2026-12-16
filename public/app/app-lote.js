@@ -20,6 +20,9 @@ const LOT_ERR = {
   other: { t: 'Outro erro do TikTok', d: 'Veja o detalhe técnico abaixo. Se não for algo do modelo, refazer costuma resolver.', a: [] },
 };
 
+// Erro de item sem causa conhecida (kind "other") que veio em inglês: tradução pelo mesmo tradutor da tela de Campanhas
+const lotErrPt = (e) => { const raw = String(e || ''), t = raw && typeof cpErrPt === 'function' ? cpErrPt(raw) : raw; return t && t !== raw ? t : ''; };
+
 // Tempo que falta, pelo ritmo real dos itens já terminados (o servidor calcula em d.eta)
 function lotEta(eta) {
   if (!eta) return '';
@@ -54,7 +57,7 @@ ROUTES.lote = async (id) => {
   for (const i of err) { const k = i.error_kind || 'other'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
   const errCard = (k, list) => { const m = LOT_ERR[k] || LOT_ERR.other, accs = [...new Set(list.map((i) => i.account || i.advertiser_id))], raw = [...new Set(list.map((i) => i.error))].slice(0, 3);
     return `<div class="lt-err"><span class="lt-err-ico">${ic('alert')}</span><div class="lt-err-b"><div class="lt-err-h"><b>${m.t}${accs.length === 1 ? ` · ${esc(accs[0])}` : ''}</b><small class="faint">${list.length} campanha${list.length === 1 ? '' : 's'} · ${accs.length === 1 ? esc(accs[0]) : `${accs.length} contas`}</small></div>
-      <p class="muted">${m.d}</p><div class="row">${m.a.map(([h, i, l]) => `<a class="btn sm" href="${h === 'tpl' ? tplLink : h}">${ic(i)}${l}</a>`).join('')}<details class="lt-raw"><summary>Detalhe</summary>${raw.map((r) => `<code class="mono">${esc(r)}</code>`).join('')}</details></div></div></div>`; };
+      <p class="muted">${k === 'other' && list.some((i) => lotErrPt(i.error)) ? [...new Set(list.map((i) => lotErrPt(i.error)).filter(Boolean))].slice(0, 3).map(esc).join(' ') : m.d}</p><div class="row">${m.a.map(([h, i, l]) => `<a class="btn sm" href="${h === 'tpl' ? tplLink : h}">${ic(i)}${l}</a>`).join('')}<details class="lt-raw"><summary>Detalhe</summary>${raw.map((r) => `<code class="mono">${esc(r)}</code>`).join('')}</details></div></div></div>`; };
 
   // por conta
   const accs = new Map();
@@ -112,7 +115,7 @@ ROUTES.lote = async (id) => {
       const bar = `<span class="lt-steps${i.state === 'error' ? ' err' : ''}" title="${esc(i.step || '')}">${LOT_STEPS.map((_, n) => `<i class="${n < sx || i.state === 'done' ? 'on' : n === sx && i.state !== 'pending' ? (i.state === 'error' ? 'bad' : 'cur') : ''}"></i>`).join('')}</span>`;
       const stepTxt = i.state === 'done' ? (b.activated_at ? 'criado e ativado' : 'criado (pausado)') : i.state === 'error' ? `parou em: ${esc(LOT_STEPS[Math.min(sx, 4)].toLowerCase())}` : i.state === 'pending' ? 'esperando a vez' : i.state === 'canceled' ? 'cancelada' : esc(lotStepTxt(i.step));
       const sit = { pending: pill('off', 'na fila'), working: '<span class="pill info live"><i></i>subindo</span>', done: pill('ok', 'criada'), error: pill('err', 'erro'), canceled: pill('off', 'cancelada') }[i.state] || esc(i.state);
-      const why = i.state === 'error' ? `<small class="err-t lt-why" title="${esc(i.error || '')}">${esc((LOT_ERR[i.error_kind] || LOT_ERR.other).t)}</small>` : i.state === 'pending' && i.error ? '<small class="faint lt-why">tenta de novo em 1 min</small>' : '';
+      const why = i.state === 'error' ? `<small class="err-t lt-why" title="${esc(i.error || '')}">${esc((!LOT_ERR[i.error_kind] || i.error_kind === 'other') && lotErrPt(i.error) ? lotErrPt(i.error) : (LOT_ERR[i.error_kind] || LOT_ERR.other).t)}</small>` : i.state === 'pending' && i.error ? '<small class="faint lt-why">tenta de novo em 1 min</small>' : '';
       const fix = i.state === 'error' ? `<span class="lt-fix">${(i.video_errors || []).slice(0, 3).map((v) => `<button type="button" class="btn sm" data-rv="${v.video_id}" data-adv="${esc(i.advertiser_id)}" title="${esc(`${v.name}: ${v.error || ''}`)}">${ic('video')}Refazer vídeo${(i.video_errors || []).length > 1 ? ` ${esc(String(v.name).slice(0, 14))}` : ''}</button>`).join('')}<button type="button" class="btn sm" data-ri="${i.id}" aria-label="Refazer a campanha ${i.seq}">${ic('refresh')}Refazer</button></span>` : '';
       return `<tr><td class="mono faint">${i.seq}</td><td class="nowrap">${esc(i.account || i.advertiser_id)}</td><td><code class="mono lt-cn">${esc(i.campaign_name)}</code><small class="mono faint">${i.campaign_id ? esc(i.campaign_id) : 'ainda sem ID'}</small></td>
         <td>${bar}<small class="faint">${stepTxt}</small></td><td class="small nowrap${rej ? ' err-t' : ''}">${ads.length ? `${ok}/${ads.length} ${rej ? `· ${rej} reprovado${rej === 1 ? '' : 's'}` : i.review?.pending ? `· ${i.review.pending} em análise` : 'aprovados'}` : '—'}</td><td>${sit}${why}${fix}</td></tr>`; }).join('')}</tbody></table>
@@ -127,7 +130,7 @@ ROUTES.lote = async (id) => {
     const rv = e.target.closest('[data-rv]');
     if (rv) return run(rv, async () => {
       const r = await api('POST', `/api/videos/${rv.dataset.rv}/retry`, { advertiser_id: rv.dataset.adv });
-      if (!r.ok) throw new Error(`o vídeo falhou de novo: ${r.error}`);
+      if (!r.ok) throw new Error(`o vídeo falhou de novo: ${lotErrPt(r.error) || r.error}`);
       toast(`Vídeo enviado à conta${r.requeued ? ` · ${r.requeued} campanha${r.requeued === 1 ? '' : 's'} de volta na fila` : ''}`); route();
     });
   };

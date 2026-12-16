@@ -1,5 +1,6 @@
 // Aplicação web: site público, autorização do TikTok, API do painel e webhook de vendas.
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config, tiktokReady } from './config.js';
 import { q, one, all, getSetting, setSetting, logEvent } from './db.js';
@@ -297,7 +298,11 @@ r.on('GET', '/api/admin/overview', async (req, res) => {
       (SELECT count(*) FROM accounts a WHERE a.workspace_id=w.id AND a.enabled)::int AS accounts,
       (SELECT count(*) FROM catalogs c WHERE c.workspace_id=w.id)::int AS catalogs,
       (SELECT count(*) FROM catalog_products p JOIN catalogs c ON c.catalog_id=p.catalog_id WHERE c.workspace_id=w.id)::int AS products,
-      (SELECT count(*) FROM batches b WHERE b.workspace_id=w.id)::int AS batches
+      (SELECT count(*) FROM batches b WHERE b.workspace_id=w.id)::int AS batches,
+      -- ciclo de cobrança do último pagamento aplicado: Pix do console (period) ou link de checkout da HubPay (dias do produto/oferta)
+      (SELECT x.cycle FROM (SELECT c.paid_at AS at, c.period AS cycle FROM billing_charges c WHERE c.workspace_id=w.id AND c.status='paid'
+         UNION ALL SELECT e.received_at, CASE WHEN e.days >= 365 THEN 'year' ELSE 'month' END FROM billing_events e WHERE e.workspace_id=w.id AND e.applied AND e.days IS NOT NULL) x
+       ORDER BY x.at DESC NULLS LAST LIMIT 1) AS cycle
     FROM workspaces w ORDER BY w.id`);
   const plans = await getPlans();
   const list = rows.map((w) => ({ ...w, mcp_token: undefined, access: accessOf(w) }));
@@ -535,6 +540,13 @@ r.on('GET', '/api/overview', async (req, res) => {
         AND ($4::text[] IS NULL OR s.campaign_id IN (SELECT campaign_id FROM spend_daily WHERE workspace_id=$3 AND advertiser_id = ANY($4))))::int AS sales
     FROM generate_series(GREATEST(LEAST($1::date, $2::date - 13), $2::date - 91), $2::date, interval '1 day') d ORDER BY 1`, [from, to, ws(), adv]);
   const extra = await overviewExtras({ level, rows, adv, today });
+  // Anúncio: quantas contas já têm os últimos 30 dias recuperados (antes disso o gasto por anúncio só existia dali para frente)
+  if (level === 'ad') {
+    const h = await one(`SELECT count(*)::int AS accounts, count(*) FILTER (WHERE a.ad_backfill_at IS NOT NULL)::int AS done,
+        count(*) FILTER (WHERE a.ad_backfill_at IS NULL AND a.ad_backfill_tries >= 5)::int AS failed, max(a.ad_backfill_at) AS done_at
+      FROM accounts a JOIN connections c ON c.id = a.connection_id AND NOT c.revoked WHERE a.workspace_id=$1 AND a.enabled AND ($2::text[] IS NULL OR a.advertiser_id = ANY($2))`, [ws(), adv]);
+    extra.ad_history = { ...h, days: 30, complete: h.accounts > 0 && h.done + h.failed >= h.accounts };
+  }
   if (paged) return send(res, 200, { from, to, level, bc, acc, ...pageRows(rows, u.searchParams), totals, prev, series, ...extra });
   send(res, 200, { from, to, level, bc, acc, rows, totals, prev, series, ...extra });
 });
@@ -858,7 +870,7 @@ r.on('POST', '/api/catalogs/:id/products/compare', async (req, res, p) => send(r
 r.on('GET', '/api/catalogs/:id/feed-reads', async (req, res, p) => {
   const cat = await getCatalog(p.id);
   const reads = await all('SELECT id, at, status, products, ms, ua FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 ORDER BY id DESC LIMIT 30', [ws(), cat.catalog_id]);
-  const sum = await one(`SELECT count(*) FILTER (WHERE at > now() - interval '7 days')::int AS n_7d, max(at) FILTER (WHERE status=200) AS last_ok_at FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2`, [ws(), cat.catalog_id]);
+  const sum = await one(`SELECT count(*) FILTER (WHERE at > now() - interval '7 days')::int AS n_7d, max(at) FILTER (WHERE status IN (200,304)) AS last_ok_at FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2`, [ws(), cat.catalog_id]);
   send(res, 200, { reads: reads.map((x) => ({ ...x, tiktok: /tiktok|bytedance|bytespider/i.test(x.ua || '') })), n_7d: sum.n_7d, last_ok_at: sum.last_ok_at });
 });
 r.on('PUT', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await upsertProduct(p.id, p.sku, await readBody(req))));
@@ -888,8 +900,17 @@ r.on('GET', '/feeds/:file', async (req, res, p) => {
   const access = accessOf(await one('SELECT * FROM workspaces WHERE id=$1', [cat.workspace_id]));
   if (!access.ok) { await read(402); throw new HttpError(402, 'feed pausado: a assinatura deste console não está ativa'); }
   const rows = await all('SELECT data FROM catalog_products WHERE catalog_id=$1 AND valid ORDER BY sku_id', [cat.catalog_id]);
+  const csv = productsCsv(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL');
+  // no-cache: toda leitura chega ao servidor (CDN/TikTok revalidam) e fica no histórico; sem mudança responde 304 sem corpo
+  const etag = `"${createHash('sha1').update(csv).digest('base64url').slice(0, 27)}"`;
+  const hdr = { 'Cache-Control': 'no-cache', ETag: etag, 'X-Robots-Tag': 'noindex' };
+  const inm = String(req.headers['if-none-match'] || '');
+  if (inm && inm.split(',').some((t) => t.trim().replace(/^W\//, '') === etag || t.trim() === '*')) {
+    await read(304, rows.length);
+    res.writeHead(304, hdr); return res.end();
+  }
   await read(200, rows.length);
-  send(res, 200, productsCsv(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL'), { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' });
+  send(res, 200, csv, { 'Content-Type': 'text/csv; charset=utf-8', ...hdr });
 }, { public: true });
 
 /* ---------------- Gestão (ligar/pausar) e planilha de campanhas ---------------- */
@@ -979,7 +1000,10 @@ r.on('GET', '/api/sales', async (req, res) => {
   if (f === 'unattributed') w.push(`s.status='approved' AND NOT s.is_test AND (s.adgroup_id IS NULL OR ${OUTSIDE})`);
   else if (f === 'attributed') w.push(`s.status='approved' AND NOT s.is_test AND s.adgroup_id IS NOT NULL AND NOT ${OUTSIDE}`);
   else if (f === 'refunded') w.push(`s.status IN ('refunded','chargeback')`);
+  else if (f === 'chargeback') w.push(`s.status='chargeback'`);
   else if (f === 'test') w.push('s.is_test');
+  // venda de teste: test=exclude tira, test=only deixa só elas (o filtro "test" acima faz o mesmo que only)
+  if (u.get('test') === 'exclude') w.push('NOT s.is_test'); else if (u.get('test') === 'only') w.push('s.is_test');
   const limit = Math.min(500, Math.max(1, Number(u.get('limit')) || 300)), offset = Math.max(0, Number(u.get('offset')) || 0);
   const rows = await all(`SELECT s.id, s.gateway, s.status, s.amount, s.currency, s.campaign_id, s.adgroup_id, s.ad_id, s.utm, s.sold_at, s.received_at, s.event_sent, s.raw,
       s.is_test, s.test_source, s.event_at, s.event_status, s.event_error,

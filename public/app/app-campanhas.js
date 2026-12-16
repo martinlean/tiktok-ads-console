@@ -12,6 +12,7 @@ const cpHasBudget = (level) => level === 'campaign' || level === 'adgroup';
 const cpFem = (level) => level === 'campaign' || level === 'account';
 
 // Traduz as recusas mais comuns do TikTok ao mudar orçamento; o resto aparece como veio.
+// Recusas do TikTok (em inglês) em português; o que não reconhece volta como veio. Usado também em app-lote.js.
 const cpErrPt = (m) => {
   const t = String(m || 'erro');
   let r;
@@ -20,6 +21,12 @@ const cpErrPt = (m) => {
   if (/budget.*(lower|less) than.*spen|spent/i.test(t)) return 'O orçamento novo é menor do que já foi gasto hoje.';
   if (/rate limit|too many|qps/i.test(t)) return 'O TikTok pediu para ir mais devagar. Tente de novo em instantes.';
   if (/access.?token|permission|unauthori/i.test(t)) return 'Sem permissão nesta conta. Reconecte em Conexões.';
+  if (/(in|under|pending) review/i.test(t)) return 'Ainda em revisão no TikTok. Espere a aprovação e tente de novo.';
+  if (/(advertiser|account).*(suspend|disabled|not active|inactive|frozen)/i.test(t)) return 'A conta está suspensa ou fora de uso no TikTok.';
+  if (/insufficient|balance/i.test(t)) return 'Conta sem saldo no TikTok.';
+  if (/has been deleted|already deleted|is deleted/i.test(t)) return 'Já foi apagado no TikTok.';
+  if (/does not exist|not exist|not found/i.test(t)) return 'Não encontrado no TikTok (pode ter sido apagado).';
+  if (/internal error|system error|system busy|timed? ?out|service unavailable/i.test(t)) return 'O TikTok ficou instável. Tente de novo em instantes.';
   return t;
 };
 // Preferências do usuário no servidor (cai para o navegador se o servidor não responder)
@@ -55,6 +62,15 @@ async function cpAllRows(st, cap = 5000) {
     if (out.length >= d.total || !d.rows.length) break;
   }
   return out;
+}
+
+// Anúncio sem linhas: diz se o histórico de 30 dias por anúncio já foi recuperado (ad_history do /api/overview)
+function cpAdEmpty(h) {
+  const btn = '<button type="button" class="btn sm" data-l="adgroup">Ver por conjunto</button>';
+  if (!h?.complete) return emptyState('activity', 'Sem gasto por anúncio no período', `Os últimos ${h?.days || 30} dias de cada conta estão sendo lidos do TikTok${h?.accounts ? ` (${num(h.done)} de ${num(h.accounts)} ${h.accounts === 1 ? 'conta' : 'contas'})` : ''}. Enquanto isso, veja por conjunto.`, btn);
+  const lim = new Date(`${today()}T12:00:00Z`); lim.setUTCDate(lim.getUTCDate() - ((h.days || 30) - 1));
+  if (PN.from < lim.toISOString().slice(0, 10)) return emptyState('activity', 'Sem gasto por anúncio no período', `O gasto por anúncio cobre os últimos ${h.days || 30} dias. Datas anteriores aparecem por campanha e conjunto.`, btn);
+  return emptyState('activity', 'Sem gasto por anúncio no período', 'Nenhum anúncio gastou nessas datas.', btn);
 }
 
 ROUTES.campanhas = async (arg) => {
@@ -115,7 +131,7 @@ ROUTES.campanhas = async (arg) => {
         <div class="cp-pager"><label class="cp-size"><span class="faint small">Por página</span><select id="cpSize" aria-label="Linhas por página">${CP_SIZES.map((n) => `<option value="${n}"${n === st.size ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
           ${pages > 1 ? `<span class="mono faint small">${st.page + 1}/${pages}</span><button type="button" class="btn icon sm" data-pg="-1" aria-label="Página anterior"${st.page ? '' : ' disabled'}>${ic('back')}</button><button type="button" class="btn icon sm" data-pg="1" aria-label="Próxima página"${st.page < pages - 1 ? '' : ' disabled'}>${ic('arrow')}</button>` : ''}</div></div>`
     : filtered && counts.all ? emptyState('search', 'Nada com esse filtro', 'Troque a busca ou o filtro de status.', '<button type="button" class="btn sm" id="cpReset">Limpar filtros</button>')
-    : st.level === 'ad' ? emptyState('activity', 'Sem gasto por anúncio no período', 'O gasto de cada anúncio é lido do TikTok a cada 5 minutos, a partir de agora. Períodos antigos aparecem só por campanha e conjunto.', '<button type="button" class="btn sm" data-l="adgroup">Ver por conjunto</button>')
+    : st.level === 'ad' ? cpAdEmpty(d.ad_history)
     : emptyState('activity', STATUS.accounts ? 'Sem gasto nem vendas no período' : 'Suas campanhas aparecem aqui', 'Com gasto, vendas, ROI e lucro de cada uma, e o botão para pausar ou ligar.', `<a class="btn primary" href="#massa">${ic('upload')}Subir em massa</a>`)}
   </div>`;
   if ($('#cpAll')) $('#cpAll').indeterminate = !allSel && someSel;
@@ -227,9 +243,9 @@ function cpBindManage(st, rows, total) {
       if (r) r.active = on;
       const msg = `${Nome} ${on ? 'ligad' : 'pausad'}${a}`;
       if (on) toast(msg);
-      else toastUndo(msg, async () => { await api('POST', '/api/status-update', { advertiser_id: el.dataset.adv, level, ids: [el.dataset.tg], status: 'ENABLE' }); toast(`${Nome} religad${a}`); route(); });
+      else toastUndo(msg, async () => { try { await api('POST', '/api/status-update', { advertiser_id: el.dataset.adv, level, ids: [el.dataset.tg], status: 'ENABLE' }); toast(`${Nome} religad${a}`); } catch (e) { toast(`Erro: ${cpErrPt(e.message)}`, 6000); } route(); });
       route();
-    } catch (e) { el.checked = !on; el.disabled = false; toast(`Erro: ${e.message}`, 6000); }
+    } catch (e) { el.checked = !on; el.disabled = false; toast(`Erro: ${cpErrPt(e.message)}`, 6000); }
   }));
   // orçamento numa linha: popover preso à célula
   $$('[data-bud]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const r = byId(b.dataset.bud); if (r) cpBudgetPop(b, r, level); }));
@@ -254,7 +270,7 @@ function cpBindManage(st, rows, total) {
 }
 function cpReport(res, nome, a, verb) {
   if (res.ok) toast(`${res.ok} ${nome}${res.ok > 1 ? 's' : ''} ${verb}${a}${res.ok > 1 ? 's' : ''}`);
-  if (res.errs.length) toast(`Erro: ${res.errs[0]}`, 6000);
+  if (res.errs.length) toast(`Erro: ${cpErrPt(res.errs[0])}`, 6000);
 }
 
 // Popover de orçamento: atalhos −20%…+50%, aviso acima de 30%, "subir só 30%"
@@ -287,7 +303,7 @@ function cpBudgetPop(anchor, r, level) {
   const outside = (e) => { if (!pop.contains(e.target) && e.target !== anchor) close(); };
   const save = (v, btn) => run(btn, async () => {
     if (!(v > 0)) throw new Error('informe um valor maior que zero');
-    await api('POST', '/api/budget-update', { advertiser_id: r.advertiser_id, level, id: r.id, budget: Math.round(v * 100) / 100 });
+    await api('POST', '/api/budget-update', { advertiser_id: r.advertiser_id, level, id: r.id, budget: Math.round(v * 100) / 100 }).catch((e) => { throw new Error(cpErrPt(e.message)); });
     close(); toast('Orçamento atualizado no TikTok'); route();
   });
   pop.querySelectorAll('[data-pct]').forEach((b) => (b.onclick = () => set(old * (1 + Number(b.dataset.pct) / 100))));
