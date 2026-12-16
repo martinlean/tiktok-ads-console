@@ -30,7 +30,7 @@ import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
 import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
 import { createCharge, getCharge, refreshPending, chargeFromWebhook, chargesOf, hubpayStatus, saveHubpayKey, testHubpay } from './services/hubpay.js';
 import { uploadToken, registerMedia, listMedia, deleteMedia } from './services/media.js';
-import { mailReady, sendMail, TEXTOS, render, welcome } from './services/emails.js';
+import { mailReady, sendMail, TEXTOS, render, welcome, AVISOS, emailPrefs } from './services/emails.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const secure = () => config.publicUrl.startsWith('https');
@@ -306,7 +306,10 @@ r.on('GET', '/api/admin/emails/:kind', async (req, res, p) => {
   await superAdmin(req);
   const f = TEXTOS[p.kind];
   if (!f) throw new HttpError(404, `tipos: ${Object.keys(TEXTOS).join(', ')}`);
-  const t = f({ nome: 'Ana', empresa: 'Loja Exemplo', plano: 'Pro', ate: '23/12/2026', dias: 2, email: 'voce@exemplo.com', link: `${config.publicUrl}/app`, minutos: 60 });
+  const t = f({ nome: 'Ana', empresa: 'Loja Exemplo', plano: 'Pro', ate: '23/12/2026', dias: 2, email: 'voce@exemplo.com', link: `${config.publicUrl}/app`, minutos: 60,
+    id: 1, lote: 'Kit Skincare 16/12', campanhas: 12, erros: 0, contas: 12, anuncios: 288, modo: 'act', resumo: 'pausou 3 conjuntos',
+    tabela: '<p style="color:#8A8A93">(a tabela real aparece aqui)</p>', conexao: 'Business Center principal', desde: '15/12/2026', erro: 'access token invalid',
+    periodo: '08/12 a 14/12', gasto: 'R$ 4.812,30', receita: 'R$ 9.130,00', cards: '' });
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(render(t).html);
 }, { open: true });
@@ -710,10 +713,12 @@ r.on('GET', '/api/settings', async (req, res) => {
   send(res, 200, {
     telegram: await getSetting('telegram', { enabled: true, chat_id: ws() === 1 ? config.telegram.chatId : '' }),
     events: { enabled: !!ev.enabled, pixel_code: ev.pixel_code || '', test_event_code: ev.test_event_code || '', has_token: !!ev.token_enc },
+    emails: { on: mailReady(), prefs: await emailPrefs(ws()), labels: AVISOS },
   });
 });
 r.on('PUT', '/api/settings', async (req, res) => {
   const b = await readBody(req);
+  if (b.emails) await setSetting('emails', Object.fromEntries(Object.keys(AVISOS).map((k) => [k, b.emails[k] !== false])));
   if (b.telegram) await setSetting('telegram', { enabled: b.telegram.enabled !== false, chat_id: String(b.telegram.chat_id || '') });
   if (b.events) {
     const cur = await getSetting('events', {});

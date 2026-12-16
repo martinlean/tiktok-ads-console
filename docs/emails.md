@@ -12,6 +12,12 @@ Para ver como cada um fica, entre como admin e abra `/api/admin/emails/<tipo>`.
 | `teste_acabou` | até 3 dias depois do fim do teste | worker |
 | `plano_vence` | 3 dias antes do fim do plano pago (`LEMBRETE_DIAS.plano`) | worker |
 | `plano_venceu` | até 3 dias depois do fim do plano | worker |
+| `lote_pronto` | quando um lote termina de subir (um e-mail por lote, com os erros) | worker, a cada 10 min |
+| `regra` | a regra automática pausou/religou (ou sugeriu, no modo aviso); no máximo 1 por hora | worker |
+| `conexao_caiu` | a autorização do TikTok venceu ou foi revogada; no máximo 1 por dia por conexão | worker |
+| `resumo` | segunda depois das 8h (Brasília): gasto, vendas, ROI vs semana anterior, top 5 campanhas, campanhas sem venda | worker |
+
+Os 4 últimos só saem para clientes com acesso ativo, e cada cliente liga/desliga em **Ajustes › E-mails de aviso**. Erro de configuração do servidor (ex.: falta `TIKTOK_APP_ID`) não vira e-mail para o cliente.
 
 Cada aviso é registrado em `email_log` com o cliente, o tipo e a data do ciclo, então nunca sai duas vezes no mesmo ciclo. Se o envio falha, o registro é apagado e o worker tenta de novo na volta seguinte.
 
@@ -27,4 +33,5 @@ Cada aviso é registrado em `email_log` com o cliente, o tipo e a data do ciclo,
 - [ ] **Nome no portal do TikTok:** quando o portal disser Kardume, nada muda aqui (os e-mails já usam Kardume), mas conferir o rodapé.
 - [ ] **Logo:** trocar a bolinha lime do topo pela logo em imagem hospedada (PNG em dmhub.digital), quando houver versão final.
 - [ ] **Suporte:** o rodapé usa `CONTACT_EMAIL`. Trocar por um e-mail de suporte dedicado, se houver.
-- [ ] **E-mails que ainda podem ser criados:** primeiro lote subido, regra automática pausou campanhas, conexão do TikTok caiu, resumo semanal de gasto e vendas.
+- [ ] **Resumo semanal:** quando o painel ganhar lucro, ROI por produto ou nível de anúncio, incluir no resumo.
+- [ ] **Ajustes:** a tela de Ajustes vai ser redesenhada; manter o bloco "E-mails de aviso" no desenho novo.

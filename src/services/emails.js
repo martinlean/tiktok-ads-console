@@ -74,9 +74,46 @@ export const TEXTOS = {
     botao: 'Criar senha nova', link: v.link,
     rodape: `O link vale por ${v.minutos} minutos e só funciona uma vez. Se não foi você, ignore este e-mail: a senha atual continua valendo.`,
   }),
+  // ---- Avisos de operação (cada cliente liga/desliga em Ajustes > E-mails de aviso)
+  lote_pronto: (v) => ({
+    assunto: v.erros ? `Lote "${v.lote}" pronto, com ${v.erros} erro${v.erros === 1 ? '' : 's'}` : `Lote "${v.lote}" pronto: ${v.anuncios} anúncios criados`,
+    titulo: v.erros ? 'Seu lote terminou, com erros' : 'Seu lote está pronto',
+    corpo: `<p>O lote <b>${v.lote}</b> terminou: <b>${v.campanhas} campanha${v.campanhas === 1 ? '' : 's'}</b> e <b>${v.anuncios} anúncio${v.anuncios === 1 ? '' : 's'}</b> criados em <b>${v.contas} conta${v.contas === 1 ? '' : 's'}</b>.</p>
+${v.erros ? `<p><b style="color:#FA7F75">${v.erros} campanha${v.erros === 1 ? '' : 's'} não subiu${v.erros === 1 ? '' : 'ram'}.</b> No lote, o botão "Refazer erros" tenta de novo só essas.</p>` : ''}
+<p>Tudo nasce pausado: revise e ative quando quiser começar a gastar.</p>`,
+    botao: 'Abrir o lote', link: app(`lote/${v.id}`),
+  }),
+  regra: (v) => ({
+    assunto: v.modo === 'act' ? `Regra automática: ${v.resumo}` : `Regra automática sugere: ${v.resumo}`,
+    titulo: v.modo === 'act' ? 'A regra automática agiu' : 'A regra automática tem sugestões',
+    corpo: `<p>${v.modo === 'act' ? 'Desde o último aviso, a regra mexeu nestes conjuntos:' : 'A regra está no modo aviso: ela não mexeu em nada, só sugere:'}</p>${v.tabela}`,
+    botao: 'Ver no painel', link: app('painel'),
+  }),
+  conexao_caiu: (v) => ({
+    assunto: 'Sua conexão com o TikTok caiu',
+    titulo: 'Reconecte o TikTok',
+    corpo: `<p>A conexão <b>${v.conexao}</b> parou de responder${v.desde ? ` desde <b>${v.desde}</b>` : ''}. Enquanto ela estiver fora, o Kardume não lê gasto, não sobe lotes e a regra automática não age nessas contas.</p>
+<p>Normalmente é só autorizar de novo: abra Conexões e clique em Reconectar.</p>
+<p style="color:#8A8A93;font-size:13px">Detalhe técnico: ${v.erro}</p>`,
+    botao: 'Reconectar', link: app('conexoes'),
+  }),
+  resumo: (v) => ({
+    assunto: `Sua semana no TikTok Ads: ${v.gasto} gastos, ${v.receita} em vendas`,
+    titulo: `Resumo da semana ${v.periodo}`,
+    corpo: `${v.cards}${v.tabela}<p style="color:#8A8A93;font-size:13px">Vendas atribuídas por UTM. ROI = vendas ÷ gasto. Comparado com os 7 dias anteriores.</p>`,
+    botao: 'Abrir o painel', link: app('painel'),
+  }),
 };
 // Quantos dias antes do fim sai cada lembrete
 export const LEMBRETE_DIAS = { teste: 2, plano: 3 };
+// Avisos que o cliente pode desligar (Ajustes). Todos começam ligados.
+export const AVISOS = {
+  lote: 'Lote pronto (com ou sem erros)',
+  regra: 'Regra automática pausou ou religou conjuntos (no máximo 1 por hora)',
+  conexao: 'Conexão com o TikTok caiu (no máximo 1 por dia)',
+  resumo: 'Resumo da semana, segunda de manhã',
+};
+export const RESUMO_HORA = 8; // segunda-feira, horário de Brasília
 // ---------------------------------------------------------------- fim dos textos
 
 // Layout escuro da direção 21, só com tabelas e estilos inline (funciona no Gmail, Outlook e celular).
@@ -171,3 +208,112 @@ export async function paymentConfirmed(workspaceId) {
   if (!w?.paid_until) return false;
   return notify(workspaceId, 'pagamento_ok', new Date(w.paid_until).toISOString(), { ate: fmtDate(w.paid_until) });
 }
+
+// ---------------------------------------------------------------- avisos de operação
+const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const brDay = (d = new Date()) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }); // AAAA-MM-DD
+const td = 'padding:8px 10px;border-top:1px solid #222222;font-size:13px';
+const table = (head, rows) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #222222;border-radius:10px;border-collapse:separate;margin:6px 0 14px;color:#D4D4D8">
+<tr>${head.map((h, i) => `<td style="padding:8px 10px;font-size:12px;color:#8A8A93;${i ? 'text-align:right' : ''}">${h}</td>`).join('')}</tr>
+${rows.map((r) => `<tr>${r.map((c, i) => `<td style="${td};${i ? 'text-align:right;white-space:nowrap' : ''}">${c}</td>`).join('')}</tr>`).join('')}</table>`;
+
+export async function emailPrefs(workspaceId) {
+  const r = await one(`SELECT value FROM settings WHERE workspace_id=$1 AND key='emails'`, [workspaceId]);
+  return Object.fromEntries(Object.keys(AVISOS).map((k) => [k, r?.value?.[k] !== false]));
+}
+
+// Lotes que terminaram nas últimas 48 h (cada lote avisa uma vez)
+async function lotes(w) {
+  const rows = await all(`SELECT b.id, b.name, count(*)::int AS campanhas, count(*) FILTER (WHERE i.state='error')::int AS erros,
+      count(DISTINCT i.advertiser_id)::int AS contas,
+      COALESCE(sum((SELECT sum(jsonb_array_length(COALESCE(g->'ads','[]'::jsonb))) FROM jsonb_array_elements(COALESCE(i.plan->'adgroups','[]'::jsonb)) g)) FILTER (WHERE i.state='done'), 0)::int AS anuncios
+    FROM batches b JOIN batch_items i ON i.batch_id=b.id
+    WHERE b.workspace_id=$1 AND b.status IN ('done','error') AND b.created_at > now() - interval '7 days'
+    GROUP BY b.id HAVING max(i.updated_at) > now() - interval '48 hours' ORDER BY b.id`, [w.id]);
+  let n = 0;
+  for (const b of rows) n += await notify(w.id, 'lote_pronto', `lote:${b.id}`, { id: b.id, lote: esc(b.name), campanhas: b.campanhas - b.erros, erros: b.erros, contas: b.contas, anuncios: b.anuncios });
+  return n;
+}
+
+// Ações da regra desde o último aviso (no máximo um e-mail por hora)
+async function regra(w) {
+  const last = await one(`SELECT ref, sent_at FROM email_log WHERE workspace_id=$1 AND kind='regra' ORDER BY id DESC LIMIT 1`, [w.id]);
+  if (last?.sent_at && Date.now() - new Date(last.sent_at) < 3600e3) return 0;
+  const since = Number(String(last?.ref || '').split(':')[1] || 0);
+  const acts = await all(`SELECT a.id, a.action, a.mode, a.spend, a.sales, a.roi, a.reason,
+      (SELECT adgroup_name FROM spend_daily s WHERE s.adgroup_id=a.adgroup_id AND s.workspace_id=a.workspace_id ORDER BY day DESC LIMIT 1) AS nome
+    FROM rule_actions a WHERE a.workspace_id=$1 AND a.id > $2 AND a.at > now() - interval '24 hours' AND (a.ok IS NOT false) ORDER BY a.id LIMIT 200`, [w.id, since]);
+  if (!acts.length) return 0;
+  const modo = acts.some((a) => a.mode === 'act') ? 'act' : 'notify';
+  const p = acts.filter((a) => a.action === 'pause').length, r = acts.length - p;
+  const verbo = modo === 'act' ? ['pausou', 'religou'] : ['pausar', 'religar'];
+  const resumo = [p && `${verbo[0]} ${p} conjunto${p === 1 ? '' : 's'}`, r && `${verbo[1]} ${r}`].filter(Boolean).join(', ');
+  const tabela = table(['Conjunto', 'Ação', 'Gasto', 'Vendas', 'ROI'], acts.slice(0, 25).map((a) => [
+    `${esc(a.nome || 'conjunto')}${a.reason ? `<br><span style="color:#8A8A93;font-size:12px">${esc(a.reason)}</span>` : ''}`,
+    a.action === 'pause' ? '<span style="color:#FA7F75">pausar</span>' : '<span style="color:#C8FF4D">religar</span>',
+    brl(a.spend), String(a.sales ?? 0), a.roi == null ? '–' : Number(a.roi).toFixed(2).replace('.', ',')]))
+    + (acts.length > 25 ? `<p style="color:#8A8A93;font-size:13px">E mais ${acts.length - 25} no painel.</p>` : '');
+  return notify(w.id, 'regra', `ate:${acts.at(-1).id}`, { modo, resumo, tabela });
+}
+
+// Conexão com erro de autorização (token vencido, revogado). Erro de configuração do servidor não vai para o cliente.
+const AUTH_ERR = /access.?token|4010[2-5]|expired|expirad|revok|revog|unauthori|não autorizad|permission denied|sem permiss/i;
+async function conexoes(w) {
+  const rows = await all(`SELECT id, label, last_error, last_ok_at FROM connections WHERE workspace_id=$1 AND NOT revoked AND last_error IS NOT NULL
+    AND (last_ok_at IS NULL OR last_ok_at < now() - interval '30 minutes')`, [w.id]);
+  let n = 0;
+  for (const c of rows) {
+    if (!AUTH_ERR.test(c.last_error) || /app_id|app_secret/i.test(c.last_error)) continue;
+    n += await notify(w.id, 'conexao_caiu', `${c.id}:${brDay()}`, {
+      conexao: esc(c.label || `#${c.id}`), desde: c.last_ok_at ? fmtDate(c.last_ok_at) : '', erro: esc(String(c.last_error).slice(0, 160)) });
+  }
+  return n;
+}
+
+// Resumo semanal: segunda depois das 8h (Brasília), sobre segunda a domingo da semana anterior
+async function resumo(w, now = new Date()) {
+  const hourBr = Number(now.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false })) % 24;
+  const dowBr = new Date(`${brDay(now)}T12:00:00Z`).getUTCDay();
+  if (dowBr !== 1 || hourBr < RESUMO_HORA) return 0;
+  const end = new Date(`${brDay(now)}T12:00:00Z`); // hoje (segunda)
+  const d = (n) => new Date(end - n * 864e5).toISOString().slice(0, 10);
+  const [ini, fim, ini0] = [d(7), d(1), d(14)];
+  const tot = async (a, b) => one(`SELECT
+      (SELECT COALESCE(sum(spend),0) FROM spend_daily WHERE workspace_id=$1 AND day BETWEEN $2 AND $3)::float AS gasto,
+      (SELECT COALESCE(sum(amount),0) FROM sales WHERE workspace_id=$1 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::float AS receita,
+      (SELECT count(*) FROM sales WHERE workspace_id=$1 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::int AS vendas`, [w.id, a, b]);
+  const [cur, prev] = [await tot(ini, fim), await tot(ini0, d(8))];
+  if (!cur.gasto && !cur.receita) return 0;
+  const roi = (t) => (t.gasto ? t.receita / t.gasto : null);
+  const delta = (a, b) => (b ? `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)}%` : '');
+  const card = (label, val, dl) => `<td style="padding:12px;border:1px solid #222222;border-radius:10px;background:#141414" width="33%"><div style="font-size:12px;color:#8A8A93">${label}</div><div style="font-size:19px;font-weight:600;color:#EDEDEF;margin-top:4px">${val}</div><div style="font-size:12px;color:#A1A1AA">${dl ? `${dl} vs semana anterior` : '&nbsp;'}</div></td>`;
+  const fr = (x) => (x == null ? '–' : x.toFixed(2).replace('.', ','));
+  const cards = `<table role="presentation" width="100%" cellpadding="0" cellspacing="6" style="margin:0 -6px 10px"><tr>${card('Gasto', brl(cur.gasto), delta(cur.gasto, prev.gasto))}${card('Vendas', `${brl(cur.receita)}<span style="font-size:13px;color:#A1A1AA"> · ${cur.vendas}</span>`, delta(cur.receita, prev.receita))}${card('ROI', fr(roi(cur)), roi(prev) != null && roi(cur) != null ? `${roi(cur) >= roi(prev) ? '+' : ''}${(roi(cur) - roi(prev)).toFixed(2).replace('.', ',')}` : '')}</td></tr></table>`;
+  const camps = await all(`WITH g AS (SELECT campaign_id, max(campaign_name) AS nome, sum(spend)::float AS gasto FROM spend_daily WHERE workspace_id=$1 AND day BETWEEN $2 AND $3 GROUP BY campaign_id),
+      v AS (SELECT campaign_id, sum(amount)::float AS receita, count(*)::int AS vendas FROM sales WHERE workspace_id=$1 AND status='approved' AND (sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3 GROUP BY campaign_id)
+    SELECT g.nome, g.gasto, COALESCE(v.receita,0) AS receita, COALESCE(v.vendas,0) AS vendas FROM g LEFT JOIN v USING (campaign_id) WHERE g.gasto > 0 ORDER BY COALESCE(v.receita,0) DESC, g.gasto DESC LIMIT 5`, [w.id, ini, fim]);
+  const semVenda = await one(`SELECT count(*)::int AS n, COALESCE(sum(gasto),0)::float AS gasto FROM (SELECT campaign_id, sum(spend) AS gasto FROM spend_daily WHERE workspace_id=$1 AND day BETWEEN $2 AND $3 GROUP BY campaign_id) g
+    WHERE gasto > 0 AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.workspace_id=$1 AND s.campaign_id=g.campaign_id AND s.status='approved' AND (s.sold_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)`, [w.id, ini, fim]);
+  const tabela = (camps.length ? `<p style="margin:8px 0 0;color:#EDEDEF;font-weight:600">Campanhas que mais venderam</p>${table(['Campanha', 'Gasto', 'Vendas', 'ROI'], camps.map((c) => [esc(c.nome || 'campanha'), brl(c.gasto), brl(c.receita), fr(c.gasto ? c.receita / c.gasto : null)]))}` : '')
+    + (semVenda.n ? `<p><b style="color:#FA7F75">${semVenda.n} campanha${semVenda.n === 1 ? '' : 's'} gastaram ${brl(semVenda.gasto)} sem nenhuma venda</b> na semana. Vale revisar ou ligar a regra automática.</p>` : '');
+  const fmt = (x) => `${x.slice(8, 10)}/${x.slice(5, 7)}`;
+  return notify(w.id, 'resumo', `semana:${ini}`, { periodo: `${fmt(ini)} a ${fmt(fim)}`, gasto: brl(cur.gasto), receita: brl(cur.receita), cards, tabela });
+}
+
+// Roda no worker a cada 10 min para os clientes com acesso ativo.
+export async function checkActivity() {
+  if (!mailReady()) return 0;
+  let sent = 0;
+  const ws = await all(`SELECT id FROM workspaces WHERE status <> 'blocked' AND (plan = 'interno' OR paid_until > now() OR (plan = 'trial' AND trial_ends_at > now())) ORDER BY id`);
+  for (const w of ws) {
+    const pref = await emailPrefs(w.id);
+    for (const [k, fn] of [['lote', lotes], ['regra', regra], ['conexao', conexoes], ['resumo', resumo]]) {
+      if (!pref[k]) continue;
+      try { sent += await fn(w); } catch (e) { await logEvent('error', 'emails', `aviso "${k}" do cliente #${w.id}: ${e.message}`); }
+    }
+  }
+  return sent;
+}
+
+// Só para os testes: o resumo com uma data escolhida
+export const _teste = { resumo };

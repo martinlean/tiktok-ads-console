@@ -631,6 +631,43 @@ try {
   }
   ok('e-mails automáticos: boas-vindas, pagamento confirmado (inclusive pago antes do cadastro), senha, teste acabando/terminou, plano vencendo/venceu, sem repetir; prévia só para o admin');
 
+  // Avisos de operação: lote pronto, regra, conexão caiu, resumo semanal; preferências em Ajustes
+  {
+    const mails = async () => (await fetch(`http://localhost:${MOCK}/__mails`)).json();
+    const sentTo = (ms, to, re) => ms.filter((m) => m.to.includes(to) && re.test(m.subject));
+    const st = await http('GET', '/api/settings');
+    assert.equal(st.emails.on, true); assert.deepEqual(Object.values(st.emails.prefs), [true, true, true, true]);
+    await http('PUT', '/api/settings', { emails: { lote: false, regra: true, conexao: true, resumo: true } });
+    assert.equal((await http('GET', '/api/settings')).emails.prefs.lote, false);
+    const { checkActivity, _teste } = await import('../src/services/emails.js');
+    await checkActivity();
+    assert.equal(sentTo(await mails(), 'admin@teste.com', /^Lote /).length, 0, 'lote desligado não envia');
+    await http('PUT', '/api/settings', { emails: { lote: true, regra: true, conexao: true, resumo: true } });
+    await q(`UPDATE connections SET last_error='TikTok 40105: access token invalid', last_ok_at = now() - interval '2 hours' WHERE workspace_id=1`);
+    await checkActivity(); await checkActivity();
+    let ms = await mails();
+    const lotes = sentTo(ms, 'admin@teste.com', /^Lote "/);
+    assert.ok(lotes.length >= 2, 'um e-mail por lote pronto');
+    assert.equal(new Set(lotes.map((m) => m.subject)).size, lotes.length, 'nenhum lote repetido');
+    assert.match(lotes[0].text, /\/app#lote\/\d+/); assert.match(lotes[0].text, /pausado/);
+    assert.equal(sentTo(ms, 'admin@teste.com', /^Regra automática/).length, 1, 'regra: um resumo, sem repetir');
+    assert.equal(sentTo(ms, 'admin@teste.com', /conexão com o TikTok caiu/).length, 1, 'conexão caiu: uma vez por dia');
+    await q(`UPDATE connections SET last_error = 'TikTok 40002: app_id: value is required but missing' WHERE workspace_id=1`);
+    await q(`DELETE FROM email_log WHERE kind='conexao_caiu'`);
+    await checkActivity();
+    assert.equal(sentTo(await mails(), 'admin@teste.com', /conexão com o TikTok caiu/).length, 1, 'erro de configuração do servidor não vira e-mail para o cliente');
+    await q(`UPDATE connections SET last_error = NULL, last_ok_at = now() WHERE workspace_id=1`);
+    const today = new Date(); const mon = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + ((8 - today.getUTCDay()) % 7 || 7), 12));
+    assert.equal(await _teste.resumo({ id: 1 }, new Date(mon.getTime() - 3 * 3600e3)), 0, 'antes das 8h de segunda não manda');
+    assert.equal(await _teste.resumo({ id: 1 }, mon), true, 'resumo da semana');
+    assert.equal(await _teste.resumo({ id: 1 }, mon), false, 'resumo só uma vez por semana');
+    const rs = sentTo(await mails(), 'admin@teste.com', /^Sua semana no TikTok Ads/)[0];
+    assert.match(rs.html, /Gasto/); assert.match(rs.html, /ROI/);
+    const prev = await http('GET', '/api/admin/emails/lote_pronto', null, { raw: true });
+    assert.equal(prev.status, 200); assert.match(await prev.text(), /288 anúncios/);
+  }
+  ok('avisos de operação: lote pronto (um por lote), regra agiu (resumo por hora), conexão caiu (só erro de autorização, 1 por dia), resumo semanal na segunda; cada um liga/desliga em Ajustes');
+
   // Pix pela API da HubPay (sem checkout): chave no admin, QR no console, confirmação pela consulta
   await as(jarB, async () => {
     assert.equal((await http('GET', '/api/billing')).pix, false);
