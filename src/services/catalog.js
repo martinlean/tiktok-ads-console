@@ -19,12 +19,17 @@ export { parseCsv } from './products.js';
 // Colunas da aprovação do TikTok: o console cria sozinho se o banco ainda não tiver (mesmo que schema.sql).
 let reviewCols;
 export function ensureReviewColumns() {
-  reviewCols ||= q(`ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_info jsonb;
+  // Só altera a tabela se faltar coluna: ALTER TABLE trava a tabela inteira e, com várias requisições juntas
+  // (a tela de catálogo abre 4 de uma vez) e o worker gravando, dava "deadlock detected" (erro interno na tela).
+  reviewCols ||= one(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = current_schema()
+      AND ((table_name='catalog_products' AND column_name IN ('review_info','review_checked_at'))
+        OR (table_name='catalogs' AND column_name IN ('last_feed_log_ids','review_summary','review_checked_at','google_category')))`)
+    .then((r) => (r.n >= 6 ? null : q(`ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_info jsonb;
     ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
     ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS last_feed_log_ids jsonb;
     ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_summary jsonb;
     ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;
-    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS google_category text;`).catch((e) => { reviewCols = null; throw e; });
+    ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS google_category text;`))).catch((e) => { reviewCols = null; throw e; });
   return reviewCols;
 }
 
