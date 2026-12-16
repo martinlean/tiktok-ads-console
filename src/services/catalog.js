@@ -372,7 +372,7 @@ async function feedLog(cat, token, feedLogId) {
 function rawStatus(p) {
   const out = { keys: Object.keys(p).slice(0, 80) };
   for (const [k, v] of Object.entries(p)) {
-    if (!/status|audit|review|reject|eligib|active|approv|qualit|issue|diagnos/i.test(k)) continue;
+    if (!/status|audit|review|reject|eligib|active|approv|qualit|issue|diagnos|avail/i.test(k)) continue;
     const j = JSON.stringify(v ?? null);
     out[k] = j.length <= 800 ? v : j.slice(0, 800);
   }
