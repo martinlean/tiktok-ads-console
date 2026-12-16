@@ -1161,6 +1161,7 @@ r.on('GET', '/api/settings', async (req, res) => {
   send(res, 200, {
     telegram: await getSetting('telegram', { enabled: true, chat_id: ws() === 1 ? config.telegram.chatId : '' }),
     telegram_test: await getSetting('telegram_test', null),
+    email_test: await getSetting('email_test', null),
     telegram_bot: await botInfo(),
     events: { enabled: !!ev.enabled, pixel_code: ev.pixel_code || '', test_event_code: ev.test_event_code || '', has_token: !!ev.token_enc, token_tail: tokenTail(ev.token_enc), last_sent_at: lastSent?.at || null },
     emails: { on: mailReady(), prefs: await emailPrefs(ws()), labels: AVISOS, freq: AVISO_FREQ, previews: avisoPreviews() },
@@ -1178,6 +1179,19 @@ r.on('PUT', '/api/settings', async (req, res) => {
     });
   }
   send(res, 200, { ok: true });
+});
+// E-mail de teste: só para quem pediu (o e-mail do login), no máximo 1 por minuto por conta
+r.on('POST', '/api/emails/test', async (req, res) => {
+  if (!mailReady()) throw new HttpError(400, 'O envio de e-mail ainda não está ligado no servidor.');
+  const c = await loadCtx(req);
+  if (!c?.user?.email) throw new HttpError(401, 'Entre de novo para mandar o teste.');
+  const last = await getSetting('email_test', null);
+  if (last?.at && Date.now() - new Date(last.at).getTime() < 60e3) throw new HttpError(429, 'Espere 1 minuto para mandar outro teste.');
+  let ok = true, error = null;
+  try { await sendMail(c.user.email, TEXTOS.teste({ nome: String(c.user.name || '').split(' ')[0] })); }
+  catch (e) { ok = false; error = e.message; await logEvent('error', 'emails', `e-mail de teste: ${e.message}`, 'emails.falhou', { kind: 'teste' }); }
+  await setSetting('email_test', { at: new Date().toISOString(), ok, to: c.user.email });
+  send(res, 200, { ok, to: c.user.email, error });
 });
 r.on('POST', '/api/telegram/test', async (req, res) => {
   const ok = await notify('✅ Teste do Kardume: alertas funcionando.');

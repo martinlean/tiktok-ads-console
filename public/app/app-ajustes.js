@@ -116,7 +116,8 @@ async function ajConta() {
   const mailsOn = () => Object.values(em.prefs || {}).filter(Boolean).length;
   const emails = em.on
     ? `<div class="k-mails">${Object.entries(em.labels || {}).map(([k, l]) => `<div class="k-mail"><span class="k-ico sm">${ic(mailIco[k] || 'k-mail')}</span><div class="k-mail-n"><b>${esc(mailName(l))}</b>${prevTip(k)}</div><span class="k-freq mono">${esc(em.freq?.[k] || '')}</span>${toggle(`m-${k}`, em.prefs?.[k], '').replace('<input', `<input data-mail="${k}" aria-label="${esc(mailName(l))}"`)}</div>`).join('')}</div>
-      <div class="k-note">${ic('lock')}<span>Avisos de teste grátis, plano e pagamento sempre chegam.</span><span class="k-saved" id="mailSaved">${ic('check')}Salva sozinho ao trocar</span></div>`
+      <div class="k-note">${ic('lock')}<span>Avisos de teste grátis, plano e pagamento sempre chegam.</span><span class="k-saved" id="mailSaved">${ic('check')}Salva sozinho ao trocar</span></div>
+      <div class="k-actions spread"><span class="k-status" id="mailStatus">${s.email_test ? `<span class="pill ${s.email_test.ok ? 'ok' : 'err'}"><i></i>${s.email_test.ok ? 'Teste enviado' : 'Teste falhou'} ${ago(s.email_test.at)}</span>` : ''}</span><button class="btn" id="mailtest">${ic('k-send')}Enviar e-mail de teste</button></div>`
     : `<div class="k-state dashed">${ic('k-mail')}<div><small>Envio desligado no servidor</small><b>O envio de e-mail ainda não está ligado. Os interruptores aparecem quando estiver.</b></div></div>`;
 
   // Vendas ao TikTok
@@ -237,6 +238,12 @@ async function ajConta() {
     const r = await api('POST', '/api/telegram/test');
     $('#tgStatus').innerHTML = `<span class="pill ${r.ok ? 'ok' : 'err'}"><i></i>${r.ok ? 'Teste entregue agora' : 'Teste não chegou'}</span>${r.ok ? '' : tip('Confira se o bot está no grupo e se o ID do grupo está certo.')}`;
     toast(r.ok ? 'Mensagem enviada ao grupo' : 'Erro: a mensagem não chegou. Confira o bot no grupo e o ID.');
+  });
+  // E-mail de teste: vai só para o e-mail do login
+  if ($('#mailtest')) $('#mailtest').onclick = (e) => run(e.currentTarget, async () => {
+    const r = await api('POST', '/api/emails/test');
+    $('#mailStatus').innerHTML = `<span class="pill ${r.ok ? 'ok' : 'err'}"><i></i>${r.ok ? 'Teste enviado agora' : 'Teste falhou'}</span>${r.ok ? tip(`Enviado para ${esc(r.to)}. Se não aparecer em 1 ou 2 minutos, olhe o spam.`) : tip('O serviço de e-mail recusou o envio. O administrador confere a chave na aba Servidor.')}`;
+    toast(r.ok ? `E-mail de teste enviado para ${r.to}` : 'Erro: o e-mail de teste não saiu.');
   });
   // E-mails: salva sozinho a cada troca (mesmo PUT /api/settings de antes)
   $$('[data-mail]').forEach((el) => (el.onchange = async () => {

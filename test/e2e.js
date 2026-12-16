@@ -864,6 +864,11 @@ try {
     }
     await http('POST', '/api/telegram/test');
     assert.ok((await http('GET', '/api/settings')).telegram_test?.at, 'horário do último teste do Telegram');
+    const et = await http('POST', '/api/emails/test');
+    assert.equal(et.ok, true); assert.ok(et.to);
+    assert.ok((await (await fetch(`http://localhost:${MOCK}/__mails`)).json()).some((m) => m.subject === 'Teste do Kardume: e-mails funcionando' && [].concat(m.to).includes(et.to)), 'e-mail de teste só para quem pediu');
+    await assert.rejects(http('POST', '/api/emails/test'), /429/, '1 teste por minuto');
+    assert.equal((await http('GET', '/api/settings')).email_test?.ok, true);
     const sv = await http('GET', '/api/admin/server');
     assert.equal(sv.db.ok, true); assert.ok('seen_at' in sv.worker); assert.equal(typeof sv.mail, 'boolean');
     assert.ok(!/password|secret|hp_live|token/i.test(JSON.stringify(sv)), 'aba Servidor sem segredos');

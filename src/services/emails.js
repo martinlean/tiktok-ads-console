@@ -104,6 +104,12 @@ ${v.erros ? `<p><b style="color:#FA7F75">${v.erros} campanha${v.erros === 1 ? ''
 ${v.reprovados ? `<p>No catálogo, o filtro "Reprovados" mostra o motivo e a sugestão do TikTok para cada produto.${v.motivos ? '</p>' + v.motivos + '<p>' : ''}</p>` : '<p>Os produtos disponíveis já podem ir para anúncios de catálogo.</p>'}`,
     botao: 'Abrir o catálogo', link: app(`catalogos/${v.id}`),
   }),
+  teste: (v) => ({
+    assunto: 'Teste do Kardume: e-mails funcionando',
+    titulo: 'Os e-mails do Kardume estão chegando',
+    corpo: `<p>Oi${v.nome ? `, ${v.nome}` : ''}. Este é um e-mail de teste pedido em Ajustes. Se ele chegou, os avisos de lote, regra, conexão, catálogo e o resumo vão chegar também.</p>`,
+    botao: 'Abrir os ajustes', link: `${config.publicUrl}/app#ajustes`,
+  }),
   resumo: (v) => ({
     assunto: `Sua semana no TikTok Ads: ${v.gasto} gastos, ${v.receita} em vendas`,
     titulo: `Resumo da semana ${v.periodo}`,
