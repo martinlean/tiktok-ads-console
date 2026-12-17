@@ -3,7 +3,7 @@
 // só marca criado depois do code 0.
 import { q, one, all, logEvent } from '../db.js';
 import { get, post, TikTokError } from '../tiktok/client.js';
-import { campaignBody, adgroupBody, adBody, paths, KINDS, ID_FIELD, adIdOf } from '../tiktok/payloads.js';
+import { campaignBody, adgroupBody, adBody, paths, KINDS, ID_FIELD, adIdOf, isGenerated } from '../tiktok/payloads.js';
 import { tokenForAccount, isActive } from './connections.js';
 import { ensureVideo } from './creatives.js';
 import { fillName, dayIn, chunk } from '../util.js';
@@ -49,7 +49,9 @@ export async function planBatch(input) {
   // a ordem em que o usuário marcou os vídeos é a ordem do rodízio
   const vOrder = (input.video_ids || []).map(Number);
   videos.sort((a, b) => vOrder.indexOf(Number(a.id)) - vOrder.indexOf(Number(b.id)));
-  if (!videos.length) throw new Error('escolha ao menos um vídeo');
+  const generated = isGenerated(tpl.kind);
+  if (!videos.length && !generated) throw new Error('escolha ao menos um vídeo');
+  if (generated && videos.length) videos.length = 0; // anúncio de catálogo não usa vídeo: o TikTok monta com os produtos
   const cfg = tpl.config;
   const perAccount = Math.max(1, Math.min(500, Number(input.campaigns_per_account) || 1));
   const groups = Math.max(1, Math.min(50, Number(input.adgroups_per_campaign) || 1));
@@ -73,10 +75,12 @@ export async function planBatch(input) {
       const adgroups = [];
       for (let g = 1; g <= groups; g++) {
         const gName = fillName(cfg.naming?.adgroup || '{campanha}_cj{g}', { ...vars, campanha: campaignName, g: pad(g) });
-        const vids = distribution === 'all' ? videos : Array.from({ length: adsPer }, () => videos[rot++ % videos.length]);
+        const vids = generated ? [] : distribution === 'all' ? videos : Array.from({ length: adsPer }, () => videos[rot++ % videos.length]);
         const adName = (a, v) => fillName(cfg.naming?.ad || '{conjunto}_ad{a}', { ...vars, campanha: campaignName, conjunto: gName, a: pad(a + 1), video: slug(v?.name || 'mix') });
         // Manual: 1 vídeo por anúncio. Automático: 1 anúncio Smart+ com todos os vídeos do conjunto (até 50).
-        const ads = manual
+        // Anúncio de catálogo: 1 anúncio por conjunto, sem vídeo (o criativo vem do catálogo)
+        const ads = generated ? [{ name: adName(0, { name: 'catalogo' }), video_ids: [] }]
+          : manual
           ? vids.map((v, a) => ({ name: adName(a, v), video_ids: [v.id] }))
           : [{ name: adName(0, vids.length === 1 ? vids[0] : null), video_ids: [...new Set(vids.map((v) => v.id))].slice(0, 50) }];
         adgroups.push({ name: gName, ads });

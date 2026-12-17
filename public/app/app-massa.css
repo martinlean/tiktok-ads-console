@@ -342,3 +342,7 @@
 .ms-warn li.info > .i { color:var(--info); }
 .ms-ck-act { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .ms-ck-wait { display:flex; align-items:center; gap:8px; margin:0; }
+
+/* Anúncio de catálogo: sem vídeo, esconde rodízio, vídeos por conjunto e atalhos de vídeo */
+.ms-2col.q.gen .ms-novid { display:none; }
+.ms-gen { border-style:dashed; }

@@ -280,11 +280,17 @@ const sp = {
       const ci = c.creative_info || {};
       const miss = need(ci, ['ad_format', 'identity_id', 'identity_type']);
       if (miss.length) return [40002, `creative_info.${miss[0]} is required`];
+      if (ci.ad_format === 'CATALOG_CAROUSEL') {
+        if (p.ad_configuration?.catalog_creative_toggle !== true) return [40002, 'catalog_creative_toggle must be true for catalog creatives'];
+        const g = S.adgroups.find((x) => x.adgroup_id === p.adgroup_id);
+        if (!g?.catalog_id) return [40002, 'catalog creatives need an ad group with catalog_id'];
+        continue;
+      }
       const v = ci.video_info?.video_id;
       if (!v) return [40002, 'creative_info.video_info.video_id is required'];
       if (!S.videos[v] || S.videos[v].advertiser_id !== p.advertiser_id) return [40002, 'video does not belong to this advertiser'];
     }
-    if (!p.landing_page_url_list?.[0]?.landing_page_url) return [40002, 'landing_page_url_list is required'];
+    if (!p.landing_page_url_list?.[0]?.landing_page_url && !p.ad_configuration?.catalog_creative_toggle) return [40002, 'landing_page_url_list is required'];
     const texts = (p.ad_text_list || []).map((t) => t.ad_text).join(' ');
     const a = { ...p, smart_plus_ad_id: id(), operation_status: 'DISABLE', at: Date.now(), reject: /REJEITAR/i.test(texts) };
     a.ad_id = a.smart_plus_ad_id;

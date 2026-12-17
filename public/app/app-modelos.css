@@ -113,6 +113,8 @@
 .tk-ill.cat i:nth-child(-n+3) { position:absolute; top:6px; width:14px; height:12px; border-radius:3px; border:1px solid var(--line2); background:var(--panel); }
 .tk-ill.cat i:nth-child(1) { left:6px; } .tk-ill.cat i:nth-child(2) { left:24px; } .tk-ill.cat i:nth-child(3) { left:42px; }
 .tk-ill.man.web i, .tk-ill.man.cat i { }
+.tk-ill.gen i:nth-child(-n+3) { top:8px; height:30px; width:15px; border-radius:4px; background:linear-gradient(var(--panel) 0 60%, var(--line2) 60% 64%, var(--panel) 64%); }
+.tk-ill.gen i:nth-child(1) { left:5px; } .tk-ill.gen i:nth-child(2) { left:23px; } .tk-ill.gen i:nth-child(3) { left:41px; }
 .tk-ill.man::after { content:""; position:absolute; left:8px; right:8px; bottom:12px; height:2px; background:var(--line2); box-shadow:0 8px 0 var(--line2); }
 .tk-ill.man em { position:absolute; left:20px; bottom:9px; width:7px; height:7px; border-radius:99px; background:var(--accent); box-shadow:12px 8px 0 var(--soft); }
 .tk-ill.auto em { position:absolute; inset:auto 0 6px 0; display:grid; place-items:center; color:var(--accent); }

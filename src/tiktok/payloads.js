@@ -19,7 +19,12 @@ export const KINDS = {
   web_smart: { label: 'Conversão no site: Smart+ automático', smart: true, manual: false, catalog: false },
   catalog_manual: { label: 'Catálogo: controle manual', smart: true, manual: true, catalog: true },
   catalog_smart: { label: 'Catálogo: Smart+ automático', smart: true, manual: false, catalog: true },
+  // Anúncio de catálogo: sem vídeo; o TikTok monta o criativo com as fotos, nomes e preços dos produtos
+  // (Smart+: catalog_creative_toggle + formato CATALOG_CAROUSEL, conferido no SDK oficial; validar no 1º lote real)
+  catalog_ads: { label: 'Anúncio de catálogo: controle manual', smart: true, manual: true, catalog: true, generated: true },
+  catalog_ads_smart: { label: 'Anúncio de catálogo: Smart+ automático', smart: true, manual: false, catalog: true, generated: true },
 };
+export const isGenerated = (kind) => !!KINDS[kind]?.generated;
 
 // Todas as criações usam o Smart+ atualizado.
 export function paths() {
@@ -132,7 +137,14 @@ export function adBody(kind, cfg, ctx) {
   const manual = isManual(kind);
   const texts = (cfg.ad?.texts || []).filter(Boolean);
   const pick = manual ? (texts.length ? [texts[ctx.seq % texts.length]] : []) : texts;
-  const creative_list = ctx.videos.map((v) => ({
+  const generated = isGenerated(kind);
+  const identity = {
+    identity_type: ctx.identityType || 'CUSTOMIZED_USER',
+    identity_id: ctx.identityId,
+    ...(ctx.identityBcId ? { identity_authorized_bc_id: ctx.identityBcId } : {}),
+  };
+  // Anúncio de catálogo: um criativo de catálogo (o TikTok gera com os produtos), sem vídeo
+  const creative_list = generated ? [{ creative_info: { ad_format: 'CATALOG_CAROUSEL', ...identity, ...(cfg.extra?.creative || {}) } }] : ctx.videos.map((v) => ({
     creative_info: {
       ad_format: 'SINGLE_VIDEO',
       video_info: { video_id: v.tiktokVideoId },
@@ -146,6 +158,7 @@ export function adBody(kind, cfg, ctx) {
   const ad_configuration = {
     // Manual: não deixa o TikTok gerar e somar criativos novos durante a veiculação
     ...(manual ? { creative_auto_add_toggle: false } : {}),
+    ...(generated ? { catalog_creative_toggle: true } : {}),
     ...(KINDS[kind]?.catalog ? {
       product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL', // CONFERIR
       ...(cfg.catalog?.product_set_id ? { product_set_id: cfg.catalog.product_set_id } : {}),
@@ -159,7 +172,8 @@ export function adBody(kind, cfg, ctx) {
     creative_list,
     ...(pick.length ? { ad_text_list: pick.map((ad_text) => ({ ad_text })) } : {}),
     call_to_action_list: [{ call_to_action: cfg.ad?.call_to_action || 'SHOP_NOW' }],
-    landing_page_url_list: [{ landing_page_url: landingUrl(cfg) }],
+    // No anúncio de catálogo cada produto leva ao link dele (catálogo); o link do modelo é opcional
+    ...(generated && !landingUrl(cfg) ? {} : { landing_page_url_list: [{ landing_page_url: landingUrl(cfg) }] }),
     ...(Object.keys(ad_configuration).length ? { ad_configuration } : {}),
     ...(cfg.extra?.ad || {}),
   };

@@ -16,11 +16,11 @@ const TPL_AGES = [['AGE_13_17', '13–17'], ['AGE_18_24', '18–24'], ['AGE_25_3
 const TPL_EVENTS = [['SHOPPING', 'Compra', 'cart'], ['ON_WEB_ORDER', 'Pedido feito', 'package'], ['INITIATE_ORDER', 'Início de checkout', 'card'], ['ON_WEB_CART', 'Adicionar ao carrinho', 'plus'], ['FORM', 'Cadastro', 'userplus'], ['LANDING_PAGE_VIEW', 'Visita à página', 'file']];
 const TPL_CTAS = [['SHOP_NOW', 'Comprar agora'], ['ORDER_NOW', 'Pedir agora'], ['BUY_NOW', 'Compre já'], ['LEARN_MORE', 'Saiba mais'], ['SIGN_UP', 'Cadastre-se'], ['CONTACT_US', 'Fale conosco'], ['DOWNLOAD_NOW', 'Baixe agora'], ['GET_QUOTE', 'Pedir orçamento'], ['APPLY_NOW', 'Inscreva-se']];
 const TPL_GENDER = { GENDER_UNLIMITED: 'Todos', GENDER_FEMALE: 'Feminino', GENDER_MALE: 'Masculino' };
-const tplKind = (k) => ({ catalog: !!STATUS?.kinds?.[k]?.catalog, manual: STATUS?.kinds?.[k]?.manual !== false });
+const tplKind = (k) => ({ catalog: !!STATUS?.kinds?.[k]?.catalog, manual: STATUS?.kinds?.[k]?.manual !== false, generated: !!STATUS?.kinds?.[k]?.generated });
 // Mesma regra do servidor (payloads.js campaignBudget): automático fica na campanha, manual onde o modelo mandar.
 const tplCbo = (kind, cfg) => (tplKind(kind).manual ? cfg?.budget?.level === 'campaign' : cfg?.budget?.level !== 'adgroup');
 const tplBudgetLabel = (kind, cfg) => (tplCbo(kind, cfg) ? 'por campanha' : 'por conjunto');
-const tplKindShort = (k) => `${tplKind(k).catalog ? 'Catálogo' : 'Site'} · ${tplKind(k).manual ? 'controle manual' : 'Smart+ automático'}`;
+const tplKindShort = (k) => `${tplKind(k).generated ? 'Anúncio de catálogo' : tplKind(k).catalog ? 'Catálogo' : 'Site'} · ${tplKind(k).manual ? 'controle manual' : 'Smart+ automático'}`;
 const tplAgeText = (ages = []) => {
   if (!ages.length || ages.length === TPL_AGES.length) return 'todas as idades';
   const idx = ages.map((a) => TPL_AGES.findIndex(([k]) => k === a)).filter((i) => i >= 0).sort((a, b) => a - b);
@@ -199,9 +199,9 @@ async function editTemplate(t, { cats, nextLote }) {
   const snapshot = () => JSON.stringify({ n: S.name, k: S.kind, c: collect() });
   const kindCard = (k) => { const m = tplKind(k), off = m.catalog && !linked.length;
     return `<button type="button" class="opt-card tpl-kind${S.kind === k ? ' on' : ''}" data-kind="${k}"${off ? ' disabled title="Ligue um catálogo ao TikTok em Catálogos"' : ''}>
-      <span class="tk-ill ${m.catalog ? 'cat' : 'web'} ${m.manual ? 'man' : 'auto'}" aria-hidden="true"><i></i><i></i><i></i><em>${m.manual ? '' : ic('sparkles')}</em></span>
-      <span class="tk-txt"><small class="mono">${m.catalog ? 'CATÁLOGO' : 'SITE'}</small><b>${m.manual ? 'Controle manual' : 'Smart+ automático'}</b><span>${m.catalog ? (m.manual ? 'Seus produtos, suas regras' : 'Produtos + otimização') : (m.manual ? 'Você define cada detalhe' : 'O TikTok otimiza para você')}</span>
-      <span class="tk-tag">${m.catalog ? 'Produtos do catálogo' : m.manual ? '1 vídeo por anúncio' : 'Vídeos combinados'}</span></span><span class="radio"></span></button>`; };
+      <span class="tk-ill ${m.catalog ? 'cat' : 'web'} ${m.manual ? 'man' : 'auto'}${m.generated ? ' gen' : ''}" aria-hidden="true"><i></i><i></i><i></i><em>${m.manual ? '' : ic('sparkles')}</em></span>
+      <span class="tk-txt"><small class="mono">${m.generated ? 'ANÚNCIO DE CATÁLOGO' : m.catalog ? 'SEU VÍDEO + CATÁLOGO' : 'SITE'}</small><b>${m.manual ? 'Controle manual' : 'Smart+ automático'}</b><span>${m.generated ? (m.manual ? 'O TikTok monta o anúncio; você define o público' : 'O TikTok monta e mostra o produto certo') : m.catalog ? (m.manual ? 'Seus vídeos + seus produtos' : 'Vídeos, produtos e otimização') : (m.manual ? 'Você define cada detalhe' : 'O TikTok otimiza para você')}</span>
+      <span class="tk-tag">${m.generated ? 'Sem vídeo: fotos e preços dos produtos' : m.catalog ? 'Seu vídeo com os produtos' : m.manual ? '1 vídeo por anúncio' : 'Vídeos combinados'}</span></span><span class="radio"></span></button>`; };
   const SECS = [['tipo', 'Tipo'], ['nomes', 'Nomes'], ['orc', 'Orçamento'], ['pub', 'Público'], ['anuncio', 'Anúncio'], ['cat', 'Catálogo'], ['avanc', 'Avançado']];
   view().innerHTML = `<div class="tpl-form">
   <div class="head tpl-head"><nav class="crumbs"><a href="#modelos">${ic('modelos')}Modelos</a>${ic('chevron')}<span>${t ? esc(t.name) : 'Novo modelo'}</span></nav>
@@ -212,7 +212,7 @@ async function editTemplate(t, { cats, nextLote }) {
   <section class="card" id="s-tipo">${secHead(1, 'Identificação e tipo', '', false)}
     <div class="tpl-2">${field('Nome do modelo', `<input id="name" value="${esc(S.name)}" maxlength="120">`, 'Só você vê este nome, aqui no Kardume. Ex.: o produto e o país.')}
       ${field('Produto', `<div class="tpl-prod"><input id="product" value="${esc(C.product || '')}" maxlength="80"><span class="mono" id="prodSlug"></span></div>`, 'Entra no nome das campanhas sem espaço nem acento (até 24 letras). Dá para trocar em cada lote.')}</div>
-    <div class="fld tpl-kinds-f"><label>Tipo de campanha${tip('Tudo sai pelo Smart+ do TikTok. Controle manual: você define orçamento, público, posicionamento e lance; 1 vídeo por anúncio, sem criativos automáticos. Automático: o TikTok amplia o público e combina vídeos e textos.')}</label>
+    <div class="fld tpl-kinds-f"><label>Tipo de campanha${tip('Tudo sai pelo Smart+ do TikTok. Site: seus vídeos levam a um link. Seu vídeo + catálogo: seus vídeos com os produtos do catálogo. Anúncio de catálogo: sem vídeo, o TikTok monta o anúncio com fotos, nomes e preços dos produtos e mostra a cada pessoa o produto com mais chance de venda. Controle manual: você define orçamento, público, posicionamento e lance. Automático: o TikTok amplia o público e otimiza.')}</label>
       <div class="tpl-kinds">${Object.keys(STATUS.kinds).map(kindCard).join('')}</div></div>
   </section>
 
@@ -325,7 +325,8 @@ async function editTemplate(t, { cats, nextLote }) {
     list.push(['Nome do modelo', S.name.trim() ? esc(S.name.trim()) : 'dê um nome ao modelo', !!S.name.trim(), 'tipo']);
     const u = uniqueNames();
     list.push(['Nomes únicos por campanha', u === 'ok' ? 'Nº no lote incluído' : u === 'old' ? 'inclua o Nº do lote ou a data' : 'inclua o Nº no lote', u === 'ok', 'nomes']);
-    list.push(['Link de destino', validUrl(cfg.ad.landing_page_url) ? esc(tplHost(cfg.ad.landing_page_url)) : cfg.ad.landing_page_url ? 'link inválido (comece com https://)' : 'informe o link', validUrl(cfg.ad.landing_page_url), 'anuncio']);
+    if (k.generated && !cfg.ad.landing_page_url) list.push(['Link de destino', 'cada produto leva ao link dele no catálogo', true, 'anuncio']);
+    else list.push(['Link de destino', validUrl(cfg.ad.landing_page_url) ? esc(tplHost(cfg.ad.landing_page_url)) : cfg.ad.landing_page_url ? 'link inválido (comece com https://)' : 'informe o link', validUrl(cfg.ad.landing_page_url), 'anuncio']);
     const long = cfg.ad.texts.filter((s) => s.length > 100).length;
     list.push(['Textos do anúncio', cfg.ad.texts.length ? (long ? `${long} texto(s) passam de 100 caracteres` : `${cfg.ad.texts.length} texto${cfg.ad.texts.length === 1 ? '' : 's'}`) : 'escreva ao menos um', cfg.ad.texts.length > 0 && !long, 'anuncio']);
     if (C.pixel.mode === 'name') list.push(['Nome do pixel', cfg.pixel.name ? esc(cfg.pixel.name) : 'escreva o nome do pixel', !!cfg.pixel.name, 'orc']);
