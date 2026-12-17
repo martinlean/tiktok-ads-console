@@ -93,9 +93,9 @@ const routes = {
   'tool/os_version/': (p) => [0, 'OK', { os_versions: (p.os_type === 'IOS' ? ['12.0', '13.0', '14.0', '15.0', '16.0', '17.0'] : ['8.0', '9.0', '10.0', '11.0', '12.0', '13.0']).map((v, i) => ({ os_id: `${p.os_type}_${i}`, os_type: p.os_type, version: v, name: `${p.os_type === 'IOS' ? 'iOS' : 'Android'} ${v}` })) }],
   'dmp/custom_audience/list/': (p) => [0, 'OK', page(S.audiences[p.advertiser_id] || [], p)],
   'pixel/list/': (p) => [0, 'OK', { pixels: S.pixels[p.advertiser_id] || [] }],
-  'file/music/get/': (p) => (p.music_scene === 'CAROUSEL_ADS'
+  'file/music/get/': (p) => (p.music_scene === 'CAROUSEL_ADS' && (p.filtering?.keyword || p.filtering?.image_urls?.length)
     ? [0, 'OK', { musics: [{ music_id: '7000000000000000001', name: 'Trilha liberada', duration: 30 }], page_info: { page: 1, total_number: 1 } }]
-    : [40002, 'music_scene is required']),
+    : [40002, "Invalid param: 'search_type' is required for 'CAROUSEL_ADS'."]),
   'identity/get/': (p) => [0, 'OK', { identity_list: S.identities[p.advertiser_id] || [] }],
   'identity/create/': (p) => {
     if (need(p, ['advertiser_id', 'display_name']).length) return [40002, 'display_name is required'];

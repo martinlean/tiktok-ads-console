@@ -174,11 +174,15 @@ async function carouselMusic(advertiserId, cfg, token) {
   const fixed = cfg.extra?.creative?.music_info?.music_id || cfg.music_id;
   if (fixed) return String(fixed);
   if (musicCache.has(advertiserId)) return musicCache.get(advertiserId);
-  // Só músicas da cena de carrossel servem (as da cena CREATIVE_ASSET são recusadas no carrossel)
+  // Só músicas da cena de carrossel servem. A recomendação do TikTok pede fotos dos produtos;
+  // sem elas, busca por palavra-chave.
+  const imgs = cfg.catalog?.catalog_id ? (await all(
+    `SELECT DISTINCT data->>'image_link' AS u FROM catalog_products WHERE catalog_id=$1 AND coalesce(data->>'image_link','') LIKE 'https://%' LIMIT 3`,
+    [String(cfg.catalog.catalog_id)]).catch(() => [])).map((r) => r.u) : [];
+  const scene = { music_scene: 'CAROUSEL_ADS', page_size: 20 };
   const tries = [
-    // search_type aceitos: SEARCH_BY_RECOMMEND, SEARCH_BY_KEYWORD, SEARCH_BY_SOURCE, SEARCH_BY_LIKED, SEARCH_BY_HISTORY, SEARCH_BY_MUSIC_ID
-    { music_scene: 'CAROUSEL_ADS', search_type: 'SEARCH_BY_RECOMMEND', page_size: 20 },
-    { music_scene: 'CAROUSEL_ADS', page_size: 20 },
+    ...(imgs.length ? [{ ...scene, search_type: 'SEARCH_BY_RECOMMEND', filtering: { image_urls: imgs } }] : []),
+    ...['shopping', 'happy', 'pop'].map((keyword) => ({ ...scene, search_type: 'SEARCH_BY_KEYWORD', filtering: { keyword } })),
   ];
   let lastErr = null;
   for (const extra of tries) {
