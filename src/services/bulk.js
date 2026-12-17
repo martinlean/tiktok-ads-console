@@ -375,9 +375,35 @@ export async function activateBatch(batchId, { onlyApproved = false } = {}) {
       }
     }
   }
-  if (!result.errors.length) await q('UPDATE batches SET activated_at = now() WHERE id=$1', [batchId]);
+  if (!result.errors.length) await q('UPDATE batches SET activated_at = now(), paused_at = NULL WHERE id=$1', [batchId]);
   await logEvent(result.errors.length ? 'warn' : 'info', 'lotes', `lote #${batchId} ativado: ${result.campaigns} campanhas, ${result.ads} anúncios${result.errors.length ? `, ${result.errors.length} erro(s)` : ''}`, 'lote.ativado',
     { batch_id: batchId, campaigns: result.campaigns, ads: result.ads, errors: result.errors.length });
+  return result;
+}
+
+// Pausa o lote inteiro: desliga as campanhas criadas por ele (para de entregar e de gastar na hora).
+// Conjuntos e anúncios ficam como estão; "Ativar de novo" religa tudo.
+export async function pauseBatch(batchId) {
+  await ownBatch(batchId);
+  const items = await all(`SELECT advertiser_id, campaign_id FROM batch_items WHERE batch_id=$1 AND campaign_id IS NOT NULL`, [batchId]);
+  const byAcc = new Map();
+  for (const it of items) { if (!byAcc.has(it.advertiser_id)) byAcc.set(it.advertiser_id, []); byAcc.get(it.advertiser_id).push(it.campaign_id); }
+  const result = { campaigns: 0, errors: [] };
+  for (const [adv, ids] of byAcc) {
+    try {
+      const token = await tokenForAccount(adv);
+      for (const part of chunk([...new Set(ids)], 20)) {
+        await post('smart_plus/campaign/status/update/', { advertiser_id: adv, campaign_ids: part, operation_status: 'DISABLE' }, { token, retries: 3 });
+        result.campaigns += part.length;
+      }
+    } catch (e) { result.errors.push(`${adv}: ${e.message}`); }
+  }
+  if (result.campaigns) {
+    await q('UPDATE batches SET paused_at = now() WHERE id=$1', [batchId]);
+    await q(`UPDATE campaigns SET status='DISABLE' WHERE workspace_id=$1 AND campaign_id = ANY($2)`, [ws(), items.map((i) => i.campaign_id)]).catch(() => {});
+  }
+  await logEvent(result.errors.length ? 'warn' : 'info', 'lotes', `lote #${batchId} pausado: ${result.campaigns} campanhas${result.errors.length ? `, ${result.errors.length} erro(s)` : ''}`, 'lote.pausado',
+    { batch_id: batchId, campaigns: result.campaigns, errors: result.errors.length });
   return result;
 }
 

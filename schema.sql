@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS batches (
   config jsonb NOT NULL, -- cópia do modelo + escolhas do lote
   status text NOT NULL DEFAULT 'running', -- running | done | error | canceled
   activated_at timestamptz,
+  paused_at timestamptz, -- pausado pela pessoa depois de ativado
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

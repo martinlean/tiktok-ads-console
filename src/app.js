@@ -15,7 +15,7 @@ import { landingPage } from './lp.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './services/creatives.js';
-import { planBatch, createBatch, activateBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
+import { planBatch, createBatch, activateBatch, pauseBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
 import {
   syncCatalogs, createCatalog, listCatalogs, getCatalog, updateCatalog, deleteCatalog, rotateFeedToken, importProducts, importFromUrl, listProducts,
   upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, createFeed, createProductSet, syncProductReview,
@@ -770,7 +770,7 @@ r.on('POST', '/api/batches/preview', async (req, res) => send(res, 200, await pl
 r.on('POST', '/api/batches/check', async (req, res) => send(res, 200, await checkAccounts(await readBody(req))));
 r.on('POST', '/api/batches', async (req, res) => send(res, 200, await createBatch(await readBody(req))));
 r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
-  SELECT b.id, b.name, b.kind, b.status, b.created_at, b.activated_at, t.name AS template, b.template_id,
+  SELECT b.id, b.name, b.kind, b.status, b.created_at, b.activated_at, b.paused_at, t.name AS template, b.template_id,
     count(DISTINCT i.advertiser_id)::int AS accounts, b.config->'input' AS input,
     count(i.*)::int AS total, count(*) FILTER (WHERE i.state='done')::int AS done, count(*) FILTER (WHERE i.state='error')::int AS errors,
     count(*) FILTER (WHERE i.state IN ('pending','working'))::int AS open,
@@ -797,6 +797,7 @@ r.on('GET', '/api/batches/:id', async (req, res, p) => {
   send(res, 200, { batch, items, eta: etaOf(items) });
 });
 r.on('POST', '/api/batches/:id/activate', async (req, res, p) => send(res, 200, await activateBatch(Number(p.id), await readBody(req))));
+r.on('POST', '/api/batches/:id/pause', async (req, res, p) => send(res, 200, await pauseBatch(Number(p.id))));
 r.on('POST', '/api/batches/:id/retry', async (req, res, p) => { await retryErrors(Number(p.id)); send(res, 200, { ok: true }); });
 r.on('POST', '/api/batches/:id/items/:item/retry', async (req, res, p) => send(res, 200, await retryItem(Number(p.id) || 0, Number(p.item) || 0)));
 r.on('POST', '/api/batches/:id/cancel', async (req, res, p) => { await cancelBatch(Number(p.id)); send(res, 200, { ok: true }); });

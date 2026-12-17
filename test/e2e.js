@@ -475,6 +475,19 @@ try {
   const act3 = await http('POST', `/api/batches/${b3.batch.id}/activate`, { onlyApproved: true });
   assert.equal(act3.ads, 0, 'reprovado não deveria ativar');
   ok('"Ativar tudo" ativou 50 campanhas, 50 conjuntos, 50 anúncios; "só aprovados" não ativou os reprovados');
+  {
+    // Pausar o lote: desliga as campanhas dele no TikTok; ativar de novo tira a marca de pausado
+    const pz = await http('POST', `/api/batches/${b1.batch.id}/pause`);
+    assert.equal(pz.campaigns, 50); assert.equal(pz.errors.length, 0);
+    const ids1 = new Set(d1.items.map((i) => i.campaign_id));
+    assert.ok((await mock()).campaigns.filter((c) => ids1.has(c.campaign_id)).every((c) => c.operation_status === 'DISABLE'), 'campanhas do lote pausadas');
+    assert.ok((await http('GET', `/api/batches/${b1.batch.id}`)).batch.paused_at, 'lote marcado como pausado');
+    assert.ok((await http('GET', '/api/batches')).find((b) => b.id === b1.batch.id).paused_at);
+    await http('POST', `/api/batches/${b1.batch.id}/activate`, {});
+    assert.equal((await http('GET', `/api/batches/${b1.batch.id}`)).batch.paused_at, null);
+    assert.ok((await mock()).campaigns.filter((c) => ids1.has(c.campaign_id)).every((c) => c.operation_status === 'ENABLE'));
+    ok('"Pausar o lote" desliga as 50 campanhas no TikTok; "Ativar de novo" religa');
+  }
 
   step('Vendas pelo webhook');
   const gw = await http('POST', '/api/gateways', { name: 'perfectpay', currency: 'BRL' });

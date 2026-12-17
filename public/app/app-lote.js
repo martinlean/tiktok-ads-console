@@ -79,6 +79,7 @@ ROUTES.lote = async (id) => {
     <h1>${esc(b.name)}</h1>${running ? '<span class="pill info live"><i></i>Subindo</span>' : batchTag({ ...b, errors: err.length })}
     <span class="sub lt-meta"><span>${ic('modelos')}${esc(tplKindShort(b.kind))}</span><span>${ic('clock')}criado ${when(b.created_at)}</span>${running ? `<span class="lt-live">${pill('ok', 'atualiza sozinho a cada 3 s')}</span>` : ''}</span>
     <div class="push"><a class="btn" href="/api/batches/${b.id}/plan.csv">${ic('file')}Planilha</a>${open ? `<button class="btn danger" id="cancel">${ic('x')}Cancelar o que falta</button>` : ''}
+      ${b.activated_at && !b.paused_at ? `<button class="btn danger" id="pauseAll">${ic('pause')}Pausar o lote</button>` : ''}
       <button class="btn" id="actApproved"${done.length ? '' : ' disabled'}>${ic('tick')}Ativar aprovados</button><button class="btn${b.activated_at ? '' : ' primary'}" id="act"${done.length ? '' : ' disabled'}>${ic('play')}${b.activated_at ? 'Ativar de novo' : 'Ativar tudo'}</button></div></div>`;
 
   view().innerHTML = `${header}
@@ -89,7 +90,8 @@ ROUTES.lote = async (id) => {
     <div class="lt-kpis"><div><small>Anúncios</small><b class="mono">${num(createdAds)}</b><span class="faint">de ${num(plannedAds)} planejados</span></div>
       <div><small>Aprovados${tip('Anúncios que o TikTok já aprovou na revisão. A revisão é lida de tempos em tempos.')}</small><b class="mono ok-t">${num(approved)}</b><span class="faint">${inReview} em análise</span></div>
       <div><small>Reprovados</small><b class="mono${rejectedL.length ? ' err-t' : ''}">${rejectedL.length}</b><span class="faint">${rejectedL.length ? 'veja o motivo abaixo' : 'nenhum'}</span></div>
-      <div><small>Ativado</small><b class="lt-txt${b.activated_at ? ' ok-t' : ''}">${b.activated_at ? when(b.activated_at) : 'Ainda não'}</b><span class="faint">${b.activated_at ? 'rodando' : 'tudo pausado'}</span></div></div></div>
+      ${b.paused_at ? `<div><small>Pausado por você</small><b class="lt-txt">${when(b.paused_at)}</b><span class="faint">sem gastar · ative de novo quando quiser</span></div></div></div>`
+        : `<div><small>Ativado</small><b class="lt-txt${b.activated_at ? ' ok-t' : ''}">${b.activated_at ? when(b.activated_at) : 'Ainda não'}</b><span class="faint">${b.activated_at ? 'rodando' : 'tudo pausado'}</span></div></div></div>`}
   ${err.length || retrying.length ? `<div class="card lt-errs"><div class="ms-ch"><div><h2>${err.length} campanha${err.length === 1 ? '' : 's'} com erro${tip('Erros agrupados pela causa. Corrija a causa e clique em Refazer: só os erros voltam para a fila, e o que já foi criado não é duplicado.')}</h2><p class="muted small">Corrija a causa e clique em Refazer: só os erros voltam para a fila. O que já foi criado não é duplicado.</p></div>${err.length ? `<div class="push"><button class="btn primary" id="retry">${ic('refresh')}Refazer ${err.length} erro${err.length === 1 ? '' : 's'}</button></div>` : ''}</div>
     ${[...groups.entries()].map(([k, l]) => errCard(k, l)).join('')}
     ${retrying.length ? `<div class="lt-retry">${ic('refresh')}<span>${retrying.length} campanha${retrying.length === 1 ? '' : 's'} esbarr${retrying.length === 1 ? 'ou' : 'aram'} num erro temporário do TikTok e tenta${retrying.length === 1 ? '' : 'm'} de novo sozinha${retrying.length === 1 ? '' : 's'}. Não precisa fazer nada.</span></div>` : ''}</div>` : ''}
@@ -163,6 +165,16 @@ ROUTES.lote = async (id) => {
     });
   };
   $('#act').onclick = () => activate(false); $('#actApproved').onclick = () => activate(true);
+  // Pausar o lote: desliga todas as campanhas dele no TikTok (param de gastar na hora)
+  $('#pauseAll') && ($('#pauseAll').onclick = async (e) => {
+    const btn = e.target.closest('button');
+    if (!(await confirmBox(`Pausar o lote #${b.id}?`, `As ${done.length} campanha${done.length === 1 ? '' : 's'} do lote param de entregar e de gastar no TikTok agora. Para voltar, use "Ativar de novo".`, 'Pausar o lote', true))) return;
+    run(btn, async () => {
+      const r = await api('POST', `/api/batches/${id}/pause`);
+      toast(`Lote pausado: ${r.campaigns} campanha${r.campaigns === 1 ? '' : 's'}${r.errors.length ? ` · ${r.errors.length} erro(s): ${r.errors[0]}` : ''}`, 7000);
+      route();
+    });
+  });
   $$('[data-act-m]').forEach((x) => (x.onclick = () => activate(x.dataset.actM === '1')));
   $('#retry') && ($('#retry').onclick = (e) => run(e.currentTarget, async () => { await api('POST', `/api/batches/${id}/retry`); toast('Erros de volta na fila'); route(); }));
   $('#cancel') && ($('#cancel').onclick = async (e) => { if (await confirmBox('Cancelar o que falta?', `As ${open} campanhas que ainda não subiram saem da fila. O que já foi criado continua.`, 'Cancelar o que falta', true)) run(e.target.closest('button'), async () => { await api('POST', `/api/batches/${id}/cancel`); route(); }); });

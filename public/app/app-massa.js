@@ -13,7 +13,7 @@ const accOk = (a) => a.status === 'STATUS_ENABLE' || (a.status === 'MANUAL');
 const accState = (a) => (a.status === 'STATUS_ENABLE' ? ['ok', 'ativa'] : a.status === 'MANUAL' ? ['off', 'só planilha'] : a.status === 'STATUS_LIMIT' ? ['err', 'suspensa'] : ['warn', String(a.status || '?').replace('STATUS_', '').toLowerCase()]);
 const fmtSize = (b) => (!b ? '' : b >= 1e9 ? `${num(b / 1e9, 1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const fmtDur = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
-const batchState = (b) => (b.status === 'running' ? 'run' : b.status === 'canceled' ? 'cancel' : b.activated_at ? 'active' : b.errors ? 'err' : b.status === 'error' ? 'err' : 'wait');
+const batchState = (b) => (b.status === 'running' ? 'run' : b.status === 'canceled' ? 'cancel' : b.activated_at && !b.paused_at ? 'active' : b.paused_at ? 'wait' : b.errors ? 'err' : b.status === 'error' ? 'err' : 'wait');
 const batchTag = (b) => ({ run: '<span class="pill info live"><i></i>Subindo</span>', active: pill('ok', 'Ativado'), err: pill('err', 'Com erros'), wait: pill('off', 'Pausado'), cancel: pill('off', 'Cancelado') }[batchState(b)]);
 
 // Contas do plano: o que vai ser criado com as escolhas atuais (espelha planBatch)
@@ -419,7 +419,7 @@ function drawLotes(batches) {
     const rows = batches.filter((b) => (st.f === 'all' || batchState(b) === st.f) && (!q || fold(`${b.id} ${b.name} ${b.template}`).includes(q)));
     $('#ltab').innerHTML = rows.length ? `<table class="ms-ltable"><thead><tr><th>Nº</th><th>Lote</th><th>Progresso</th><th>Situação</th><th>Criado</th><th></th></tr></thead><tbody>${rows.map((b) => { const s = batchState(b);
       const note = b.errors ? `<span class="err-t">${b.errors} erro${b.errors === 1 ? '' : 's'}</span>${b.open ? ` · ${b.open} na fila` : ''}` : b.open ? `${b.open} na fila` : b.in_review ? `${b.in_review} em análise` : s === 'wait' ? 'tudo pausado' : 'tudo certo';
-      const sub = s === 'run' ? 'subindo agora' : b.activated_at ? `ativado ${when(b.activated_at)}` : s === 'wait' ? 'esperando você ativar' : s === 'cancel' ? 'cancelado' : '';
+      const sub = s === 'run' ? 'subindo agora' : b.paused_at ? `pausado por você ${when(b.paused_at)}` : b.activated_at ? `ativado ${when(b.activated_at)}` : s === 'wait' ? 'esperando você ativar' : s === 'cancel' ? 'cancelado' : '';
       const act = s === 'wait' ? `<a class="btn sm ms-act" href="#lote/${b.id}">Revisar e ativar</a>` : s === 'err' ? `<a class="btn sm" href="#lote/${b.id}">Ver erros</a>` : `<a class="btn sm" href="#lote/${b.id}">Abrir</a>`;
       return `<tr><td class="mono faint">#${b.id}</td><td><a class="ms-lname" href="#lote/${b.id}"><b>${esc(b.name)}</b><small>${esc(b.template || 'modelo excluído')}${b.accounts ? ` · ${b.accounts} conta${b.accounts === 1 ? '' : 's'}` : ''}</small></a></td>
         <td class="ms-lprog">${splitBar([[b.done, 'ok'], [b.open, s === 'run' ? 'run' : 'wait'], [b.errors, 'err']], b.total)}<small><span class="mono">${b.done}/${b.total} criadas</span> ${note}</small></td>

@@ -217,6 +217,11 @@ CREATE INDEX IF NOT EXISTS feed_reads_cat ON feed_reads(workspace_id, catalog_id
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ad_backfill_at timestamptz;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ad_backfill_tries int NOT NULL DEFAULT 0;`,
   },
+  {
+    // Pausar o lote inteiro depois de ativado
+    v: 11,
+    sql: `ALTER TABLE batches ADD COLUMN IF NOT EXISTS paused_at timestamptz;`,
+  },
 ];
 
 let done = null;
