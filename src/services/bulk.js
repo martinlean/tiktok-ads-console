@@ -207,8 +207,8 @@ async function bindCatalogPixel(advertiserId, cfg, setup, token) {
 // SKU -> ID do produto no TikTok. Se faltar algum, atualiza a leitura do catálogo no TikTok uma vez.
 async function catalogProductIds(cfg, skus) {
   const catId = String(cfg.catalog?.catalog_id || '');
-  const read = async () => new Map((await all(`SELECT sku_id, review_info->>'product_id' AS pid FROM catalog_products WHERE catalog_id=$1 AND sku_id = ANY($2)`, [catId, skus]))
-    .filter((r) => r.pid).map((r) => [r.sku_id, String(r.pid)]));
+  const read = async () => new Map((await all(`SELECT sku_id, review_info->>'product_id' AS pid, data->>'link' AS link FROM catalog_products WHERE catalog_id=$1 AND sku_id = ANY($2)`, [catId, skus]))
+    .filter((r) => r.pid).map((r) => [r.sku_id, { id: String(r.pid), link: r.link || null }]));
   let ids = await read();
   if (skus.some((k) => !ids.has(k))) { await syncProductReview(catId, { quiet: true }).catch(() => null); ids = await read(); }
   const lost = skus.filter((k) => !ids.has(k));
@@ -296,7 +296,7 @@ export async function processItem(item) {
         for (const [i, a] of g.ads.entries()) {
           if (a.ad_id) continue;
           const body = adBody(kind, cfg, {
-            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType, productId: productIds.get(a.sku) || null,
+            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType, productId: productIds.get(a.sku)?.id || null, productLink: productIds.get(a.sku)?.link || null,
             seq: item.seq + i, name: a.name,
             videos: adVideos(a).map((vId) => ({ tiktokVideoId: vids.get(vId).tiktok_video_id, coverImageId: vids.get(vId).cover_image_id })),
           });

@@ -311,8 +311,7 @@ const sp = {
       if (!ac.product_ids.every((pid) => S.products.some((x) => x.catalog_id === g?.catalog_id && String(x.product_id) === String(pid)))) return [40002, 'product not found in catalog'];
       if (!ac.identity_id) return [40002, 'Invalid param(s): ad_configuration.identity_id is required for non-spark ad.'];
     }
-    const catalogAd = ac.catalog_creative_toggle || ac.product_specific_type === 'CUSTOMIZED_PRODUCTS';
-    if (!p.landing_page_url_list?.[0]?.landing_page_url && !catalogAd) return [40002, 'landing_page_url_list is required'];
+    if (!p.landing_page_url_list?.[0]?.landing_page_url) return [40002, 'Please enter the landing page URL.'];
     const texts = (p.ad_text_list || []).map((t) => t.ad_text).join(' ');
     const a = { ...p, smart_plus_ad_id: id(), operation_status: 'DISABLE', at: Date.now(), reject: /REJEITAR/i.test(texts) };
     a.ad_id = a.smart_plus_ad_id;

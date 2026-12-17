@@ -175,7 +175,8 @@ export function adBody(kind, cfg, ctx) {
     ...(pick.length ? { ad_text_list: pick.map((ad_text) => ({ ad_text })) } : {}),
     call_to_action_list: [{ call_to_action: cfg.ad?.call_to_action || 'SHOP_NOW' }],
     // No anúncio de catálogo cada produto leva ao link dele (catálogo); o link do modelo é opcional
-    ...(generated && !landingUrl(cfg) ? {} : { landing_page_url_list: [{ landing_page_url: landingUrl(cfg) }] }),
+    // Anúncio de catálogo: o link do próprio produto (com as UTMs do modelo); senão o link do modelo
+    landing_page_url_list: [{ landing_page_url: generated && ctx.productLink ? landingUrl({ ...cfg, ad: { ...cfg.ad, landing_page_url: ctx.productLink } }) : landingUrl(cfg) }],
     ...(Object.keys(ad_configuration).length ? { ad_configuration } : {}),
     ...(cfg.extra?.ad || {}),
   };

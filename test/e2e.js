@@ -366,7 +366,8 @@ try {
     assert.equal(gAds.length, 4);
     const pid = (sku) => String(m.products.find((x) => x.catalog_id === catalog_id && x.sku_id === sku).product_id);
     assert.ok(gAds.every((a) => a.creative_list.length === 1 && a.creative_list[0].creative_info.ad_format === 'SINGLE_VIDEO' && a.creative_list[0].creative_info.video_info?.video_id));
-    assert.ok(gAds.every((a) => a.ad_configuration.product_specific_type === 'CUSTOMIZED_PRODUCTS' && a.ad_configuration.product_ids.length === 1 && a.ad_configuration.catalog_creative_toggle === false && !a.landing_page_url_list));
+    assert.ok(gAds.every((a) => a.ad_configuration.product_specific_type === 'CUSTOMIZED_PRODUCTS' && a.ad_configuration.product_ids.length === 1 && a.ad_configuration.catalog_creative_toggle === false));
+    assert.ok(gAds.every((a) => /^https:\/\/loja\.exemplo\.com\/k[12]\?utm_/.test(a.landing_page_url_list[0].landing_page_url)), 'link do próprio produto com UTMs');
     assert.deepEqual([...new Set(gAds.map((a) => a.ad_configuration.product_ids[0]))].sort(), [pid('K1'), pid('K2')].sort());
     const k1 = gAds.find((a) => /_ad01$/.test(a.ad_name) || a.ad_configuration.product_ids[0] === pid('K1'));
     assert.ok(k1);
