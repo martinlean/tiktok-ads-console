@@ -312,6 +312,7 @@ const sp = {
       if (!S.videos[v] || S.videos[v].advertiser_id !== p.advertiser_id) return [40002, 'video does not belong to this advertiser'];
     }
     const ac = p.ad_configuration || {};
+    if (!ac.identity_id) return [40002, 'Invalid param(s): ad_configuration.identity_id is required for non-spark ad.'];
     if (ac.product_specific_type === 'CUSTOMIZED_PRODUCTS') {
       const g = S.adgroups.find((x) => x.adgroup_id === p.adgroup_id);
       if (!ac.product_ids?.length) return [40002, 'product_ids is required'];

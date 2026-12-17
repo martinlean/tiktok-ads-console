@@ -157,9 +157,11 @@ export function adBody(kind, cfg, ctx) {
   const ad_configuration = {
     // Manual: não deixa o TikTok gerar e somar criativos novos durante a veiculação
     ...(manual ? { creative_auto_add_toggle: false } : {}),
-    // Anúncio de catálogo (não Spark): a identidade também vai na configuração do anúncio; o TikTok não gera criativo
-    ...(generated ? { catalog_creative_toggle: false, identity_type: identity.identity_type, identity_id: identity.identity_id,
-      ...(identity.identity_authorized_bc_id ? { identity_authorized_bc_id: identity.identity_authorized_bc_id } : {}) } : {}),
+    // Anúncio não Spark (todos os tipos): o TikTok exige a identidade também na configuração do anúncio
+    identity_type: identity.identity_type, identity_id: identity.identity_id,
+    ...(identity.identity_authorized_bc_id ? { identity_authorized_bc_id: identity.identity_authorized_bc_id } : {}),
+    // Anúncio de catálogo: o TikTok não gera criativo (usa o vídeo do produto)
+    ...(generated ? { catalog_creative_toggle: false } : {}),
     ...(generated && ctx.productId ? { product_specific_type: 'CUSTOMIZED_PRODUCTS', product_ids: [String(ctx.productId)] }
       : KINDS[kind]?.catalog ? {
         product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL', // CONFERIR
