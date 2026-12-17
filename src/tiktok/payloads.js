@@ -19,8 +19,7 @@ export const KINDS = {
   web_smart: { label: 'Conversão no site: Smart+ automático', smart: true, manual: false, catalog: false },
   catalog_manual: { label: 'Catálogo: controle manual', smart: true, manual: true, catalog: true },
   catalog_smart: { label: 'Catálogo: Smart+ automático', smart: true, manual: false, catalog: true },
-  // Anúncio de catálogo: sem vídeo; o TikTok monta o criativo com as fotos, nomes e preços dos produtos
-  // (Smart+: catalog_creative_toggle + formato CATALOG_CAROUSEL, conferido no SDK oficial; validar no 1º lote real)
+  // Anúncio de catálogo: 1 anúncio por produto com o vídeo do produto (video_link), ligado ao produto (CUSTOMIZED_PRODUCTS)
   catalog_ads: { label: 'Anúncio de catálogo: controle manual', smart: true, manual: true, catalog: true, generated: true },
   catalog_ads_smart: { label: 'Anúncio de catálogo: Smart+ automático', smart: true, manual: false, catalog: true, generated: true },
 };
@@ -143,8 +142,8 @@ export function adBody(kind, cfg, ctx) {
     identity_id: ctx.identityId,
     ...(ctx.identityBcId ? { identity_authorized_bc_id: ctx.identityBcId } : {}),
   };
-  // Anúncio de catálogo: um criativo de catálogo (o TikTok gera com os produtos), sem vídeo
-  const creative_list = generated ? [{ creative_info: { ad_format: 'CATALOG_CAROUSEL', ...identity, ...(ctx.musicId ? { music_info: { music_id: ctx.musicId } } : {}), ...(cfg.extra?.creative || {}) } }] : ctx.videos.map((v) => ({
+  // Anúncio de catálogo: o vídeo do próprio produto (video_link do catálogo), um anúncio por produto
+  const creative_list = ctx.videos.map((v) => ({
     creative_info: {
       ad_format: 'SINGLE_VIDEO',
       video_info: { video_id: v.tiktokVideoId },
@@ -158,13 +157,14 @@ export function adBody(kind, cfg, ctx) {
   const ad_configuration = {
     // Manual: não deixa o TikTok gerar e somar criativos novos durante a veiculação
     ...(manual ? { creative_auto_add_toggle: false } : {}),
-    // Anúncio de catálogo (não Spark): a identidade também vai na configuração do anúncio
-    ...(generated ? { catalog_creative_toggle: true, identity_type: identity.identity_type, identity_id: identity.identity_id,
+    // Anúncio de catálogo (não Spark): a identidade também vai na configuração do anúncio; o TikTok não gera criativo
+    ...(generated ? { catalog_creative_toggle: false, identity_type: identity.identity_type, identity_id: identity.identity_id,
       ...(identity.identity_authorized_bc_id ? { identity_authorized_bc_id: identity.identity_authorized_bc_id } : {}) } : {}),
-    ...(KINDS[kind]?.catalog ? {
-      product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL', // CONFERIR
-      ...(cfg.catalog?.product_set_id ? { product_set_id: cfg.catalog.product_set_id } : {}),
-    } : {}),
+    ...(generated && ctx.productId ? { product_specific_type: 'CUSTOMIZED_PRODUCTS', product_ids: [String(ctx.productId)] }
+      : KINDS[kind]?.catalog ? {
+        product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL', // CONFERIR
+        ...(cfg.catalog?.product_set_id ? { product_set_id: cfg.catalog.product_set_id } : {}),
+      } : {}),
   };
   return {
     advertiser_id: ctx.advertiserId,

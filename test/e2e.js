@@ -343,31 +343,41 @@ try {
   assert.equal(smartGroup.targeting_optimization_mode, 'AUTOMATIC');
   ok('catálogo manual: 4 campanhas com catálogo e conjunto de produtos; automático: 2 campanhas; tudo pelas rotas smart_plus');
 
-  // Anúncio de catálogo: sem vídeo, o TikTok monta o criativo com os produtos; link do modelo opcional
+  // Anúncio de catálogo: 1 anúncio por produto com o vídeo do próprio produto (video_link); produto sem vídeo fica de fora
   {
-    const genCfg = { ...catCfg, ad: { ...catCfg.ad, landing_page_url: '' } };
+    await http('POST', `/api/catalogs/${catalog_id}/products`, { products: [
+      { sku_id: 'K1', title: 'Kit 1', description: 'Kit um', price: 199.9, sale_price: 149.9, link: 'https://loja.exemplo.com/k1', image_link: 'https://img.exemplo.com/k1.jpg', brand: 'Marca', video_link: 'https://loja.exemplo.com/videos/k1.mp4' },
+      { sku_id: 'K2', title: 'Kit 2', description: 'Kit dois', price: 299.9, link: 'https://loja.exemplo.com/k2', image_link: 'https://img.exemplo.com/k2.jpg', brand: 'Marca', video_link: 'https://loja.exemplo.com/videos/k2.mp4' },
+    ], send: true });
+    const genCfg = { ...catCfg, catalog: { ...catCfg.catalog, product_set_id: '' }, ad: { ...catCfg.ad, landing_page_url: '' } };
     const tGen = await http('POST', '/api/templates', { name: 'Anúncio de catálogo', kind: 'catalog_ads', config: genCfg });
     const st = await http('GET', '/api/status');
     assert.equal(st.kinds.catalog_ads.generated, true); assert.equal(st.kinds.catalog_ads_smart.generated, true);
-    const pg = await http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), video_ids: [], campaigns_per_account: 2, adgroups_per_campaign: 2 });
-    assert.equal(pg.totals.videos, 0); assert.equal(pg.totals.campaigns, 4); assert.equal(pg.totals.ads, 8, '1 anúncio por conjunto');
-    assert.ok(pg.items[0].plan.adgroups.every((g) => g.ads.length === 1 && g.ads[0].video_ids.length === 0));
-    const before = (await mock()).videos;
-    const b4 = await http('POST', '/api/batches', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), campaigns_per_account: 1, adgroups_per_campaign: 2, name: 'Anúncio de catálogo' });
+    const pg = await http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), video_ids: [], campaigns_per_account: 2, adgroups_per_campaign: 1 });
+    assert.equal(pg.totals.campaigns, 4); assert.equal(pg.totals.ads, 8, '1 anúncio por produto com vídeo (2) em cada campanha');
+    assert.ok(pg.items[0].plan.adgroups[0].ads.every((a) => a.video_ids.length === 1 && a.sku));
+    assert.ok(pg.warnings.some((w) => /1 produto\(s\) do catálogo sem vídeo/.test(w)), JSON.stringify(pg.warnings));
+    const b4 = await http('POST', '/api/batches', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), campaigns_per_account: 1, adgroups_per_campaign: 1, name: 'Anúncio de catálogo' });
     const d4 = await waitBatch(b4.batch.id);
     assert.equal(d4.items.filter((i) => i.state === 'done').length, 2, JSON.stringify(d4.items.map((i) => i.error)));
     m = await mock();
     const re = new RegExp(`_L${b4.batch.id}_`);
     const gAds = m.ads.filter((a) => re.test(a.ad_name));
     assert.equal(gAds.length, 4);
-    assert.ok(gAds.every((a) => a.creative_list.length === 1 && a.creative_list[0].creative_info.ad_format === 'CATALOG_CAROUSEL' && !a.creative_list[0].creative_info.video_info && a.creative_list[0].creative_info.music_info?.music_id === '7000000000000000001'));
-    assert.ok(gAds.every((a) => a.ad_configuration.catalog_creative_toggle === true && a.ad_configuration.product_set_id === product_set_id && !a.landing_page_url_list));
+    const pid = (sku) => String(m.products.find((x) => x.catalog_id === catalog_id && x.sku_id === sku).product_id);
+    assert.ok(gAds.every((a) => a.creative_list.length === 1 && a.creative_list[0].creative_info.ad_format === 'SINGLE_VIDEO' && a.creative_list[0].creative_info.video_info?.video_id));
+    assert.ok(gAds.every((a) => a.ad_configuration.product_specific_type === 'CUSTOMIZED_PRODUCTS' && a.ad_configuration.product_ids.length === 1 && a.ad_configuration.catalog_creative_toggle === false && !a.landing_page_url_list));
+    assert.deepEqual([...new Set(gAds.map((a) => a.ad_configuration.product_ids[0]))].sort(), [pid('K1'), pid('K2')].sort());
+    const k1 = gAds.find((a) => /_ad01$/.test(a.ad_name) || a.ad_configuration.product_ids[0] === pid('K1'));
+    assert.ok(k1);
     assert.ok(m.adgroups.filter((g) => re.test(g.adgroup_name)).every((g) => g.catalog_id === catalog_id && g.product_source === 'CATALOG'));
     assert.ok(m.campaigns.filter((c) => re.test(c.campaign_name)).every((c) => c.smart && c.catalog_enabled && c.operation_status === 'DISABLE'));
-    assert.equal(m.videos, before, 'anúncio de catálogo não sobe vídeo');
+    // catálogo sem nenhum vídeo: recusa com motivo
+    await http('POST', `/api/catalogs/${catalog_id}/products`, { products: ['K1', 'K2'].map((k) => ({ sku_id: k, title: `Kit ${k}`, description: 'x', price: 10, link: `https://loja.exemplo.com/${k}`, image_link: `https://img.exemplo.com/${k}.jpg`, brand: 'Marca' })), send: false });
+    await assert.rejects(http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 1), campaigns_per_account: 1 }), /video_link/);
     // modelo de vídeo continua exigindo vídeo
     await assert.rejects(http('POST', '/api/batches/preview', { template_id: tCat.id, advertiser_ids: active.slice(0, 1), video_ids: [], campaigns_per_account: 1 }), /vídeo/);
-    ok('anúncio de catálogo: 2 campanhas, 4 anúncios sem vídeo (criativo do catálogo, conjunto de produtos, cada produto com o link dele), tudo pausado');
+    ok('anúncio de catálogo: 2 campanhas, 4 anúncios (1 por produto, com o vídeo do produto e ligado a ele), produto sem vídeo fica de fora, tudo pausado');
   }
 
   // Smart+ automático: 1 anúncio por conjunto com todos os vídeos

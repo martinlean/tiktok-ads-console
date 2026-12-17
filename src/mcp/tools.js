@@ -31,7 +31,7 @@ const TEMPLATE_CONFIG_HELP = `config do modelo (JSON):
 const BATCH_INPUT = S.obj({
   template_id: S.int('ID do modelo (listar_modelos)'),
   advertiser_ids: S.arr(S.str('ID da conta'), 'contas onde subir (listar_contas)'),
-  video_ids: S.arr(S.int('ID do vídeo'), 'vídeos da biblioteca (listar_videos). Obrigatório, menos no modelo de anúncio de catálogo (catalog_ads/catalog_ads_smart), que não usa vídeo'),
+  video_ids: S.arr(S.int('ID do vídeo'), 'vídeos da biblioteca (listar_videos). Obrigatório, menos no modelo de anúncio de catálogo (catalog_ads/catalog_ads_smart), que usa o vídeo de cada produto do catálogo'),
   campaigns_per_account: S.int('campanhas por conta (1 a 500)'),
   adgroups_per_campaign: S.int('conjuntos por campanha (1 a 50), padrão 1'),
   ads_per_adgroup: S.int('anúncios por conjunto (1 a 20), padrão 1'),
@@ -91,7 +91,7 @@ export const TOOLS = [
 
   /* ---------- Modelos ---------- */
   { name: 'listar_modelos', title: 'Modelos de campanha', annotations: RO,
-    description: 'Lista os modelos (id, nome, tipo, config). Tipos (todos criados pelo Smart+ do TikTok): web (conversão no site, controle manual), web_smart (conversão no site, automático), catalog_manual (catálogo, controle manual), catalog_smart (catálogo, automático) — esses quatro usam os seus vídeos; catalog_ads e catalog_ads_smart (anúncio de catálogo: sem vídeo, o TikTok monta o anúncio com fotos, nomes e preços do catálogo do modelo; 1 anúncio por conjunto; link do modelo opcional). Controle manual = orçamento por conjunto, público e posicionamentos do modelo, lance definido, 1 vídeo por anúncio, sem criativos automáticos.',
+    description: 'Lista os modelos (id, nome, tipo, config). Tipos (todos criados pelo Smart+ do TikTok): web (conversão no site, controle manual), web_smart (conversão no site, automático), catalog_manual (catálogo, controle manual), catalog_smart (catálogo, automático) — esses quatro usam os seus vídeos; catalog_ads e catalog_ads_smart (anúncio de catálogo: 1 anúncio por produto do catálogo do modelo, com o vídeo do produto da coluna video_link e ligado a ele; produto sem vídeo fica de fora; link do modelo opcional). Controle manual = orçamento por conjunto, público e posicionamentos do modelo, lance definido, 1 vídeo por anúncio, sem criativos automáticos.',
     input: S.obj(), call: () => ['GET', '/api/templates'] },
   { name: 'salvar_modelo', title: 'Criar ou editar modelo', annotations: WRITE,
     description: `Cria (sem id) ou substitui (com id) um modelo de campanha. Para editar, leia antes com listar_modelos e mande o config completo.\n${TEMPLATE_CONFIG_HELP}`,

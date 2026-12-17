@@ -208,8 +208,9 @@ const routes = {
     if (!S.catalogs.some((c) => c.catalog_id === p.catalog_id)) return [40002, 'catalog not found'];
     for (const pr of p.products || []) {
       if (need(pr, ['sku_id', 'title', 'image_url']).length || !pr.price_info?.price || !pr.product_detail) return [40002, `product ${pr.sku_id}: 'price_info' and 'product_detail' are required in 'ECOM' catalog`];
-      S.products = S.products.filter((x) => !(x.catalog_id === p.catalog_id && x.sku_id === pr.sku_id));
-      S.products.push({ ...pr, catalog_id: p.catalog_id, audit: { audit_status: 'processing' }, active_status: 'ACTIVATED', available: true, ad_creation_eligible: 'NOT_AVAILABLE' }); // formato real: análise da API segue "processing" com o produto já disponível
+      const prev = S.products.find((x) => x.catalog_id === p.catalog_id && x.sku_id === pr.sku_id);
+      S.products = S.products.filter((x) => x !== prev);
+      S.products.push({ ...pr, product_id: prev?.product_id || id(), catalog_id: p.catalog_id, audit: { audit_status: 'processing' }, active_status: 'ACTIVATED', available: true, ad_creation_eligible: 'NOT_AVAILABLE' }); // formato real: análise da API segue "processing" com o produto já disponível
     }
     return [0, 'OK', { feed_log_id: id() }];
   },
@@ -303,7 +304,15 @@ const sp = {
       if (!v) return [40002, 'creative_info.video_info.video_id is required'];
       if (!S.videos[v] || S.videos[v].advertiser_id !== p.advertiser_id) return [40002, 'video does not belong to this advertiser'];
     }
-    if (!p.landing_page_url_list?.[0]?.landing_page_url && !p.ad_configuration?.catalog_creative_toggle) return [40002, 'landing_page_url_list is required'];
+    const ac = p.ad_configuration || {};
+    if (ac.product_specific_type === 'CUSTOMIZED_PRODUCTS') {
+      const g = S.adgroups.find((x) => x.adgroup_id === p.adgroup_id);
+      if (!ac.product_ids?.length) return [40002, 'product_ids is required'];
+      if (!ac.product_ids.every((pid) => S.products.some((x) => x.catalog_id === g?.catalog_id && String(x.product_id) === String(pid)))) return [40002, 'product not found in catalog'];
+      if (!ac.identity_id) return [40002, 'Invalid param(s): ad_configuration.identity_id is required for non-spark ad.'];
+    }
+    const catalogAd = ac.catalog_creative_toggle || ac.product_specific_type === 'CUSTOMIZED_PRODUCTS';
+    if (!p.landing_page_url_list?.[0]?.landing_page_url && !catalogAd) return [40002, 'landing_page_url_list is required'];
     const texts = (p.ad_text_list || []).map((t) => t.ad_text).join(' ');
     const a = { ...p, smart_plus_ad_id: id(), operation_status: 'DISABLE', at: Date.now(), reject: /REJEITAR/i.test(texts) };
     a.ad_id = a.smart_plus_ad_id;

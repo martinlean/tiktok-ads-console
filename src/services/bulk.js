@@ -5,7 +5,8 @@ import { q, one, all, logEvent } from '../db.js';
 import { get, post, TikTokError } from '../tiktok/client.js';
 import { campaignBody, adgroupBody, adBody, paths, KINDS, ID_FIELD, adIdOf, isGenerated } from '../tiktok/payloads.js';
 import { tokenForAccount, isActive } from './connections.js';
-import { ensureVideo } from './creatives.js';
+import { ensureVideo, addVideoUrl } from './creatives.js';
+import { syncProductReview } from './catalog.js';
 import { fillName, dayIn, chunk } from '../util.js';
 import { ws } from '../tenant.js';
 import { resolveAudiences, audienceWarnings } from './targeting.js';
@@ -51,10 +52,25 @@ export async function planBatch(input) {
   videos.sort((a, b) => vOrder.indexOf(Number(a.id)) - vOrder.indexOf(Number(b.id)));
   const generated = isGenerated(tpl.kind);
   if (!videos.length && !generated) throw new Error('escolha ao menos um vídeo');
-  if (generated && videos.length) videos.length = 0; // anúncio de catálogo não usa vídeo: o TikTok monta com os produtos
+  if (generated && videos.length) videos.length = 0; // anúncio de catálogo usa o vídeo de cada produto (coluna video_link)
+  // Anúncio de catálogo: 1 anúncio por produto, com o vídeo do próprio produto. Produto sem vídeo fica de fora.
+  let catProducts = [], noVideo = 0;
+  if (generated) {
+    const catId = String(tpl.config?.catalog?.catalog_id || '');
+    if (!catId) throw new Error('o modelo não tem catálogo');
+    const rows = await all(`SELECT p.sku_id, p.data->>'video_link' AS url, p.data->>'title' AS title FROM catalog_products p JOIN catalogs c ON c.catalog_id = p.catalog_id
+      WHERE c.workspace_id=$2 AND p.catalog_id=$1 AND p.valid ORDER BY p.sku_id`, [catId, ws()]);
+    noVideo = rows.filter((r) => !/^https:\/\//.test(r.url || '')).length;
+    for (const r of rows.filter((x) => /^https:\/\//.test(x.url || ''))) {
+      const v = await addVideoUrl(r.url, `catalogo_${r.sku_id}`);
+      catProducts.push({ sku: r.sku_id, title: r.title, video_id: v.id });
+    }
+    if (!catProducts.length) throw new Error('nenhum produto do catálogo tem vídeo (coluna video_link): sem vídeo não há criativo');
+  }
   const cfg = tpl.config;
   const perAccount = Math.max(1, Math.min(500, Number(input.campaigns_per_account) || 1));
-  const groups = Math.max(1, Math.min(50, Number(input.adgroups_per_campaign) || 1));
+  let groups = Math.max(1, Math.min(50, Number(input.adgroups_per_campaign) || 1));
+  if (generated) groups = Math.min(50, Math.max(groups, Math.ceil(catProducts.length / 20))); // até 20 anúncios por conjunto
   const adsPer = Math.max(1, Math.min(20, Number(input.ads_per_adgroup) || 1));
   const distribution = input.distribution === 'all' ? 'all' : 'rotate';
   const manual = KINDS[tpl.kind]?.manual !== false;
@@ -78,8 +94,9 @@ export async function planBatch(input) {
         const vids = generated ? [] : distribution === 'all' ? videos : Array.from({ length: adsPer }, () => videos[rot++ % videos.length]);
         const adName = (a, v) => fillName(cfg.naming?.ad || '{conjunto}_ad{a}', { ...vars, campanha: campaignName, conjunto: gName, a: pad(a + 1), video: slug(v?.name || 'mix') });
         // Manual: 1 vídeo por anúncio. Automático: 1 anúncio Smart+ com todos os vídeos do conjunto (até 50).
-        // Anúncio de catálogo: 1 anúncio por conjunto, sem vídeo (o criativo vem do catálogo)
-        const ads = generated ? [{ name: adName(0, { name: 'catalogo' }), video_ids: [] }]
+        // Anúncio de catálogo: os produtos repartidos entre os conjuntos; 1 anúncio por produto com o vídeo dele
+        const per = Math.ceil(catProducts.length / groups);
+        const ads = generated ? catProducts.slice((g - 1) * per, g * per).map((pr, a) => ({ name: adName(a, { name: pr.sku }), video_ids: [pr.video_id], sku: pr.sku }))
           : manual
           ? vids.map((v, a) => ({ name: adName(a, v), video_ids: [v.id] }))
           : [{ name: adName(0, vids.length === 1 ? vids[0] : null), video_ids: [...new Set(vids.map((v) => v.id))].slice(0, 50) }];
@@ -98,17 +115,13 @@ export async function planBatch(input) {
     [names.map((x) => x[0]), names.map((x) => x[1]), ws()]) : [];
   if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
   warnings.push(...await audienceWarnings(cfg, order));
-  if (generated && cfg.catalog?.catalog_id) {
-    const el = await one(`SELECT count(*)::int AS total, count(*) FILTER (WHERE review_info->>'eligible' = 'true')::int AS ok
-      FROM catalog_products WHERE catalog_id=$1`, [String(cfg.catalog.catalog_id)]).catch(() => null);
-    if (el && el.total && !el.ok) warnings.push('Nenhum produto do catálogo está liberado pelo TikTok para montar anúncio de catálogo ainda. O lote cria campanha e conjunto e espera: o anúncio sai sozinho quando o TikTok liberar.');
-  }
+  if (generated && noVideo) warnings.push(`${noVideo} produto(s) do catálogo sem vídeo (coluna video_link) ficam de fora.`);
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);
-  const uploads = order.length * videos.length;
+  const uploads = order.length * (generated ? catProducts.length : videos.length);
   return {
     template: { id: tpl.id, name: tpl.name, kind: tpl.kind }, items, warnings, blocked: clash.length > 0,
-    totals: { campaigns: items.length, adgroups: items.length * groups, ads: totalAds, accounts: order.length, videos: videos.length,
+    totals: { campaigns: items.length, adgroups: items.length * groups, ads: totalAds, accounts: order.length, videos: generated ? catProducts.length : videos.length,
       dailyBudget: byCurrency, apiCalls: uploads * 3 + items.length * (1 + groups * 2) + totalAds },
   };
 }
@@ -191,78 +204,16 @@ async function bindCatalogPixel(advertiserId, cfg, setup, token) {
   }
 }
 
-// Anúncio de catálogo: se o TikTok disser que não achou produtos com "todos os produtos" (ALL),
-// tenta com o conjunto de produtos do catálogo e depois com os produtos um a um (CUSTOMIZED_PRODUCTS).
-const NO_PRODUCTS = /couldn't find any products to generate creatives/i;
-async function postCatalogAd(path, body, cfg, token) {
-  const variants = [null];
-  const catalog_id = cfg.catalog?.catalog_id, bc_id = cfg.catalog?.bc_id;
-  if (!cfg.catalog?.product_set_id && catalog_id && bc_id) {
-    variants.push(async () => {
-      const sets = await get('catalog/set/get/', { bc_id, catalog_id }, { token });
-      const list = sets.list || sets.product_sets || [];
-      const set = list.find((x) => /all|todos/i.test(x.product_set_name || '')) || list[0];
-      return set?.product_set_id ? { product_specific_type: 'PRODUCT_SET', product_set_id: String(set.product_set_id) } : null;
-    });
-  }
-  if (catalog_id) {
-    variants.push(async () => {
-      const rows = await all(`SELECT review_info->>'product_id' AS id FROM catalog_products WHERE catalog_id=$1 AND review_info->>'product_id' IS NOT NULL LIMIT 20`, [String(catalog_id)]);
-      return rows.length ? { product_specific_type: 'CUSTOMIZED_PRODUCTS', product_ids: rows.map((x) => String(x.id)) } : null;
-    });
-  }
-  let lastErr = null;
-  for (const v of variants) {
-    let b = body;
-    if (v) {
-      let over = null;
-      try { over = await v(); } catch (e) { console.log('[catalogo-anuncio] variante:', e.message); }
-      if (!over) continue;
-      const cfgAd = { ...body.ad_configuration };
-      delete cfgAd.product_set_id; delete cfgAd.product_ids;
-      b = { ...body, ad_configuration: { ...cfgAd, ...over } };
-    }
-    try {
-      const r = await post(path, b, { token, noRetryOnNetwork: true, retries: 2 });
-      console.log('[catalogo-anuncio] criado com', b.ad_configuration?.product_specific_type);
-      return r;
-    } catch (e) {
-      console.log('[catalogo-anuncio]', b.ad_configuration?.product_specific_type, 'erro:', e.message);
-      lastErr = e;
-      if (!NO_PRODUCTS.test(e.message || '')) throw e;
-    }
-  }
-  throw lastErr;
-}
-
-// Carrossel de catálogo exige uma música (music_id). Usa a do modelo se houver;
-// senão pega uma da biblioteca de músicas liberadas para carrossel da conta.
-const musicCache = new Map();
-async function carouselMusic(advertiserId, cfg, token) {
-  const fixed = cfg.extra?.creative?.music_info?.music_id || cfg.music_id;
-  if (fixed) return String(fixed);
-  if (musicCache.has(advertiserId)) return musicCache.get(advertiserId);
-  // Só músicas da cena de carrossel servem. A recomendação do TikTok pede fotos dos produtos;
-  // sem elas, busca por palavra-chave.
-  const imgs = cfg.catalog?.catalog_id ? (await all(
-    `SELECT DISTINCT data->>'image_link' AS u FROM catalog_products WHERE catalog_id=$1 AND coalesce(data->>'image_link','') LIKE 'https://%' LIMIT 3`,
-    [String(cfg.catalog.catalog_id)]).catch(() => [])).map((r) => r.u) : [];
-  const scene = { music_scene: 'CAROUSEL_ADS', page_size: 20 };
-  const tries = [
-    ...(imgs.length ? [{ ...scene, search_type: 'SEARCH_BY_RECOMMEND', filtering: { image_urls: imgs } }] : []),
-    ...['shopping', 'happy', 'pop'].map((keyword) => ({ ...scene, search_type: 'SEARCH_BY_KEYWORD', filtering: { keyword } })),
-  ];
-  let lastErr = null;
-  for (const extra of tries) {
-    try {
-      const data = await get('file/music/get/', { advertiser_id: advertiserId, ...extra }, { token });
-      const list = data.musics || data.music_list || data.list || [];
-      console.log('[musica]', JSON.stringify(extra), 'itens:', list.length, JSON.stringify(list.slice(0, 3)).slice(0, 900), 'chaves:', Object.keys(data || {}).join(','));
-      const m = list.find((x) => x.music_id && !/CUSTOM/i.test(String(x.sources || x.source || '')));
-      if (m) { const idv = String(m.music_id); musicCache.set(advertiserId, idv); return idv; }
-    } catch (e) { lastErr = e; console.log('[musica]', JSON.stringify(extra), 'erro:', e.message); }
-  }
-  throw new TikTokError(0.4, `não achei música liberada para carrossel na conta ${advertiserId}${lastErr ? ` (${lastErr.message})` : ''}`);
+// SKU -> ID do produto no TikTok. Se faltar algum, atualiza a leitura do catálogo no TikTok uma vez.
+async function catalogProductIds(cfg, skus) {
+  const catId = String(cfg.catalog?.catalog_id || '');
+  const read = async () => new Map((await all(`SELECT sku_id, review_info->>'product_id' AS pid FROM catalog_products WHERE catalog_id=$1 AND sku_id = ANY($2)`, [catId, skus]))
+    .filter((r) => r.pid).map((r) => [r.sku_id, String(r.pid)]));
+  let ids = await read();
+  if (skus.some((k) => !ids.has(k))) { await syncProductReview(catId, { quiet: true }).catch(() => null); ids = await read(); }
+  const lost = skus.filter((k) => !ids.has(k));
+  if (lost.length) throw new TikTokError(0.5, `produto(s) ainda não encontrados no catálogo do TikTok: ${lost.slice(0, 5).join(', ')}. Envie o catálogo ao TikTok e tente de novo.`);
+  return ids;
 }
 
 async function findByName(path, params, nameField, name, token) {
@@ -340,15 +291,16 @@ export async function processItem(item) {
           if (f) a.ad_id = adIdOf(f);
         }
         if (KINDS[kind]?.catalog) await bindCatalogPixel(adv, cfg, setup, token);
-        const musicId = isGenerated(kind) ? await carouselMusic(adv, cfg, token) : null;
+        // Anúncio de catálogo: o ID do produto no TikTok (pelo SKU) para ligar cada anúncio ao produto dele
+        const productIds = isGenerated(kind) ? await catalogProductIds(cfg, missing.map((a) => a.sku).filter(Boolean)) : new Map();
         for (const [i, a] of g.ads.entries()) {
           if (a.ad_id) continue;
           const body = adBody(kind, cfg, {
-            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType, musicId,
+            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType, productId: productIds.get(a.sku) || null,
             seq: item.seq + i, name: a.name,
             videos: adVideos(a).map((vId) => ({ tiktokVideoId: vids.get(vId).tiktok_video_id, coverImageId: vids.get(vId).cover_image_id })),
           });
-          const r = isGenerated(kind) ? await postCatalogAd(P.ad, body, cfg, token) : await post(P.ad, body, { token, noRetryOnNetwork: true, retries: 2 });
+          const r = await post(P.ad, body, { token, noRetryOnNetwork: true, retries: 2 });
           const id = adIdOf(r) || adIdOf(r.ad || {});
           if (!id) throw new TikTokError(-1, 'o TikTok não devolveu o ID do anúncio; vou conferir pelo nome');
           a.ad_id = id;
@@ -359,13 +311,10 @@ export async function processItem(item) {
     await q(`UPDATE batch_items SET state='done', step='criado (pausado)', error=NULL, lease_until=NULL, updated_at=now() WHERE id=$1`, [item.id]);
     await finishBatchIfDone(item.batch_id);
   } catch (e) {
-    // Anúncio de catálogo antes de o TikTok liberar os produtos: espera e tenta de novo a cada 30 min (até 2 dias)
-    const waitCatalog = /couldn't find any products to generate creatives/i.test(e.message || '');
-    if (waitCatalog) e.message = 'o TikTok ainda não liberou produtos deste catálogo para montar o anúncio de catálogo. Tento de novo sozinho a cada 30 min.';
-    const temporary = waitCatalog || (e instanceof TikTokError ? e.temporary : true);
-    const giveUp = !temporary || item.attempts >= (waitCatalog ? 96 : 6);
+    const temporary = e instanceof TikTokError ? e.temporary : true;
+    const giveUp = !temporary || item.attempts >= 6;
     await q(`UPDATE batch_items SET state=$2, error=$3, lease_until=NULL, next_try_at = now() + ($4 || ' seconds')::interval, plan=$5, campaign_id=$6, updated_at=now() WHERE id=$1`,
-      [item.id, giveUp ? 'error' : 'pending', e.message, String(waitCatalog ? 1800 : Math.min(600, 15 * 2 ** item.attempts)), JSON.stringify(item.plan), item.campaign_id]);
+      [item.id, giveUp ? 'error' : 'pending', e.message, String(Math.min(600, 15 * 2 ** item.attempts)), JSON.stringify(item.plan), item.campaign_id]);
     if (giveUp) { await logEvent('error', 'lotes', `lote #${item.batch_id} ${item.campaign_name}: ${e.message}`, 'lote.item_erro', { batch_id: item.batch_id, campaign: item.campaign_name, tiktok_code: e.code ?? null }); await finishBatchIfDone(item.batch_id); }
   }
 }
