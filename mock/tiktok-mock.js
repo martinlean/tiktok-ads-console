@@ -214,6 +214,7 @@ const routes = {
     return [0, 'OK', { feed_log_id: id() }];
   },
   'catalog/product/get/': (p) => [0, 'OK', page(S.products.filter((x) => x.catalog_id === p.catalog_id), p)],
+  'catalog/set/get/': (p) => [0, 'OK', { list: S.sets.filter((x) => String(x.catalog_id) === String(p.catalog_id)) }],
   'catalog/set/create/': (p) => { const s = { product_set_id: id(), ...p }; S.sets.push(s); return [0, 'OK', { product_set_id: s.product_set_id }]; },
   'catalog/set/update/': (p) => { const s = S.sets.find((x) => String(x.product_set_id) === String(p.product_set_id)); if (!s) return [40002, 'product set not found']; s.product_set_name = p.product_set_name; return [0, 'OK', { product_set_id: s.product_set_id }]; },
   'catalog/set/delete/': (p) => { const ids = (p.product_set_ids || []).map(String); S.sets = S.sets.filter((x) => !ids.includes(String(x.product_set_id))); return [0, 'OK', { product_set_ids: ids }]; },

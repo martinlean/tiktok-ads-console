@@ -191,6 +191,50 @@ async function bindCatalogPixel(advertiserId, cfg, setup, token) {
   }
 }
 
+// Anúncio de catálogo: se o TikTok disser que não achou produtos com "todos os produtos" (ALL),
+// tenta com o conjunto de produtos do catálogo e depois com os produtos um a um (CUSTOMIZED_PRODUCTS).
+const NO_PRODUCTS = /couldn't find any products to generate creatives/i;
+async function postCatalogAd(path, body, cfg, token) {
+  const variants = [null];
+  const catalog_id = cfg.catalog?.catalog_id, bc_id = cfg.catalog?.bc_id;
+  if (!cfg.catalog?.product_set_id && catalog_id && bc_id) {
+    variants.push(async () => {
+      const sets = await get('catalog/set/get/', { bc_id, catalog_id }, { token });
+      const list = sets.list || sets.product_sets || [];
+      const set = list.find((x) => /all|todos/i.test(x.product_set_name || '')) || list[0];
+      return set?.product_set_id ? { product_specific_type: 'PRODUCT_SET', product_set_id: String(set.product_set_id) } : null;
+    });
+  }
+  if (catalog_id) {
+    variants.push(async () => {
+      const rows = await all(`SELECT review_info->>'product_id' AS id FROM catalog_products WHERE catalog_id=$1 AND review_info->>'product_id' IS NOT NULL LIMIT 20`, [String(catalog_id)]);
+      return rows.length ? { product_specific_type: 'CUSTOMIZED_PRODUCTS', product_ids: rows.map((x) => String(x.id)) } : null;
+    });
+  }
+  let lastErr = null;
+  for (const v of variants) {
+    let b = body;
+    if (v) {
+      let over = null;
+      try { over = await v(); } catch (e) { console.log('[catalogo-anuncio] variante:', e.message); }
+      if (!over) continue;
+      const cfgAd = { ...body.ad_configuration };
+      delete cfgAd.product_set_id; delete cfgAd.product_ids;
+      b = { ...body, ad_configuration: { ...cfgAd, ...over } };
+    }
+    try {
+      const r = await post(path, b, { token, noRetryOnNetwork: true, retries: 2 });
+      console.log('[catalogo-anuncio] criado com', b.ad_configuration?.product_specific_type);
+      return r;
+    } catch (e) {
+      console.log('[catalogo-anuncio]', b.ad_configuration?.product_specific_type, 'erro:', e.message);
+      lastErr = e;
+      if (!NO_PRODUCTS.test(e.message || '')) throw e;
+    }
+  }
+  throw lastErr;
+}
+
 // Carrossel de catálogo exige uma música (music_id). Usa a do modelo se houver;
 // senão pega uma da biblioteca de músicas liberadas para carrossel da conta.
 const musicCache = new Map();
@@ -304,7 +348,7 @@ export async function processItem(item) {
             seq: item.seq + i, name: a.name,
             videos: adVideos(a).map((vId) => ({ tiktokVideoId: vids.get(vId).tiktok_video_id, coverImageId: vids.get(vId).cover_image_id })),
           });
-          const r = await post(P.ad, body, { token, noRetryOnNetwork: true, retries: 2 });
+          const r = isGenerated(kind) ? await postCatalogAd(P.ad, body, cfg, token) : await post(P.ad, body, { token, noRetryOnNetwork: true, retries: 2 });
           const id = adIdOf(r) || adIdOf(r.ad || {});
           if (!id) throw new TikTokError(-1, 'o TikTok não devolveu o ID do anúncio; vou conferir pelo nome');
           a.ad_id = id;
