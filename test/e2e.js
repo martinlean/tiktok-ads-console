@@ -360,7 +360,7 @@ try {
     const re = new RegExp(`_L${b4.batch.id}_`);
     const gAds = m.ads.filter((a) => re.test(a.ad_name));
     assert.equal(gAds.length, 4);
-    assert.ok(gAds.every((a) => a.creative_list.length === 1 && a.creative_list[0].creative_info.ad_format === 'CATALOG_CAROUSEL' && !a.creative_list[0].creative_info.video_info));
+    assert.ok(gAds.every((a) => a.creative_list.length === 1 && a.creative_list[0].creative_info.ad_format === 'CATALOG_CAROUSEL' && !a.creative_list[0].creative_info.video_info && a.creative_list[0].creative_info.music_info?.music_id === '7000000000000000001'));
     assert.ok(gAds.every((a) => a.ad_configuration.catalog_creative_toggle === true && a.ad_configuration.product_set_id === product_set_id && !a.landing_page_url_list));
     assert.ok(m.adgroups.filter((g) => re.test(g.adgroup_name)).every((g) => g.catalog_id === catalog_id && g.product_source === 'CATALOG'));
     assert.ok(m.campaigns.filter((c) => re.test(c.campaign_name)).every((c) => c.smart && c.catalog_enabled && c.operation_status === 'DISABLE'));

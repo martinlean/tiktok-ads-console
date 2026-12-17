@@ -144,7 +144,7 @@ export function adBody(kind, cfg, ctx) {
     ...(ctx.identityBcId ? { identity_authorized_bc_id: ctx.identityBcId } : {}),
   };
   // Anúncio de catálogo: um criativo de catálogo (o TikTok gera com os produtos), sem vídeo
-  const creative_list = generated ? [{ creative_info: { ad_format: 'CATALOG_CAROUSEL', ...identity, ...(cfg.extra?.creative || {}) } }] : ctx.videos.map((v) => ({
+  const creative_list = generated ? [{ creative_info: { ad_format: 'CATALOG_CAROUSEL', ...identity, ...(ctx.musicId ? { music_info: { music_id: ctx.musicId } } : {}), ...(cfg.extra?.creative || {}) } }] : ctx.videos.map((v) => ({
     creative_info: {
       ad_format: 'SINGLE_VIDEO',
       video_info: { video_id: v.tiktokVideoId },

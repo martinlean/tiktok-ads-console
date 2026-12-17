@@ -167,6 +167,30 @@ async function accountSetup(advertiserId, cfg, token) {
   return out;
 }
 
+// Carrossel de catálogo exige uma música (music_id). Usa a do modelo se houver;
+// senão pega uma da biblioteca de músicas liberadas para carrossel da conta.
+const musicCache = new Map();
+async function carouselMusic(advertiserId, cfg, token) {
+  const fixed = cfg.extra?.creative?.music_info?.music_id || cfg.music_id;
+  if (fixed) return String(fixed);
+  if (musicCache.has(advertiserId)) return musicCache.get(advertiserId);
+  const tries = [
+    { music_scene: 'CAROUSEL_ADS', page_size: 20 },
+    { music_scene: 'CAROUSEL_ADS', search_type: 'RECOMMEND', page_size: 20 },
+    { page_size: 20 },
+  ];
+  let lastErr = null;
+  for (const extra of tries) {
+    try {
+      const data = await get('file/music/get/', { advertiser_id: advertiserId, ...extra }, { token });
+      const list = data.musics || data.music_list || data.list || [];
+      const m = list.find((x) => x.music_id);
+      if (m) { const idv = String(m.music_id); musicCache.set(advertiserId, idv); return idv; }
+    } catch (e) { lastErr = e; }
+  }
+  throw new TikTokError(0.4, `não achei música liberada para carrossel na conta ${advertiserId}${lastErr ? ` (${lastErr.message})` : ''}`);
+}
+
 async function findByName(path, params, nameField, name, token) {
   const data = await get(path, { ...params, page_size: 100 }, { token });
   return (data.list || []).find((x) => x[nameField] === name) || null;
@@ -241,10 +265,11 @@ export async function processItem(item) {
           const f = (existing.list || []).find((x) => x.ad_name === a.name);
           if (f) a.ad_id = adIdOf(f);
         }
+        const musicId = isGenerated(kind) ? await carouselMusic(adv, cfg, token) : null;
         for (const [i, a] of g.ads.entries()) {
           if (a.ad_id) continue;
           const body = adBody(kind, cfg, {
-            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType,
+            advertiserId: adv, adgroupId: g.adgroup_id, identityId: setup.identityId, identityType: setup.identityType, musicId,
             seq: item.seq + i, name: a.name,
             videos: adVideos(a).map((vId) => ({ tiktokVideoId: vids.get(vId).tiktok_video_id, coverImageId: vids.get(vId).cover_image_id })),
           });

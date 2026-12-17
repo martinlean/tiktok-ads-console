@@ -93,6 +93,9 @@ const routes = {
   'tool/os_version/': (p) => [0, 'OK', { os_versions: (p.os_type === 'IOS' ? ['12.0', '13.0', '14.0', '15.0', '16.0', '17.0'] : ['8.0', '9.0', '10.0', '11.0', '12.0', '13.0']).map((v, i) => ({ os_id: `${p.os_type}_${i}`, os_type: p.os_type, version: v, name: `${p.os_type === 'IOS' ? 'iOS' : 'Android'} ${v}` })) }],
   'dmp/custom_audience/list/': (p) => [0, 'OK', page(S.audiences[p.advertiser_id] || [], p)],
   'pixel/list/': (p) => [0, 'OK', { pixels: S.pixels[p.advertiser_id] || [] }],
+  'file/music/get/': (p) => (p.music_scene === 'CAROUSEL_ADS'
+    ? [0, 'OK', { musics: [{ music_id: '7000000000000000001', name: 'Trilha liberada', duration: 30 }], page_info: { page: 1, total_number: 1 } }]
+    : [40002, 'music_scene is required']),
   'identity/get/': (p) => [0, 'OK', { identity_list: S.identities[p.advertiser_id] || [] }],
   'identity/create/': (p) => {
     if (need(p, ['advertiser_id', 'display_name']).length) return [40002, 'display_name is required'];
@@ -284,6 +287,7 @@ const sp = {
         if (p.ad_configuration?.catalog_creative_toggle !== true) return [40002, 'catalog_creative_toggle must be true for catalog creatives'];
         const g = S.adgroups.find((x) => x.adgroup_id === p.adgroup_id);
         if (!g?.catalog_id) return [40002, 'catalog creatives need an ad group with catalog_id'];
+        if (!ci.music_info?.music_id) return [40002, 'Invalid param(s): music_id is required for carousel ad.'];
         continue;
       }
       const v = ci.video_info?.video_id;
