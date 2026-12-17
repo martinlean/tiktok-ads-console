@@ -158,7 +158,9 @@ export function adBody(kind, cfg, ctx) {
   const ad_configuration = {
     // Manual: não deixa o TikTok gerar e somar criativos novos durante a veiculação
     ...(manual ? { creative_auto_add_toggle: false } : {}),
-    ...(generated ? { catalog_creative_toggle: true } : {}),
+    // Anúncio de catálogo (não Spark): a identidade também vai na configuração do anúncio
+    ...(generated ? { catalog_creative_toggle: true, identity_type: identity.identity_type, identity_id: identity.identity_id,
+      ...(identity.identity_authorized_bc_id ? { identity_authorized_bc_id: identity.identity_authorized_bc_id } : {}) } : {}),
     ...(KINDS[kind]?.catalog ? {
       product_specific_type: cfg.catalog?.product_set_id ? 'PRODUCT_SET' : 'ALL', // CONFERIR
       ...(cfg.catalog?.product_set_id ? { product_set_id: cfg.catalog.product_set_id } : {}),

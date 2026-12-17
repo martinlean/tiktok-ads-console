@@ -287,6 +287,7 @@ const sp = {
         if (p.ad_configuration?.catalog_creative_toggle !== true) return [40002, 'catalog_creative_toggle must be true for catalog creatives'];
         const g = S.adgroups.find((x) => x.adgroup_id === p.adgroup_id);
         if (!g?.catalog_id) return [40002, 'catalog creatives need an ad group with catalog_id'];
+        if (!p.ad_configuration?.identity_id) return [40002, 'Invalid param(s): ad_configuration.identity_id is required for non-spark ad.'];
         if (!ci.music_info?.music_id) return [40002, 'Invalid param(s): music_id is required for carousel ad.'];
         continue;
       }
