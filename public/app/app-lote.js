@@ -8,7 +8,8 @@ const lotStepTxt = (s) => { s = String(s || ''); return /^conjunto /.test(s) ? '
 const adApproved = (a) => /DELIVERY_OK|APPROV|ENABLE|NOT_DELIVER/i.test(a.status || '') && !/REJECT|REVIEW/i.test(a.status || '');
 // Causa do erro em português: título, o que fazer e para onde ir (error_kind vem do servidor)
 const LOT_ERR = {
-  pixel: { t: 'Pixel não encontrado na conta', d: 'O modelo procura um pixel que esta conta não tem. Crie o pixel nessa conta no TikTok ou escolha outro pixel no modelo.', a: [['tpl', 'modelos', 'Editar pixel no modelo'], ['#conexoes', 'conexoes', 'Ver conta em Conexões']] },
+  pixel_event: { t: 'O pixel não tem o evento do modelo', d: 'O pixel escolhido não tem o evento que o modelo usa para otimizar (ex.: Compra, Visita à página). Crie esse evento no Gerenciador de eventos do TikTok, troque o evento no modelo ou crie o lote de novo com outro pixel.', a: [['tpl', 'modelos', 'Trocar o evento no modelo']] },
+  pixel: { t: 'Pixel não encontrado na conta', d: 'O pixel escolhido para esta conta não foi encontrado ou não foi escolhido. Crie o lote de novo e escolha o pixel da conta na revisão.', a: [['tpl', 'modelos', 'Editar pixel no modelo'], ['#conexoes', 'conexoes', 'Ver conta em Conexões']] },
   video: { t: 'O TikTok não conseguiu baixar o vídeo', d: 'O link do vídeo precisa abrir em qualquer navegador, sem login. Confira o link em Criativos e depois refaça.', a: [['#criativos', 'criativos', 'Abrir em Criativos']] },
   identity: { t: 'Não deu para usar o nome do anúncio', d: 'A identidade (nome que aparece no anúncio) não pôde ser usada ou criada nesta conta.', a: [['tpl', 'modelos', 'Editar o modelo']] },
   token: { t: 'A conexão com o TikTok perdeu a permissão', d: 'Reconecte o TikTok em Conexões e refaça os erros.', a: [['#conexoes', 'conexoes', 'Abrir Conexões']] },

@@ -426,6 +426,14 @@ try {
     const promo = ck.accounts[0].pixels[1].id;
     const ck3 = await http('POST', '/api/batches/check', { template_id: tWeb.id, advertiser_ids: active.slice(0, 1), pixels: { [active[0]]: promo } });
     assert.equal(ck3.accounts[0].pixel.id, promo); assert.equal(ck3.accounts[0].pixel.by, 'escolhido');
+    // Evento do modelo: o pixel sem o evento vem marcado e a sugestão prefere o que tem; erro do TikTok vira pixel_event
+    const tEv = await http('POST', '/api/templates', { name: 'Evento pedido', kind: 'web', config: { ...base, product: 'eventoPedido', optimization_event: 'ON_WEB_ORDER' } });
+    const ck4 = await http('POST', '/api/batches/check', { template_id: tEv.id, advertiser_ids: active.slice(0, 1), pixels: { [active[0]]: promo } });
+    assert.equal(ck4.accounts[0].event, 'ON_WEB_ORDER');
+    assert.deepEqual(ck4.accounts[0].pixels.map((p) => p.has_event), [true, false]);
+    const bEv = await http('POST', '/api/batches', { template_id: tEv.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[0].id], campaigns_per_account: 1, name: 'Pixel sem evento', pixels: { [active[0]]: promo } });
+    const dEv = await waitBatch(bEv.batch.id);
+    assert.equal(dEv.items[0].state, 'error'); assert.equal(dEv.items[0].error_kind, 'pixel_event', dEv.items[0].error);
     // Lote com o 2º pixel escolhido: o conjunto sai com ele, não com o primeiro
     const bP = await http('POST', '/api/batches', { template_id: tWeb.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[0].id], campaigns_per_account: 1, name: 'Pixel escolhido', product: 'pixelEscolhido', pixels: { [active[0]]: promo } });
     const dP = await waitBatch(bP.batch.id);

@@ -39,12 +39,12 @@ const ACTIONS = [['20', 'Beleza', 'VIDEO_RELATED', 1, ['2001', '2002']], ['2001'
   ['21', 'Culinária', 'VIDEO_RELATED', 1], ['22', 'Fitness', 'VIDEO_RELATED', 1], ['23', 'Moda', 'VIDEO_RELATED', 1], ['24', 'Compras e varejo', 'VIDEO_RELATED', 1],
   ['30', 'Criadores de beleza', 'CREATOR_RELATED', 1], ['31', 'Criadores de culinária', 'CREATOR_RELATED', 1], ['32', 'Criadores de fitness', 'CREATOR_RELATED', 1]];
 for (const a of S.advertisers) {
-  S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_code: 'PX' + a.advertiser_id.slice(-6), pixel_name: 'Pixel Loja' }];
+  S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_code: 'PX' + a.advertiser_id.slice(-6), pixel_name: 'Pixel Loja', events: ['SHOPPING', 'ON_WEB_ORDER', 'INITIATE_ORDER', 'ON_WEB_CART', 'FORM', 'LANDING_PAGE_VIEW'].map((e) => ({ optimization_event: e })) }];
   S.identities[a.advertiser_id] = [];
 }
 // A 1ª conta já tem outra identidade: o anúncio precisa sair com o nome do modelo, não com essa
 S.identities[S.advertisers[0].advertiser_id].push({ identity_id: id(), identity_type: 'CUSTOMIZED_USER', display_name: 'Outra Loja' });
-S.pixels[S.advertisers[0].advertiser_id].push({ pixel_id: id(), pixel_code: 'PXB' + S.advertisers[0].advertiser_id.slice(-5), pixel_name: 'Pixel Promo' });
+S.pixels[S.advertisers[0].advertiser_id].push({ pixel_id: id(), pixel_code: 'PXB' + S.advertisers[0].advertiser_id.slice(-5), pixel_name: 'Pixel Promo', events: [{ optimization_event: 'SHOPPING' }] });
 // Públicos personalizados por conta: o mesmo nome tem um ID diferente em cada conta; nem toda conta tem todos
 S.audiences = {};
 S.advertisers.forEach((a, i) => {
@@ -138,6 +138,7 @@ const routes = {
     const miss = need(p, ['advertiser_id', 'campaign_id', 'adgroup_name', 'location_ids', 'optimization_goal', 'billing_event', 'pixel_id', 'schedule_type']);
     if (miss.length) return [40002, `${miss[0]} is required`];
     if (!(S.pixels[p.advertiser_id] || []).some((x) => String(x.pixel_id) === String(p.pixel_id))) return [40002, 'pixel_id is invalid'];
+    { const px = (S.pixels[p.advertiser_id] || []).find((x) => String(x.pixel_id) === String(p.pixel_id)); if (px.events && p.optimization_event && !px.events.some((e) => e.optimization_event === p.optimization_event)) return [40002, 'This pixel event type does not exist. Please make sure that you have created the pixel event in Events Manager.']; }
     if (!S.campaigns.some((c) => c.campaign_id === p.campaign_id)) return [40002, 'campaign not found'];
     if (p.budget_mode === 'BUDGET_MODE_DAY' && Number(p.budget) < 20) return [40002, 'budget must be at least 20 BRL'];
     if (p.product_source === 'CATALOG' && !p.catalog_id) return [40002, 'catalog_id is required'];
@@ -269,6 +270,7 @@ const sp = {
     const miss = need(p, ['advertiser_id', 'request_id', 'campaign_id', 'adgroup_name', 'optimization_goal', 'billing_event', 'promotion_type', 'schedule_type', 'schedule_start_time', 'targeting_spec', 'pixel_id']);
     if (miss.length) return [40002, `${miss[0]} is required`];
     if (!(S.pixels[p.advertiser_id] || []).some((x) => String(x.pixel_id) === String(p.pixel_id))) return [40002, 'pixel_id is invalid'];
+    { const px = (S.pixels[p.advertiser_id] || []).find((x) => String(x.pixel_id) === String(p.pixel_id)); if (px.events && p.optimization_event && !px.events.some((e) => e.optimization_event === p.optimization_event)) return [40002, 'This pixel event type does not exist. Please make sure that you have created the pixel event in Events Manager.']; }
     if (!isReqId(p.request_id)) return [40002, 'request_id must be a 64-bit integer string'];
     if (byRequest.has(`g:${p.request_id}`)) return [0, 'OK', { adgroup_id: byRequest.get(`g:${p.request_id}`) }];
     if (!p.targeting_spec.location_ids?.length) return [40002, 'targeting_spec.location_ids is required'];

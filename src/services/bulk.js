@@ -25,6 +25,7 @@ export const adVideos = (a) => (a.video_ids?.length ? a.video_ids : a.video_id !
 // Causa do erro de um item do lote, em código estável, a partir da mensagem gravada (inclusive de lotes antigos).
 export function errorKind(msg) {
   const m = String(msg || '');
+  if (/pixel event|event type does not exist|evento do pixel/i.test(m)) return 'pixel_event';
   if (/sem pixel|pixel/i.test(m)) return 'pixel';
   if (/40100|40016|rate|too many|limit of request|qps/i.test(m)) return 'rate';
   if (/v[ií]deo|video|upload|download|baix/i.test(m)) return 'video';
@@ -508,11 +509,18 @@ export async function checkAccounts(input) {
     // Pixels da conta para a pessoa escolher. A sugestão só pré-seleciona: escolha anterior > nome do modelo > primeiro.
     try {
       const px = await get('pixel/list/', { advertiser_id: acc.advertiser_id, page_size: 20 }, { token, retries: 2 });
-      const list = (px.pixels || px.list || []).map((p) => ({ id: String(p.pixel_id), name: p.pixel_name || null, code: p.pixel_code || null }));
-      r.pixels = list;
+      // Eventos de cada pixel (nome usado na criação do anúncio, ex.: SHOPPING). has_event: null = o TikTok não disse
+      const ev = cfg.optimization_event || 'SHOPPING';
+      const list = (px.pixels || px.list || []).map((p) => {
+        const raw = Array.isArray(p.events) ? p.events : [];
+        const names = [...new Set(raw.map((e) => e?.optimization_event).filter(Boolean).map(String))];
+        return { id: String(p.pixel_id), name: p.pixel_name || null, code: p.pixel_code || null, events: names, has_event: names.length ? names.includes(ev) : raw.length === 0 && Array.isArray(p.events) ? false : null };
+      });
+      r.pixels = list; r.event = ev;
+      for (const p of (px.pixels || px.list || []).slice(0, 5)) console.log('[pixel-eventos]', acc.advertiser_id, p.pixel_id, JSON.stringify((p.events || []).slice(0, 8).map((e) => ({ o: e?.optimization_event, t: e?.event_type, n: e?.name, k: Object.keys(e || {}).join(',') }))));
       const prev = String(input.pixels?.[acc.advertiser_id] || '');
       const byName = cfg.pixel?.mode === 'name' ? list.find((p) => String(p.name || '').trim().toLowerCase() === String(cfg.pixel.name || '').trim().toLowerCase()) : null;
-      const sug = list.find((p) => p.id === prev) || byName || list[0];
+      const sug = list.find((p) => p.id === prev) || byName || list.find((p) => p.has_event) || list[0];
       if (sug) r.pixel = { ok: true, id: sug.id, name: sug.name, by: sug.id === prev ? 'escolhido' : sug === byName ? 'nome' : 'primeiro' };
       else { r.pixel = { ok: false }; fail('pixel', 'conta sem pixel: crie um pixel nessa conta no TikTok'); }
       if (cfg.pixel?.mode === 'name' && !byName && list.length) r.pixel.name_missing = cfg.pixel.name;

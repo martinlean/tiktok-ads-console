@@ -378,10 +378,18 @@ async function massaCheck(w, tpl, locked, clash) {
     const pxBox = $('#msPx');
     pxBox.hidden = !withPx.length;
     pxBox.innerHTML = withPx.length ? `<div class="ms-ch"><h2>Pixel de cada conta${tip('O conjunto de anúncios usa o pixel escolhido aqui para medir as compras. Confira conta por conta: o sistema nunca escolhe sozinho.')}</h2><span id="pxTag">${pxTag()}</span></div>
-      <div class="ms-px">${withPx.map((a) => `<label class="ms-px-row"><span><b>${esc(a.name)}</b>${hint(a)}</span><select data-px="${esc(a.advertiser_id)}" aria-label="Pixel da conta ${esc(a.name)}">${a.pixels.map((p) => `<option value="${esc(p.id)}"${p.id === String(w.pixels[a.advertiser_id]) ? ' selected' : ''}>${esc(p.name || 'Pixel sem nome')} · final ${esc(p.id.slice(-6))}</option>`).join('')}</select></label>`).join('')}
+      <div class="ms-px">${withPx.map((a) => `<label class="ms-px-row"><span><b>${esc(a.name)}</b>${hint(a)}</span><select data-px="${esc(a.advertiser_id)}" aria-label="Pixel da conta ${esc(a.name)}">${a.pixels.map((p) => `<option value="${esc(p.id)}"${p.id === String(w.pixels[a.advertiser_id]) ? ' selected' : ''}>${esc(p.name || 'Pixel sem nome')} · final ${esc(p.id.slice(-6))}${p.has_event === false ? ' · sem o evento' : ''}</option>`).join('')}</select><small class="warn-t" data-evw="${esc(a.advertiser_id)}"></small></label>`).join('')}
         <label class="ms-px-ok"><input type="checkbox" id="pxOk"${w.pxOk ? ' checked' : ''}><span>Conferi o pixel de ${withPx.length === 1 ? 'a conta' : `cada uma das ${withPx.length} contas`}</span></label></div>` : '';
     $('#ckDrop') && ($('#ckDrop').onclick = () => { const drop = new Set(bad.map((a) => a.advertiser_id)); w.advertiser_ids = w.advertiser_ids.filter((x) => !drop.has(x)); ROUTES.massa.ck = null; toast(`${drop.size} conta${drop.size === 1 ? '' : 's'} fora do lote`); route(); });
-    $$('#msPx [data-px]').forEach((el) => (el.onchange = () => { w.pixels[el.dataset.px] = el.value; }));
+    // Aviso quando o pixel escolhido não tem o evento que o modelo otimiza (o TikTok recusa o conjunto)
+    const evWarn = (adv) => {
+      const a = withPx.find((x) => x.advertiser_id === adv), p = a?.pixels.find((x) => x.id === String(w.pixels[adv]));
+      const box = $(`#msPx [data-evw="${CSS.escape(adv)}"]`); if (!box) return;
+      box.textContent = p?.has_event === false ? `Este pixel não tem o evento “${tplEvent(a.event)}” que o modelo usa: o TikTok recusa o conjunto. Escolha outro pixel, crie o evento no Gerenciador de eventos ou troque o evento no modelo.` : '';
+      box.hidden = !box.textContent;
+    };
+    withPx.forEach((a) => evWarn(a.advertiser_id));
+    $$('#msPx [data-px]').forEach((el) => (el.onchange = () => { w.pixels[el.dataset.px] = el.value; evWarn(el.dataset.px); }));
     $('#pxOk') && ($('#pxOk').onchange = (e) => { w.pxOk = e.target.checked; $('#pxTag').innerHTML = pxTag(); massaSyncNext(w, clash); });
     massaSyncNext(w, clash);
   };
