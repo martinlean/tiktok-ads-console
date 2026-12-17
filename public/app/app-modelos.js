@@ -67,11 +67,7 @@ ROUTES.modelos = async (arg) => {
     view().innerHTML = `${head}<div class="card tpl-empty">
       <div class="tpl-ill" aria-hidden="true"><i></i><i></i><i><b></b><s></s><u></u></i><em>${ic('plus')}</em></div>
       <h2>Crie seu primeiro modelo</h2><p class="muted">Configure uma vez. Use em quantas contas quiser.</p>
-      <div class="tpl-presets">
-        <a class="opt-card on" href="#modelos/novo?tipo=catalog_ads"><span class="tpl-rec">Recomendado</span><span class="tpl-ico">${ic('catalogos')}</span><b>Anúncio de catálogo · controle manual</b><small>1 anúncio por produto, com o vídeo do produto</small></a>
-        <a class="opt-card" href="#modelos/novo?tipo=catalog_ads_smart"><span class="tpl-ico">${ic('sparkles')}</span><b>Anúncio de catálogo · Smart+</b><small>O TikTok otimiza o orçamento e a entrega</small></a>
-      </div>
-      <a class="btn" href="#modelos/novo">${ic('plus')}Começar do zero</a></div>`;
+      <a class="btn primary" href="#modelos/novo">${ic('plus')}Criar modelo</a></div>`;
     return;
   }
   const n = { all: list.length, site: list.filter((t) => !tplKind(t.kind).catalog).length, cat: list.filter((t) => tplKind(t.kind).catalog).length };
@@ -201,34 +197,52 @@ async function editTemplate(t, { cats, nextLote }) {
       <span class="tk-ill ${m.catalog ? 'cat' : 'web'} ${m.manual ? 'man' : 'auto'}${m.generated ? ' gen' : ''}" aria-hidden="true"><i></i><i></i><i></i><em>${m.manual ? '' : ic('sparkles')}</em></span>
       <span class="tk-txt"><small class="mono">${m.generated ? 'ANÚNCIO DE CATÁLOGO' : m.catalog ? 'SEU VÍDEO + CATÁLOGO' : 'SITE'}</small><b>${m.manual ? 'Controle manual' : 'Smart+ automático'}</b><span>${m.generated ? (m.manual ? 'Vídeo de cada produto; você define o público' : 'Vídeo de cada produto; o TikTok otimiza') : m.catalog ? (m.manual ? 'Seus vídeos + seus produtos' : 'Vídeos, produtos e otimização') : (m.manual ? 'Você define cada detalhe' : 'O TikTok otimiza para você')}</span>
       <span class="tk-tag">${m.generated ? 'O vídeo de cada produto' : m.catalog ? 'Seu vídeo com os produtos' : m.manual ? '1 vídeo por anúncio' : 'Vídeos combinados'}</span></span><span class="radio"></span></button>`; };
-  const SECS = [['tipo', 'Tipo'], ['nomes', 'Nomes'], ['orc', 'Orçamento'], ['pub', 'Público'], ['anuncio', 'Anúncio'], ['cat', 'Catálogo'], ['avanc', 'Avançado']];
+  // Simples: o essencial à vista; o resto em "Mais opções" (fechado). Um tipo só: o seletor de tipo some.
+  const kindList = [...new Set([...(STATUS.kindsOffered || Object.keys(STATUS.kinds)), ...(t ? [t.kind] : [])])];
+  const SECS = [['tipo', 'Modelo'], ['cat', 'Catálogo'], ['orc', 'Orçamento'], ['pub', 'Público'], ['anuncio', 'Anúncio'], ['mais', 'Mais opções']];
   view().innerHTML = `<div class="tpl-form">
   <div class="head tpl-head"><nav class="crumbs"><a href="#modelos">${ic('modelos')}Modelos</a>${ic('chevron')}<span>${t ? esc(t.name) : 'Novo modelo'}</span></nav>
     <h1>${t ? 'Editar modelo' : 'Novo modelo'}</h1><span class="pill" id="draftPill">${t ? 'Salvo' : 'Rascunho'}</span>
     <div class="push"><nav class="tpl-secnav" id="secnav">${SECS.map(([id, l], i) => `<a href="#" data-sec="${id}"><span class="mono">${tplPad(i + 1)}</span>${l}<i></i></a>`).join('')}</nav><a class="btn" href="#modelos">${ic('back')}Voltar</a></div></div>
   <div class="tpl-cols"><div class="tpl-main">
 
-  <section class="card" id="s-tipo">${secHead(1, 'Identificação e tipo', '', false)}
+  <section class="card" id="s-tipo">${secHead(1, 'Modelo', '', false)}
     <div class="tpl-2">${field('Nome do modelo', `<input id="name" value="${esc(S.name)}" maxlength="120">`, 'Só você vê este nome, aqui no Kardume. Ex.: o produto e o país.')}
       ${field('Produto', `<div class="tpl-prod"><input id="product" value="${esc(C.product || '')}" maxlength="80"><span class="mono" id="prodSlug"></span></div>`, 'Entra no nome das campanhas sem espaço nem acento (até 24 letras). Dá para trocar em cada lote.')}</div>
-    <div class="fld tpl-kinds-f"><label>Tipo de campanha${tip('Tudo sai pelo Smart+ do TikTok. Anúncio de catálogo: 1 anúncio por produto da planilha, com o vídeo do produto (coluna video_link) e ligado a ele. Controle manual: você define orçamento, público, posicionamento e lance. Automático: o TikTok amplia o público e otimiza.')}</label>
-      <div class="tpl-kinds">${[...new Set([...(STATUS.kindsOffered || Object.keys(STATUS.kinds)), ...(t ? [t.kind] : [])])].map(kindCard).join('')}</div></div>
+    ${kindList.length > 1 ? `    <div class="fld tpl-kinds-f"><label>Tipo de campanha${tip('Tudo sai pelo Smart+ do TikTok. Anúncio de catálogo: 1 anúncio por produto da planilha, com o vídeo do produto (coluna video_link) e ligado a ele. Controle manual: você define orçamento, público, posicionamento e lance. Automático: o TikTok amplia o público e otimiza.')}</label>
+      <div class="tpl-kinds">${kindList.map(kindCard).join('')}</div></div>` : ''}
   </section>
 
-  <section class="card" id="s-nomes">${secHead(2, 'Nomes das campanhas', 'Os nomes precisam ser únicos: é por eles que o Kardume evita criar em dobro se o TikTok demorar para responder.', false)}
+  <section class="card" id="s-cat">${secHead(2, 'Catálogo', '', false)}<div id="catBody"></div></section>
+
+  <section class="card" id="s-orc">${secHead(3, 'Orçamento', '', false)}
+      <div class="fld"><label>Valor diário${tip('Na moeda de cada conta. No Smart+ o diário é dinâmico: o TikTok pode gastar um pouco mais num dia e menos em outro, mantendo a média da semana.')}</label>${stepper('bamount', num(C.budget.amount, 2), { min: 1, max: 1000000, step: 5, dec: 2, prefix: 'R$', suffix: '<span id="bsuf"></span>' })}
+        <div class="pchips" id="bquick">${[30, 50, 100, 200].map((v) => `<button type="button" class="pchip mono" data-amt="${v}">R$ ${v}</button>`).join('')}</div></div>
+  </section>
+
+  <section class="card" id="s-pub">${secHead(4, 'Público', '', false)}
+    <div class="fld"><label>Países${tip('Os anúncios só aparecem para quem está nesses países.')}</label>
+      <div class="tpl-ctry" id="ctry"><div class="tpl-ctry-top"><span id="ctryChips"></span><label class="tpl-ctry-q">${ic('search')}<input id="ctryQ" placeholder="Buscar país" aria-label="Buscar país"></label></div><div class="tpl-ctry-list" id="ctryList"></div></div></div>
+  </section>
+
+  <section class="card" id="s-anuncio">${secHead(5, 'Anúncio', '', false)}
+      <div class="fld tpl-one"><label>Nome que aparece no anúncio${tip('Usa a identidade com esse nome em cada conta; se não existir, o Kardume cria.')}</label><div class="tpl-ident"><span class="avatar sm" id="idAv"></span><input id="idname" value="${esc(C.identity.display_name || '')}" maxlength="40" aria-label="Nome que aparece no anúncio"></div></div>
+    <div class="fld"><label>Textos do anúncio${tip('No controle manual cada anúncio usa um texto, em rodízio. No Smart+ automático o TikTok combina todos com os vídeos.')}<span class="opt tpl-lim">até 100 caracteres cada</span></label><div id="texts" class="tpl-texts"></div>
+      <button type="button" class="tpl-addtxt" id="addTxt">${ic('plus')}Adicionar texto</button></div>
+  </section>
+
+  <section class="card tpl-more" id="s-mais"><details id="moreD"><summary><span class="sec-n mono">06</span><b>Mais opções</b><span class="faint small">nomes, lance, pixel, idade, posicionamento, link, botão</span><span class="sec-ok"></span>${ic('down')}</summary>
+    <div class="tpl-more-b">
+    <h3 class="tpl-more-h">Nomes das campanhas</h3>
     <div class="tpl-nm-top">${seg('nlvl', [['campaign', 'Campanha'], ['adgroup', 'Conjunto'], ['ad', 'Anúncio']], 'campaign')}
       <div class="tpl-sep"><span class="muted small">Separador</span>${seg('nsep', [['_', '_'], ['-', '-'], ['.', '.']], '_')}</div></div>
     <div class="tpl-nm-row"><span class="tpl-nm-l" id="nmLabel"></span><span class="muted small tpl-pre-l">Modelos prontos</span><div class="row" id="nmPresets"></div></div>
     <div class="tpl-tokens" id="tokens"></div>
     <div class="tpl-ins"><span class="muted small">Inserir</span><div class="row" id="nmIns"></div></div>
     <div class="tpl-prev"><div class="tpl-prev-h"><b>Prévia</b><span class="muted small" id="prevCtx"></span><span id="uniq"></span></div><div id="prevRows"></div></div>
-  </section>
-
-  <section class="card" id="s-orc">${secHead(3, 'Orçamento e entrega', '', false)}
+    <h3 class="tpl-more-h">Orçamento e entrega</h3>
     <div class="tpl-2">
       <div class="fld"><label>Onde fica o orçamento${tip('Por conjunto (ABO): cada conjunto tem o seu valor diário, bom para testar criativos. Por campanha (CBO): um valor para a campanha toda e o TikTok divide entre os conjuntos.')}<span id="recBudget"></span></label>${seg('blevel', [['adgroup', 'Por conjunto <small>ABO</small>'], ['campaign', 'Por campanha <small>CBO</small>']], C.budget.level)}</div>
-      <div class="fld"><label>Valor diário${tip('Na moeda de cada conta. No Smart+ o diário é dinâmico: o TikTok pode gastar um pouco mais num dia e menos em outro, mantendo a média da semana.')}</label>${stepper('bamount', num(C.budget.amount, 2), { min: 1, max: 1000000, step: 5, dec: 2, prefix: 'R$', suffix: '<span id="bsuf"></span>' })}
-        <div class="pchips" id="bquick">${[30, 50, 100, 200].map((v) => `<button type="button" class="pchip mono" data-amt="${v}">R$ ${v}</button>`).join('')}</div></div>
     </div>
     <div class="fld"><label>O que o TikTok deve buscar${tip('O evento do pixel que o TikTok vai otimizar. Para venda, use Compra.')}</label>
       <div class="tpl-events">${TPL_EVENTS.map(([k, l, i]) => `<button type="button" class="opt-card sm${C.optimization_event === k ? ' on' : ''}" data-ev="${k}">${ic(i)}<b>${l}</b></button>`).join('')}</div></div>
@@ -242,11 +256,7 @@ async function editTemplate(t, { cats, nextLote }) {
       <div class="fld"><label>Início${tip('Tudo nasce pausado. O horário de início só vale depois que você ativar o lote.')}</label><div class="tpl-when" id="startBox"></div></div>
       <div class="fld"><label>Término${tip('Sem término, os conjuntos rodam até você pausar.')}</label><div class="tpl-when" id="endBox"></div></div>
     </div>
-  </section>
-
-  <section class="card" id="s-pub">${secHead(4, 'Público e posicionamento', 'No controle manual o TikTok usa exatamente este público. No automático, país e idade são o ponto de partida e o TikTok amplia.', true)}
-    <div class="fld"><label>Países${tip('Os anúncios só aparecem para quem está nesses países.')}</label>
-      <div class="tpl-ctry" id="ctry"><div class="tpl-ctry-top"><span id="ctryChips"></span><label class="tpl-ctry-q">${ic('search')}<input id="ctryQ" placeholder="Buscar país" aria-label="Buscar país"></label></div><div class="tpl-ctry-list" id="ctryList"></div></div></div>
+    <h3 class="tpl-more-h">Público e posicionamento</h3>
     <div class="fld"><label>Idade${tip('Sem nenhuma faixa marcada, vale para todas as idades.')}</label>
       <div class="tpl-ages"><button type="button" class="pchip" data-age="all">Todas</button><span class="tpl-vsep"></span>${TPL_AGES.map(([k, l]) => `<button type="button" class="pchip mono" data-age="${k}">${l}</button>`).join('')}</div>
       <div class="tpl-agebar" id="agebar">${TPL_AGES.map(() => '<i></i>').join('')}</div></div>
@@ -265,24 +275,16 @@ async function editTemplate(t, { cats, nextLote }) {
     <div class="fld"><label>Onde aparece</label><div class="tpl-2">
       <button type="button" class="opt-card" data-place="auto">${ic('sparkles')}<span><b>Automático</b><small>TikTok e apps parceiros</small></span><span class="radio"></span></button>
       <button type="button" class="opt-card" data-place="tiktok">${ic('phone')}<span><b>Só TikTok</b><small>Feed Para Você</small></span><span class="radio"></span></button></div></div>
-  </section>
-
-  <section class="card" id="s-anuncio">${secHead(5, 'Anúncio', '', false)}
+    <h3 class="tpl-more-h">Anúncio</h3>
     <div class="tpl-2">
-      <div class="fld"><label>Nome que aparece no anúncio${tip('Usa a identidade com esse nome em cada conta; se não existir, o Kardume cria.')}</label><div class="tpl-ident"><span class="avatar sm" id="idAv"></span><input id="idname" value="${esc(C.identity.display_name || '')}" maxlength="40" aria-label="Nome que aparece no anúncio"></div></div>
       <div class="fld"><label>Link de destino${tip('A página que abre ao tocar no anúncio.')}</label><label class="tpl-ico-in">${ic('globe')}<input id="url" type="url" inputmode="url" value="${esc(C.ad.landing_page_url || '')}" aria-label="Link de destino"><span id="urlOk"></span></label></div>
     </div>
     <div class="tpl-utm"><div class="tpl-utm-h">${toggle('utm', C.ad.utm !== false, '<b>Rastrear vendas por anúncio</b>')}${tip('Acrescenta ao link os parâmetros com nome e ID da campanha, do conjunto e do anúncio. É assim que o Kardume liga cada venda ao anúncio certo.')}<button type="button" class="btn sm ghost" id="showUrl">${ic('eye')}Ver link final</button></div>
       <div class="tpl-utm-chips" id="utmChips"><span><em>Origem</em>tiktok</span><span><em>Campanha</em>nome + ID</span><span><em>Conjunto</em>nome + ID</span><span><em>Anúncio</em>nome + ID</span></div><div class="tpl-final mono" id="finalUrl" hidden></div><div id="utmWarn" class="tpl-utmw" hidden></div></div>
     <div class="fld"><label>Botão do anúncio</label><div class="pchips" id="cta">${TPL_CTAS.map(([k, l]) => `<button type="button" class="pchip" data-cta="${k}">${l}</button>`).join('')}</div></div>
-    <div class="fld"><label>Textos do anúncio${tip('No controle manual cada anúncio usa um texto, em rodízio. No Smart+ automático o TikTok combina todos com os vídeos.')}<span class="opt tpl-lim">até 100 caracteres cada</span></label><div id="texts" class="tpl-texts"></div>
-      <button type="button" class="tpl-addtxt" id="addTxt">${ic('plus')}Adicionar texto</button></div>
-  </section>
-
-  <section class="card" id="s-cat">${secHead(6, 'Catálogo', '', false)}<div id="catBody"></div></section>
-
-  <section class="card tpl-advc" id="s-avanc"><details id="advD"${Object.keys(C.extra).length ? ' open' : ''}><summary><span class="sec-n">${ic('code')}</span><b>Ajustes avançados</b><span class="pill">Para especialistas</span>${tip('Campos extras enviados ao TikTok, mesclados por cima do que o Kardume monta, em JSON. Use só se souber o nome exato do campo na API.')}<span class="mono faint" id="xcount"></span>${ic('down')}</summary>
+    <section class="tpl-advc" id="s-avanc"><details id="advD"${Object.keys(C.extra).length ? ' open' : ''}><summary><span class="sec-n">${ic('code')}</span><b>Ajustes avançados</b><span class="pill">Para especialistas</span>${tip('Campos extras enviados ao TikTok, mesclados por cima do que o Kardume monta, em JSON. Use só se souber o nome exato do campo na API.')}<span class="mono faint" id="xcount"></span>${ic('down')}</summary>
     <div class="tpl-adv">${seg('xl', [['campaign', 'Campanha'], ['adgroup', 'Conjunto'], ['ad', 'Anúncio'], ['creative', 'Criativo']], 'campaign')}<textarea id="xtxt" spellcheck="false" aria-label="Campos extras em JSON"></textarea><span class="small err-t" id="xerr"></span></div></details></section>
+    </div></details></section>
   </div>
 
   <aside class="tpl-side" id="side">
@@ -323,16 +325,16 @@ async function editTemplate(t, { cats, nextLote }) {
     const cfg = collect(), k = tplKind(S.kind), list = [];
     list.push(['Nome do modelo', S.name.trim() ? esc(S.name.trim()) : 'dê um nome ao modelo', !!S.name.trim(), 'tipo']);
     const u = uniqueNames();
-    list.push(['Nomes únicos por campanha', u === 'ok' ? 'Nº no lote incluído' : u === 'old' ? 'inclua o Nº do lote ou a data' : 'inclua o Nº no lote', u === 'ok', 'nomes']);
+    list.push(['Nomes únicos por campanha', u === 'ok' ? 'Nº no lote incluído' : u === 'old' ? 'inclua o Nº do lote ou a data' : 'inclua o Nº no lote', u === 'ok', 'mais']);
     if (k.generated && !cfg.ad.landing_page_url) list.push(['Link de destino', 'cada produto leva ao link dele no catálogo', true, 'anuncio']);
-    else list.push(['Link de destino', validUrl(cfg.ad.landing_page_url) ? esc(tplHost(cfg.ad.landing_page_url)) : cfg.ad.landing_page_url ? 'link inválido (comece com https://)' : 'informe o link', validUrl(cfg.ad.landing_page_url), 'anuncio']);
+    else list.push(['Link de destino', validUrl(cfg.ad.landing_page_url) ? esc(tplHost(cfg.ad.landing_page_url)) : cfg.ad.landing_page_url ? 'link inválido (comece com https://)' : 'informe o link', validUrl(cfg.ad.landing_page_url), 'mais']);
     const long = cfg.ad.texts.filter((s) => s.length > 100).length;
     list.push(['Textos do anúncio', cfg.ad.texts.length ? (long ? `${long} texto(s) passam de 100 caracteres` : `${cfg.ad.texts.length} texto${cfg.ad.texts.length === 1 ? '' : 's'}`) : 'escreva ao menos um', cfg.ad.texts.length > 0 && !long, 'anuncio']);
-    if (C.pixel.mode === 'name') list.push(['Nome do pixel', cfg.pixel.name ? esc(cfg.pixel.name) : 'escreva o nome do pixel', !!cfg.pixel.name, 'orc']);
-    if (C.bid.type === 'BID_TYPE_CUSTOM') list.push(['Custo-alvo', cfg.bid.amount ? `${money(cfg.bid.amount)} por resultado` : 'informe o valor', !!cfg.bid.amount, 'orc']);
+    if (C.pixel.mode === 'name') list.push(['Nome do pixel', cfg.pixel.name ? esc(cfg.pixel.name) : 'escreva o nome do pixel', !!cfg.pixel.name, 'mais']);
+    if (C.bid.type === 'BID_TYPE_CUSTOM') list.push(['Custo-alvo', cfg.bid.amount ? `${money(cfg.bid.amount)} por resultado` : 'informe o valor', !!cfg.bid.amount, 'mais']);
     list.push(['Valor diário', cfg.budget.amount > 0 ? `${money(cfg.budget.amount)}/dia` : 'informe o valor', cfg.budget.amount > 0, 'orc']);
     if (k.catalog) list.push(['Catálogo', cfg.catalog.catalog_id ? esc(linked.find((q) => q.catalog_id === cfg.catalog.catalog_id)?.name || cfg.catalog.catalog_id) : 'escolha o catálogo', !!cfg.catalog.catalog_id, 'cat']);
-    const xb = extraParsed().bad; if (xb) list.push(['Ajustes avançados', `JSON inválido em ${{ campaign: 'Campanha', adgroup: 'Conjunto', ad: 'Anúncio', creative: 'Criativo' }[xb]}`, false, 'avanc']);
+    const xb = extraParsed().bad; if (xb) list.push(['Ajustes avançados', `JSON inválido em ${{ campaign: 'Campanha', adgroup: 'Conjunto', ad: 'Anúncio', creative: 'Criativo' }[xb]}`, false, 'mais']);
     return list;
   };
 
@@ -614,7 +616,7 @@ async function editTemplate(t, { cats, nextLote }) {
     else if (b.id === 'addTxt') { C.ad.texts.push(''); drawTexts(); $$('[data-tx]').at(-1).focus(); }
     else if (b.id === 'showUrl') { ui.showUrl = !ui.showUrl; x('finalUrl').hidden = !ui.showUrl; b.innerHTML = `${ic('eye')}${ui.showUrl ? 'Esconder link final' : 'Ver link final'}`; return; }
     else if (d.cat) { const k = linked.find((q) => q.catalog_id === d.cat); C.catalog = { catalog_id: k.catalog_id, bc_id: k.bc_id, product_set_id: '' }; ui.psSet = false; drawCatalog(); }
-    else if (d.sec || d.go) { e.preventDefault(); const s = x(`s-${d.sec || d.go}`); if (d.go === 'avanc') x('advD').open = true; s?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); s?.querySelector('input, button')?.focus({ preventScroll: true }); return; }
+    else if (d.sec || d.go) { e.preventDefault(); const s = x(`s-${d.sec || d.go}`); if (d.go === 'mais' || d.sec === 'mais') x('moreD').open = true; s?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); s?.querySelector('input, button')?.focus({ preventScroll: true }); return; }
     else if (b.id === 'toSum') { x('side').scrollIntoView({ behavior: 'smooth' }); return; }
     else return;
     refresh();
@@ -634,7 +636,7 @@ async function editTemplate(t, { cats, nextLote }) {
   x('discard').onclick = async () => { if (await confirmBox('Descartar alterações?', 'O modelo volta ao que estava salvo.', 'Descartar', true)) { window.onbeforeunload = null; route(); } };
   const save = (thenUse) => async (e) => run(e.currentTarget, async () => {
     const L = checks(), bad = L.find((c) => !c[2]);
-    if (bad) { const s = x(`s-${bad[3]}`); if (bad[3] === 'avanc') x('advD').open = true; s?.scrollIntoView({ behavior: 'smooth', block: 'start' }); s?.classList.add('shake'); setTimeout(() => s?.classList.remove('shake'), 600); throw new Error(`${bad[0].toLowerCase()}: ${bad[1].replace(/<[^>]+>/g, '')}`); }
+    if (bad) { const s = x(`s-${bad[3]}`); if (bad[3] === 'mais') { x('moreD').open = true; if (/JSON/.test(bad[1])) x('advD').open = true; } s?.scrollIntoView({ behavior: 'smooth', block: 'start' }); s?.classList.add('shake'); setTimeout(() => s?.classList.remove('shake'), 600); throw new Error(`${bad[0].toLowerCase()}: ${bad[1].replace(/<[^>]+>/g, '')}`); }
     const body = { name: S.name.trim(), kind: S.kind, config: collect() };
     const r = t ? await api('PUT', `/api/templates/${t.id}`, body) : await api('POST', '/api/templates', body);
     window.onbeforeunload = null;

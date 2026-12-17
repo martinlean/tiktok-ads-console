@@ -281,6 +281,20 @@ input.tok-end { border-color:transparent !important; } input.tok-end:focus { bor
 .tpl-adv { padding:0 24px 22px; display:flex; flex-direction:column; gap:10px; align-items:flex-start; }
 .tpl-adv textarea { min-height:140px; }
 
+/* Mais opções: tudo que não é essencial, fechado por padrão */
+.tpl-more { padding:0 !important; }
+.tpl-more > details > summary { display:flex; align-items:center; gap:12px; padding:18px 24px; cursor:pointer; list-style:none; }
+.tpl-more > details > summary::-webkit-details-marker { display:none; }
+.tpl-more > details > summary::before { display:none; }
+.tpl-more > details > summary b { font-family:var(--head); font-size:17px; font-weight:600; letter-spacing:-.02em; }
+.tpl-more > details > summary .sec-ok { margin-left:auto; }
+.tpl-more > details > summary > .i:last-child { color:var(--faint); transition:transform .3s var(--ease); }
+.tpl-more > details[open] > summary > .i:last-child { transform:rotate(180deg); }
+.tpl-more-b { padding:0 24px 22px; display:flex; flex-direction:column; gap:16px; }
+.tpl-more-h { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:10px 0 0; padding-top:14px; border-top:1px solid var(--line-soft); }
+.tpl-more-h:first-child { border-top:0; padding-top:0; }
+.tpl-more .tpl-advc { border:1px solid var(--line-soft); border-radius:12px; }
+
 /* coluna do resumo */
 .tpl-side { position:sticky; top:18px; display:flex; flex-direction:column; gap:14px; max-height:calc(100vh - 110px); overflow-y:auto; scrollbar-width:none; padding-bottom:4px; }
 .tpl-side::-webkit-scrollbar { display:none; }
