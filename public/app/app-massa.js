@@ -311,14 +311,15 @@ ROUTES.massa = async () => {
       <div class="ms-acc-prev">${[...byAcc.entries()].slice(0, 60).map(([acc, items], i) => `<details${i === 0 ? ' open' : ''}><summary><b>${esc(acc)}</b><span class="faint small">${items.length} campanha${items.length === 1 ? '' : 's'} · ${((n) => `${num(n)} anúncio${n === 1 ? '' : 's'}`)(items.reduce((s, x) => s + x.plan.adgroups.reduce((a, g) => a + g.ads.length, 0), 0))}</span></summary>
         <ul>${items.slice(0, 20).map((x) => `<li><code class="mono">${esc(x.campaign_name)}</code><span class="faint small">${x.plan.adgroups.length} conjunto${x.plan.adgroups.length === 1 ? '' : 's'} · ${x.plan.adgroups.reduce((a, g) => a + g.ads.length, 0)} anúncio${x.plan.adgroups.reduce((a, g) => a + g.ads.length, 0) === 1 ? '' : 's'}</span></li>`).join('')}${items.length > 20 ? `<li class="faint small">… e mais ${items.length - 20}</li>` : ''}</ul></details>`).join('')}${byAcc.size > 60 ? `<p class="faint small">… e mais ${byAcc.size - 60} contas na planilha</p>` : ''}</div></div>
   </div><aside class="ms-colm">
+    <div class="card ms-pxcard" id="msPx" hidden></div>
     <div class="card"><div class="ms-ch"><h2>Avisos</h2>${warns.some((x) => x[1] !== 'ok') ? `<span class="pill warn">${warns.filter((x) => x[1] !== 'ok').length} para olhar</span>` : pill('ok', 'Tudo certo')}</div><ul class="ms-warn">${warns.map(([i, k, x]) => `<li class="${k}">${ic(i)}<span>${x}</span></li>`).join('')}</ul><div id="msCheck"></div></div>
     <div class="card"><h2>Depois que você criar</h2><ol class="ms-next"><li>${ic('clock')}<div><b>Sobe em fila</b><span>O Kardume cria tudo no TikTok aos poucos. Pode fechar a página.</span></div></li><li>${ic('eye')}<div><b>O TikTok revisa</b><span>Os anúncios entram em análise. Reprovados aparecem com o motivo.</span></div></li><li>${ic('play')}<div><b>Você ativa</b><span>Na página do lote: tudo ou só os aprovados. Aí começa a gastar.</span></div></li></ol></div>
     <div class="card"><h2>Planilha do plano${tip('Uma linha por anúncio, no formato para criar à mão no Gerenciador do TikTok ou conferir antes.')}</h2><div class="ms-sheet">${ic('file')}<div><code class="mono">plano-${esc(tplSlug(w.name || tpl.name).toLowerCase() || 'campanhas')}.csv</code><small class="faint">${num(t.ads)} linhas</small></div><button class="btn sm" id="plancsv">${ic('download')}Baixar</button></div></div>
   </aside></div>
   <div class="ms-foot sticky"><span class="ms-sel"><b>${num(t.ads)} anúncios em ${t.accounts} conta${t.accounts === 1 ? '' : 's'}</b><span class="mono">${daily}/dia quando você ativar</span></span><div class="push"><button class="btn" id="back">${ic('back')}Voltar</button>
-    ${locked ? `<span class="ms-lock">${ic('lock')}Criar no TikTok${tip('O app do TikTok ainda está em aprovação. Use a planilha para criar à mão.')}</span>` : `<button class="btn primary" id="next"${clash ? ' disabled' : ''}>${ic('play')}Criar ${num(t.campaigns)} campanha${t.campaigns === 1 ? '' : 's'} pausada${t.campaigns === 1 ? '' : 's'}</button>`}</div></div>`;
+    ${locked ? `<span class="ms-lock">${ic('lock')}Criar no TikTok${tip('O app do TikTok ainda está em aprovação. Use a planilha para criar à mão.')}</span>` : `<span class="faint small" id="nextWhy"${clash ? ' hidden' : ''}>Confira o pixel de cada conta</span><button class="btn primary" id="next" disabled>${ic('play')}Criar ${num(t.campaigns)} campanha${t.campaigns === 1 ? '' : 's'} pausada${t.campaigns === 1 ? '' : 's'}</button>`}</div></div>`;
   bindBack();
-  massaCheck(w, tpl, locked);
+  massaCheck(w, tpl, locked, clash);
   $$('[data-copy]').forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
   const dl = (e) => run(e.currentTarget, () => download('POST', '/api/batches/plan.csv', w, `plano-${(w.name || tpl.name || 'campanhas').replace(/[^\w-]+/g, '_')}.csv`));
   $('#plancsv').onclick = dl; $('#plancsv2') && ($('#plancsv2').onclick = dl);
@@ -327,36 +328,74 @@ ROUTES.massa = async () => {
   $('#prod').oninput = () => { prodS(); clearTimeout(ROUTES.massa.pt); ROUTES.massa.pt = setTimeout(() => { w.product = $('#prod').value.trim(); route(); }, 700); };
   $('#fixProd') && ($('#fixProd').onclick = () => { $('#prod').focus(); $('#prod').select(); $('#prod').scrollIntoView({ block: 'center', behavior: 'smooth' }); });
   $('#next') && ($('#next').onclick = (e) => run(e.currentTarget, async () => {
-    const r = await api('POST', '/api/batches', w);
+    if (!pxReady(w)) throw new Error('confira o pixel de cada conta antes de criar');
+    const r = await api('POST', '/api/batches', { ...w, step: undefined, pxOk: undefined, pxKey: undefined });
     ROUTES.massa.w = null;
     toast(`Lote #${r.batch.id} na fila`);
     location.hash = `#lote/${r.batch.id}`;
   }));
 };
 
-// Passo 4: confere pixel e identidade em cada conta antes de criar e avisa quais vão falhar (com opção de tirar do lote)
-async function massaCheck(w, tpl, locked) {
+// Passo 4: confere pixel e identidade em cada conta antes de criar e avisa quais vão falhar (com opção de tirar do lote).
+// O pixel de cada conta é escolhido aqui por quem cria o lote: a sugestão só vem marcada, e o botão de criar
+// só libera depois de a pessoa confirmar os pixels.
+const pxReady = (w) => !!w.pxOk && w.advertiser_ids.every((id) => w.pixels?.[id]);
+function massaSyncNext(w, clash) {
+  const b = $('#next'); if (!b) return;
+  b.disabled = !!clash || !pxReady(w);
+  const why = $('#nextWhy'); if (why) why.hidden = !!clash || pxReady(w);
+}
+async function massaCheck(w, tpl, locked, clash) {
   const box = $('#msCheck');
   if (!box || locked || !w.advertiser_ids.length) return;
+  w.pixels ||= {};
   const key = `${tpl.id}|${w.advertiser_ids.join(',')}|${tpl.updated_at || ''}`;
+  if (w.pxKey !== key) { w.pxKey = key; w.pxOk = false; }
   const cache = ROUTES.massa.ck;
   const paint = (r) => {
     if (!$('#msCheck')) return;
     const bad = r.accounts.filter((a) => !a.ok), n = r.accounts.length;
     const created = r.accounts.filter((a) => a.ok && a.identity?.create).length;
+    // pré-seleção: a escolha que já existe (se o pixel ainda está na conta) ou a sugestão do servidor
+    const keep = {};
+    for (const a of r.accounts) {
+      if (!a.pixels?.length) continue;
+      const cur = String(w.pixels[a.advertiser_id] || '');
+      keep[a.advertiser_id] = a.pixels.some((p) => p.id === cur) ? cur : a.pixel?.id || a.pixels[0].id;
+    }
+    w.pixels = keep;
+    const withPx = r.accounts.filter((a) => a.pixels?.length);
+    const hint = (a) => a.pixel?.name_missing ? `<small class="warn-t">sem o pixel “${esc(a.pixel.name_missing)}” do modelo: escolha um</small>`
+      : a.pixels.length === 1 ? '<small class="faint">único pixel da conta</small>'
+      : `<small class="faint">${a.pixels.length} pixels na conta${a.pixel?.by === 'nome' ? ' · marcado pelo nome do modelo' : ''}</small>`;
     $('#msCheck').innerHTML = `<ul class="ms-warn ms-ck">${bad.length ? bad.map((a) => `<li class="err">${ic('error')}<span><b>${esc(a.name)}</b> vai falhar: ${esc(a.problems.map((p) => p.text).join('; '))}</span></li>`).join('')
-      : `<li class="ok">${ic('tick')}<span>Pixel e identidade conferidos nas ${n} conta${n === 1 ? '' : 's'}.</span></li>`}
+      : `<li class="ok">${ic('tick')}<span>Contas e identidade conferidas nas ${n} conta${n === 1 ? '' : 's'}.</span></li>`}
       ${created ? `<li class="info">${ic('info')}<span>${created} conta${created === 1 ? '' : 's'} sem a identidade do modelo: o nome do anúncio é criado na hora.</span></li>` : ''}</ul>
-      ${bad.length ? `<div class="ms-ck-act">${bad.length < n ? `<button class="btn sm" id="ckDrop">${ic('x')}Tirar ${bad.length === 1 ? 'esta conta' : `estas ${bad.length} contas`} do lote</button>` : ''}<a class="btn sm ghost" href="#modelos/${tpl.id}">${ic('pencil')}Ver pixel no modelo</a></div>` : ''}`;
+      ${bad.length ? `<div class="ms-ck-act">${bad.length < n ? `<button class="btn sm" id="ckDrop">${ic('x')}Tirar ${bad.length === 1 ? 'esta conta' : `estas ${bad.length} contas`} do lote</button>` : ''}<a class="btn sm ghost" href="#modelos/${tpl.id}">${ic('pencil')}Abrir o modelo</a></div>` : ''}
+`;
+    // Pixel de cada conta: cartão próprio, acima dos avisos
+    const pxTag = () => (w.pxOk ? pill('ok', 'Conferido') : '<span class="pill warn">Confira</span>');
+    const pxBox = $('#msPx');
+    pxBox.hidden = !withPx.length;
+    pxBox.innerHTML = withPx.length ? `<div class="ms-ch"><h2>Pixel de cada conta${tip('O conjunto de anúncios usa o pixel escolhido aqui para medir as compras. Confira conta por conta: o sistema nunca escolhe sozinho.')}</h2><span id="pxTag">${pxTag()}</span></div>
+      <div class="ms-px">${withPx.map((a) => `<label class="ms-px-row"><span><b>${esc(a.name)}</b>${hint(a)}</span><select data-px="${esc(a.advertiser_id)}" aria-label="Pixel da conta ${esc(a.name)}">${a.pixels.map((p) => `<option value="${esc(p.id)}"${p.id === String(w.pixels[a.advertiser_id]) ? ' selected' : ''}>${esc(p.name || 'Pixel sem nome')} · final ${esc(p.id.slice(-6))}</option>`).join('')}</select></label>`).join('')}
+        <label class="ms-px-ok"><input type="checkbox" id="pxOk"${w.pxOk ? ' checked' : ''}><span>Conferi o pixel de ${withPx.length === 1 ? 'a conta' : `cada uma das ${withPx.length} contas`}</span></label></div>` : '';
     $('#ckDrop') && ($('#ckDrop').onclick = () => { const drop = new Set(bad.map((a) => a.advertiser_id)); w.advertiser_ids = w.advertiser_ids.filter((x) => !drop.has(x)); ROUTES.massa.ck = null; toast(`${drop.size} conta${drop.size === 1 ? '' : 's'} fora do lote`); route(); });
+    $$('#msPx [data-px]').forEach((el) => (el.onchange = () => { w.pixels[el.dataset.px] = el.value; }));
+    $('#pxOk') && ($('#pxOk').onchange = (e) => { w.pxOk = e.target.checked; $('#pxTag').innerHTML = pxTag(); massaSyncNext(w, clash); });
+    massaSyncNext(w, clash);
   };
   if (cache?.key === key && Date.now() - cache.at < 120000) return paint(cache.res);
   box.innerHTML = `<p class="ms-ck-wait faint small"><span class="spin"></span>Conferindo pixel e identidade em ${w.advertiser_ids.length} conta${w.advertiser_ids.length === 1 ? '' : 's'}…</p>`;
   try {
-    const res = await api('POST', '/api/batches/check', { template_id: tpl.id, advertiser_ids: w.advertiser_ids });
+    const res = await api('POST', '/api/batches/check', { template_id: tpl.id, advertiser_ids: w.advertiser_ids, pixels: w.pixels });
     ROUTES.massa.ck = { key, res, at: Date.now() };
     paint(res);
-  } catch (e) { if ($('#msCheck')) $('#msCheck').innerHTML = `<ul class="ms-warn"><li class="warn">${ic('alert')}<span>Não deu para conferir as contas agora (${esc(e.message)}). O lote ainda pode ser criado.</span></li></ul>`; }
+  } catch (e) {
+    if (!$('#msCheck')) return;
+    $('#msCheck').innerHTML = `<ul class="ms-warn"><li class="warn">${ic('alert')}<span>Não deu para ler os pixels das contas agora (${esc(e.message)}). Sem o pixel de cada conta o lote não pode ser criado.</span></li></ul><div class="ms-ck-act"><button class="btn sm" id="ckAgain">${ic('refresh')}Tentar de novo</button></div>`;
+    $('#ckAgain').onclick = () => massaCheck(w, tpl, locked, clash);
+  }
 }
 
 /* ---------- Lista de lotes (passo 1) ---------- */

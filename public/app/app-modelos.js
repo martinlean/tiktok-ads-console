@@ -236,7 +236,7 @@ async function editTemplate(t, { cats, nextLote }) {
     <div class="tpl-2">
       <div class="fld"><label>Lance${tip('Menor custo: o TikTok gasta o orçamento buscando o máximo de resultados. Custo-alvo: tenta manter o custo médio por resultado perto do valor que você der.')}</label>${seg('bid', [['BID_TYPE_NO_BID', 'Menor custo'], ['BID_TYPE_CUSTOM', 'Custo-alvo']], C.bid.type)}
         <div id="bidBox" class="tpl-cond">${stepper('bidamt', C.bid.amount ? num(C.bid.amount, 2) : '', { min: 0, max: 100000, step: 1, dec: 2, prefix: 'R$', suffix: 'por resultado' })}</div></div>
-      <div class="fld"><label>Pixel${tip('Primeiro da conta: usa o primeiro pixel que achar em cada conta. Pelo nome: usa o pixel com esse nome em cada conta; a conta que não tiver fica com erro no lote.')}</label>${seg('pxmode', [['first', 'Primeiro da conta'], ['name', 'Pelo nome']], C.pixel.mode)}
+      <div class="fld"><label>Pixel sugerido${tip('O pixel de cada conta é escolhido por você na revisão do lote, conta por conta. Aqui você só diz qual vem marcado: o primeiro da conta ou o que tiver este nome.')}</label>${seg('pxmode', [['first', 'Primeiro da conta'], ['name', 'Pelo nome']], C.pixel.mode)}
         <div id="pxBox" class="tpl-cond"><label class="tpl-ico-in">${ic('target')}<input id="pxname" value="${esc(C.pixel.name || '')}" aria-label="Nome do pixel"></label></div></div>
     </div>
     <div class="tpl-2">

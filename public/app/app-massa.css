@@ -342,6 +342,15 @@
 .ms-warn li.info > .i { color:var(--info); }
 .ms-ck-act { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .ms-ck-wait { display:flex; align-items:center; gap:8px; margin:0; }
+.ms-px { display:grid; gap:8px; }
+.ms-px-row { display:grid; gap:6px; padding:10px; border:1px solid var(--line-soft); border-radius:10px; }
+.ms-px-row > span { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ms-px-row > span b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ms-px-row select { width:100%; min-width:0; }
+.ms-px .warn-t { color:var(--warn); }
+.ms-px .ms-px-ok { display:flex; flex-direction:row; align-items:center; justify-content:flex-start; text-align:left; gap:10px; margin-top:4px; font-weight:600; cursor:pointer; }
+.ms-px .ms-px-ok input { margin:0; flex:none; }
+#nextWhy:not([hidden]) { align-self:center; }
 
 /* Anúncio de catálogo: sem vídeo, esconde rodízio, vídeos por conjunto e atalhos de vídeo */
 .ms-2col.q.gen .ms-novid { display:none; }

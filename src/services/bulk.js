@@ -131,8 +131,14 @@ export async function createBatch(input) {
   if (!tpl) throw new Error('modelo não encontrado');
   const manual = await all('SELECT name FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1) AND connection_id IS NULL', [input.advertiser_ids || [], ws()]);
   if (manual.length) throw Object.assign(new Error(`conta(s) sem conexão com o TikTok: ${manual.map((a) => a.name).join(', ')}. Conecte pelo TikTok ou use a planilha de campanhas.`), { status: 400 });
+  // Pixel: escolhido pela pessoa, conta por conta (input.pixels = { advertiser_id: pixel_id }). Sem escolha, o lote não sai.
+  const pixels = Object.fromEntries(Object.entries(input.pixels || {}).map(([k, v]) => [String(k), String(v || '').trim()]).filter(([, v]) => /^\d+$/.test(v)));
+  const accs = await all('SELECT advertiser_id, name FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [(input.advertiser_ids || []).map(String), ws()]);
+  const noPixel = accs.filter((a) => !pixels[a.advertiser_id]);
+  if (noPixel.length) throw Object.assign(new Error(`escolha o pixel de cada conta antes de criar o lote (falta em: ${noPixel.map((a) => a.name).join(', ')})`), { status: 400 });
+  const chosen = Object.fromEntries(accs.map((a) => [a.advertiser_id, pixels[a.advertiser_id]]));
   const batch = await one(`INSERT INTO batches(name, template_id, kind, config, workspace_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [input.name || `Lote ${new Date().toLocaleString('pt-BR')}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, input }), ws()]);
+    [input.name || `Lote ${new Date().toLocaleString('pt-BR')}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, pixel: { ...(tpl.config?.pixel || {}), by_account: chosen }, input: { ...input, pixels: chosen } }), ws()]);
   const plan = await planBatch({ ...input, batchNo: batch.id });
   if (plan.blocked) { await q('DELETE FROM batches WHERE id = $1', [batch.id]); throw new Error(plan.warnings.at(-1)); }
   for (const it of plan.items) {
@@ -168,18 +174,14 @@ export function pickIdentity(list, cfg) {
 }
 
 async function accountSetup(advertiserId, cfg, token) {
-  const key = `${advertiserId}:${cfg.pixel?.mode}:${cfg.pixel?.name}:${cfg.identity?.mode}:${cfg.identity?.display_name}`;
+  const key = `${advertiserId}:${cfg.pixel?.by_account?.[advertiserId]}:${cfg.identity?.mode}:${cfg.identity?.display_name}`;
   if (accountCache.has(key)) return accountCache.get(key);
-  // Pixel
-  let pixelId = cfg.pixel?.by_account?.[advertiserId] || null;
+  // Pixel: sempre o que a pessoa escolheu para esta conta ao criar o lote (o sistema nunca escolhe sozinho)
+  const pixelId = cfg.pixel?.by_account?.[advertiserId] ? String(cfg.pixel.by_account[advertiserId]) : null;
+  if (!pixelId) throw new TikTokError(0.1, `pixel não escolhido para a conta ${advertiserId}: crie o lote de novo e escolha o pixel de cada conta`);
   let pixelCode = null;
   const px = await get('pixel/list/', { advertiser_id: advertiserId, page_size: 20 }, { token });
   const pxList = px.pixels || px.list || [];
-  if (!pixelId) {
-    const found = cfg.pixel?.mode === 'name' ? pxList.find((p) => (p.pixel_name || '').toLowerCase() === String(cfg.pixel.name || '').toLowerCase()) : pxList[0];
-    if (!found) throw new TikTokError(0.1, `conta ${advertiserId} sem pixel${cfg.pixel?.mode === 'name' ? ` com o nome "${cfg.pixel.name}"` : ''}`);
-    pixelId = String(found.pixel_id);
-  }
   pixelCode = pxList.find((p) => String(p.pixel_id) === String(pixelId))?.pixel_code || null;
   // Identidade (nome e foto do anúncio)
   let identity = null;
@@ -471,23 +473,24 @@ export async function checkAccounts(input) {
   const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [ids, ws()]);
   accounts.sort((a, b) => ids.indexOf(a.advertiser_id) - ids.indexOf(b.advertiser_id));
   const check = async (acc) => {
-    const r = { advertiser_id: acc.advertiser_id, name: acc.name, ok: true, pixel: null, identity: null, problems: [] };
+    const r = { advertiser_id: acc.advertiser_id, name: acc.name, ok: true, pixel: null, pixels: [], identity: null, problems: [] };
     const fail = (kind, text) => { r.ok = false; r.problems.push({ kind, text }); };
     if (!acc.connection_id) { fail('account', 'conta sem conexão com o TikTok'); return r; }
     if (!isActive(acc.status)) { fail('account', `conta não está ativa (${acc.status || 'status desconhecido'})`); return r; }
     let token;
     try { token = await tokenForAccount(acc.advertiser_id); } catch (e) { fail('token', String(e.message || e)); return r; }
-    const fixed = cfg.pixel?.by_account?.[acc.advertiser_id];
-    if (fixed) r.pixel = { ok: true, id: String(fixed), name: null };
-    else {
-      try {
-        const px = await get('pixel/list/', { advertiser_id: acc.advertiser_id, page_size: 20 }, { token, retries: 2 });
-        const list = px.pixels || px.list || [];
-        const found = cfg.pixel?.mode === 'name' ? list.find((p) => (p.pixel_name || '').toLowerCase() === String(cfg.pixel.name || '').toLowerCase()) : list[0];
-        if (found) r.pixel = { ok: true, id: String(found.pixel_id), name: found.pixel_name || null };
-        else { r.pixel = { ok: false }; fail('pixel', cfg.pixel?.mode === 'name' ? `sem pixel com o nome "${cfg.pixel.name}"` : 'sem pixel'); }
-      } catch (e) { r.pixel = { ok: false }; fail(errorKind(e.message) === 'token' ? 'token' : 'pixel', `não deu para ler os pixels: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
-    }
+    // Pixels da conta para a pessoa escolher. A sugestão só pré-seleciona: escolha anterior > nome do modelo > primeiro.
+    try {
+      const px = await get('pixel/list/', { advertiser_id: acc.advertiser_id, page_size: 20 }, { token, retries: 2 });
+      const list = (px.pixels || px.list || []).map((p) => ({ id: String(p.pixel_id), name: p.pixel_name || null, code: p.pixel_code || null }));
+      r.pixels = list;
+      const prev = String(input.pixels?.[acc.advertiser_id] || '');
+      const byName = cfg.pixel?.mode === 'name' ? list.find((p) => String(p.name || '').trim().toLowerCase() === String(cfg.pixel.name || '').trim().toLowerCase()) : null;
+      const sug = list.find((p) => p.id === prev) || byName || list[0];
+      if (sug) r.pixel = { ok: true, id: sug.id, name: sug.name, by: sug.id === prev ? 'escolhido' : sug === byName ? 'nome' : 'primeiro' };
+      else { r.pixel = { ok: false }; fail('pixel', 'conta sem pixel: crie um pixel nessa conta no TikTok'); }
+      if (cfg.pixel?.mode === 'name' && !byName && list.length) r.pixel.name_missing = cfg.pixel.name;
+    } catch (e) { r.pixel = { ok: false }; r.pixels = []; fail(errorKind(e.message) === 'token' ? 'token' : 'pixel', `não deu para ler os pixels: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
     try {
       const idr = await get('identity/get/', { advertiser_id: acc.advertiser_id, identity_type: 'CUSTOMIZED_USER' }, { token, retries: 2 });
       const list = idr.identity_list || idr.list || [];

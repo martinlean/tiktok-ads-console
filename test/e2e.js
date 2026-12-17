@@ -44,6 +44,11 @@ const mock = async () => (await fetch(`http://localhost:${MOCK}/__state`)).json(
 const step = (s) => console.log(`\n▶ ${s}`);
 const ok = (s) => console.log(`  ✓ ${s}`);
 
+// O pixel é sempre escolhido por quem cria o lote: aqui aceita a sugestão da conferência (ou um pixel dado)
+async function withPixels(req, force) {
+  const ck = await http('POST', '/api/batches/check', { template_id: req.template_id, advertiser_ids: req.advertiser_ids });
+  return { ...req, pixels: Object.fromEntries(ck.accounts.filter((a) => a.pixel?.ok).map((a) => [a.advertiser_id, force || a.pixel.id])) };
+}
 async function waitBatch(id, timeout = 120000) {
   const t0 = Date.now();
   for (;;) {
@@ -300,7 +305,8 @@ try {
   assert.equal(prev.totals.dailyBudget.BRL, 2500);
   ok(`prévia: ${prev.totals.campaigns} campanhas, ${prev.totals.ads} anúncios, R$ ${prev.totals.dailyBudget.BRL}/dia, ~${prev.totals.apiCalls} chamadas`);
   const t0 = Date.now();
-  const b1 = await http('POST', '/api/batches', req);
+  await assert.rejects(http('POST', '/api/batches', req), /escolha o pixel/);
+  const b1 = await http('POST', '/api/batches', await withPixels(req));
   const d1 = await waitBatch(b1.batch.id);
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   const errs = d1.items.filter((i) => i.state === 'error');
@@ -331,8 +337,8 @@ try {
   ok(`chamadas ao simulador: ${m.calls} (${Object.entries(m.perPath).filter(([k]) => /create|upload/.test(k)).map(([k, v]) => `${k} ${v}`).join(', ')})`);
 
   step('Catálogo manual e Smart+');
-  const b2 = await http('POST', '/api/batches', { template_id: tCat.id, advertiser_ids: active.slice(0, 2), video_ids: [videos[0].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Catálogo' });
-  const b3 = await http('POST', '/api/batches', { template_id: tSmart.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[1].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Smart' });
+  const b2 = await http('POST', '/api/batches', await withPixels({ template_id: tCat.id, advertiser_ids: active.slice(0, 2), video_ids: [videos[0].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Catálogo' }));
+  const b3 = await http('POST', '/api/batches', await withPixels({ template_id: tSmart.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[1].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Smart' }));
   const d2 = await waitBatch(b2.batch.id), d3 = await waitBatch(b3.batch.id);
   assert.equal(d2.items.filter((i) => i.state === 'done').length, 4, JSON.stringify(d2.items.map((i) => i.error)));
   assert.equal(d3.items.filter((i) => i.state === 'done').length, 2, JSON.stringify(d3.items.map((i) => i.error)));
@@ -361,7 +367,7 @@ try {
     assert.equal(pg.totals.campaigns, 4); assert.equal(pg.totals.ads, 8, '1 anúncio por produto com vídeo (2) em cada campanha');
     assert.ok(pg.items[0].plan.adgroups[0].ads.every((a) => a.video_ids.length === 1 && a.sku));
     assert.ok(pg.warnings.some((w) => /1 produto\(s\) do catálogo sem vídeo/.test(w)), JSON.stringify(pg.warnings));
-    const b4 = await http('POST', '/api/batches', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), campaigns_per_account: 1, adgroups_per_campaign: 1, name: 'Anúncio de catálogo' });
+    const b4 = await http('POST', '/api/batches', await withPixels({ template_id: tGen.id, advertiser_ids: active.slice(0, 2), campaigns_per_account: 1, adgroups_per_campaign: 1, name: 'Anúncio de catálogo' }));
     const d4 = await waitBatch(b4.batch.id);
     assert.equal(d4.items.filter((i) => i.state === 'done').length, 2, JSON.stringify(d4.items.map((i) => i.error)));
     m = await mock();
@@ -411,12 +417,24 @@ try {
     const ck = await http('POST', '/api/batches/check', { template_id: tWeb.id, advertiser_ids: active.slice(0, 2) });
     assert.equal(ck.failing, 0); assert.ok(ck.accounts.every((a) => a.ok && a.pixel.ok && a.identity.ok && a.pixel.name === 'Pixel Loja'));
     const tPix = await http('POST', '/api/templates', { name: 'Pixel errado', kind: 'web', config: { ...base, product: 'semPixel', pixel: { mode: 'name', name: 'Pixel Que Nao Existe' } } });
+    // Pixel com o nome do modelo não existe: a conta não falha, mas a sugestão avisa e a pessoa escolhe entre os pixels da conta
     const ck2 = await http('POST', '/api/batches/check', { template_id: tPix.id, advertiser_ids: [...active.slice(0, 2), '7200000000000000006'] });
-    assert.equal(ck2.failing, 3); assert.ok(ck2.accounts.slice(0, 2).every((a) => a.problems[0].kind === 'pixel' && /Pixel Que Nao Existe/.test(a.problems[0].text)));
+    assert.equal(ck2.failing, 1); assert.ok(ck2.accounts.slice(0, 2).every((a) => a.pixel.name_missing === 'Pixel Que Nao Existe' && a.pixel.by === 'primeiro'));
     assert.equal(ck2.accounts[2].problems[0].kind, 'account', 'conta suspensa avisada');
+    // A 1ª conta tem 2 pixels: a lista vem inteira e a escolha anterior volta pré-selecionada
+    assert.deepEqual(ck.accounts[0].pixels.map((p) => p.name), ['Pixel Loja', 'Pixel Promo']);
+    const promo = ck.accounts[0].pixels[1].id;
+    const ck3 = await http('POST', '/api/batches/check', { template_id: tWeb.id, advertiser_ids: active.slice(0, 1), pixels: { [active[0]]: promo } });
+    assert.equal(ck3.accounts[0].pixel.id, promo); assert.equal(ck3.accounts[0].pixel.by, 'escolhido');
+    // Lote com o 2º pixel escolhido: o conjunto sai com ele, não com o primeiro
+    const bP = await http('POST', '/api/batches', { template_id: tWeb.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[0].id], campaigns_per_account: 1, name: 'Pixel escolhido', product: 'pixelEscolhido', pixels: { [active[0]]: promo } });
+    const dP = await waitBatch(bP.batch.id);
+    assert.equal(dP.items[0].state, 'done', dP.items[0].error || '');
+    assert.equal(dP.batch.config.pixel.by_account[active[0]], promo);
+    assert.equal((await mock()).adgroups.find((g) => g.campaign_id === dP.items[0].campaign_id)?.pixel_id, promo, 'conjunto com o pixel escolhido');
     await assert.rejects(http('POST', '/api/batches/check', { template_id: 999999, advertiser_ids: active }), /404/);
     // Refazer um item só e tempo estimado
-    const b4 = await http('POST', '/api/batches', { template_id: tPix.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[0].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Sem pixel' });
+    const b4 = await http('POST', '/api/batches', await withPixels({ template_id: tPix.id, advertiser_ids: active.slice(0, 1), video_ids: [videos[0].id], campaigns_per_account: 2, distribution: 'rotate', name: 'Sem pixel' }, '123'));
     const d4 = await waitBatch(b4.batch.id);
     assert.equal(d4.items.filter((i) => i.state === 'error').length, 2); assert.equal(d4.eta, null);
     assert.ok(d4.items.every((i) => Array.isArray(i.video_errors)), 'item com erro lista os vídeos que falharam na conta');
@@ -780,7 +798,7 @@ try {
   assert.ok(manPrev.warnings.some((w) => w.includes('conta manual')));
   const manCsv = await (await http('POST', '/api/batches/plan.csv', manReq, { raw: true })).text();
   assert.equal(manCsv.trim().split(/\r?\n/).length, 4);
-  await assert.rejects(http('POST', '/api/batches', manReq), /sem conexão/);
+  await assert.rejects(http('POST', '/api/batches', { ...manReq, pixels: { '7000000000000000001': '1' } }), /sem conexão/);
   await http('DELETE', '/api/accounts/7000000000000000001');
   await assert.rejects(http('DELETE', `/api/accounts/${active[0]}`));
   const anyGroup = (await http('GET', '/api/adgroups')).find((g) => g.status === 'ENABLE');
@@ -1422,7 +1440,7 @@ try {
     const pv = await http('POST', '/api/batches/preview', reqA);
     assert.ok(pv.warnings.some((w) => /Conta 02/.test(w) && /Compradores 180 dias/.test(w) && /erro/.test(w)), 'aviso da conta sem o público');
     assert.ok(pv.warnings.some((w) => /Conta 03/.test(w) && /Visitantes do site 30 dias/.test(w) && /sem essa exclusão/.test(w)), 'aviso da exclusão que falta');
-    const bA = await http('POST', '/api/batches', reqA);
+    const bA = await http('POST', '/api/batches', await withPixels(reqA));
     const dA = await waitBatch(bA.batch.id);
     const itOf = (adv) => dA.items.find((i) => i.advertiser_id === adv);
     assert.equal(itOf(a1).state, 'done'); assert.equal(itOf(a3).state, 'done');

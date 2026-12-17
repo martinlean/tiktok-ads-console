@@ -20,7 +20,7 @@ const TEMPLATE_CONFIG_HELP = `config do modelo (JSON):
 - optimization_event: SHOPPING (compra) | ON_WEB_ORDER | INITIATE_ORDER | ON_WEB_CART | FORM | LANDING_PAGE_VIEW
 - bid: { type: "BID_TYPE_NO_BID" | "BID_TYPE_CUSTOM", amount? }
 - schedule: { start?: "AAAA-MM-DDTHH:MM" } (vazio = 10 min depois de criar; tudo nasce pausado)
-- pixel: { mode: "first" | "name", name? }
+- pixel: { mode: "first" | "name", name? } (só a pré-seleção no lote: o pixel de cada conta é escolhido pelo usuário ao criar o lote)
 - targeting: { location_ids: ["3469034"] (Brasil), gender: GENDER_UNLIMITED|GENDER_FEMALE|GENDER_MALE, age_groups: [AGE_18_24, AGE_25_34, AGE_35_44, AGE_45_54, AGE_55_100] (vazio = todas) }
 - placements: "auto" ou ["PLACEMENT_TIKTOK"]
 - identity: { display_name } nome que aparece no anúncio (usa ou cria a identidade)
@@ -38,6 +38,7 @@ const BATCH_INPUT = S.obj({
   distribution: S.str('rotate = vídeos se revezam entre os conjuntos; all = todos os vídeos em cada conjunto', { enum: ['rotate', 'all'] }),
   product: S.str('nome do produto (entra no nome das campanhas)'),
   name: S.str('nome do lote'),
+  pixels: { type: 'object', additionalProperties: { type: 'string' }, description: 'pixel de cada conta: { "advertiser_id": "pixel_id" }. Obrigatório em criar_lote para todas as contas. Veja os pixels de cada conta em conferir_contas e pergunte ao usuário qual usar; nunca escolha sozinho.' },
 }, ['template_id', 'advertiser_ids', 'campaigns_per_account']);
 
 const RO = { readOnlyHint: true, openWorldHint: false };
@@ -104,8 +105,11 @@ export const TOOLS = [
   { name: 'prever_lote', title: 'Revisar subida em massa', annotations: RO,
     description: 'Monta o plano de uma subida em massa SEM criar nada: nomes das campanhas/conjuntos/anúncios, totais, orçamento diário somado por moeda, chamadas de API e avisos (conta inativa, nome repetido). Sempre rode antes de criar_lote e mostre o resumo ao usuário.',
     input: BATCH_INPUT, call: (a) => ['POST', '/api/batches/preview', a] },
+  { name: 'conferir_contas', title: 'Conferir pixel e identidade das contas', annotations: RO,
+    description: 'Antes de criar_lote: lista os pixels de cada conta (pixels[]), a sugestão pré-selecionada (pixel: escolha anterior, nome do modelo ou o primeiro) e a identidade usada. Mostre os pixels ao usuário e peça que ele escolha o de cada conta: a sugestão não é uma escolha.',
+    input: S.obj({ template_id: S.int('ID do modelo'), advertiser_ids: S.arr(S.str('ID da conta'), 'contas do lote') }, ['template_id', 'advertiser_ids']), call: (a) => ['POST', '/api/batches/check', a] },
   { name: 'criar_lote', title: 'Subir campanhas em massa', annotations: WRITE,
-    description: 'Cria o lote: o worker sobe campanhas, conjuntos e anúncios em todas as contas, TUDO PAUSADO (não gasta). Confirme com o usuário depois de prever_lote. Acompanhe com ver_lote; ative com ativar_lote.',
+    description: 'Cria o lote: o worker sobe campanhas, conjuntos e anúncios em todas as contas, TUDO PAUSADO (não gasta). Exige pixels com o pixel que o usuário escolheu para cada conta (veja conferir_contas). Confirme com o usuário depois de prever_lote. Acompanhe com ver_lote; ative com ativar_lote.',
     input: BATCH_INPUT, call: (a) => ['POST', '/api/batches', a] },
   { name: 'listar_lotes', title: 'Lotes', annotations: RO,
     description: 'Últimos 100 lotes com progresso (criados, com erro, na fila, em revisão) e situação.',
@@ -251,8 +255,8 @@ export const PROMPTS = [
     text: (a) => `Quero subir campanhas no TikTok pelo Console${a.pedido ? `: ${a.pedido}` : ''}.
 1. Chame status, listar_contas, listar_modelos e listar_videos.
 2. Escolha (ou crie com salvar_modelo) o modelo; confirme comigo orçamento, público, link e textos.
-3. Rode prever_lote e me mostre: total de campanhas/anúncios, orçamento diário somado e avisos.
-4. Só com meu ok, rode criar_lote (tudo nasce pausado) e acompanhe com ver_lote.
+3. Rode prever_lote e me mostre: total de campanhas/anúncios, orçamento diário somado e avisos. Rode conferir_contas e me pergunte qual pixel usar em cada conta.
+4. Só com meu ok, rode criar_lote com os pixels que eu escolhi (tudo nasce pausado) e acompanhe com ver_lote.
 5. Ativar (ativar_lote) só quando eu pedir. Se a API não estiver ligada, gere planilha_campanhas para eu criar à mão.` },
   { name: 'relatorio_do_dia', title: 'Relatório do dia', description: 'Gasto, vendas, ROAS e o que a regra fez hoje.', arguments: [],
     text: () => 'Use painel (hoje, nível campanha), ver_regras e eventos para me dar o resumo do dia: gasto, vendas, ROAS, CPA, campanhas que mais gastaram sem vender, o que a regra pausou e erros relevantes. Sugira ações, mas não execute nada sem meu ok.' },
