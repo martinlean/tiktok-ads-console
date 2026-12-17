@@ -158,6 +158,15 @@ export async function claimItem() {
 
 const accountCache = new Map(); // pixel e identidade por conta (no processo)
 
+// Identidade do anúncio: com nome no modelo, sempre esse nome (usa a que já existe na conta ou cria);
+// sem nome, a primeira identidade da conta (ou cria "Loja" se não houver nenhuma).
+const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+export function pickIdentity(list, cfg) {
+  const wanted = String(cfg.identity?.display_name || '').trim();
+  if (wanted) return list.find((i) => sameName(i.display_name, wanted)) || null;
+  return cfg.identity?.mode === 'create' ? null : list[0] || null;
+}
+
 async function accountSetup(advertiserId, cfg, token) {
   const key = `${advertiserId}:${cfg.pixel?.mode}:${cfg.pixel?.name}:${cfg.identity?.mode}:${cfg.identity?.display_name}`;
   if (accountCache.has(key)) return accountCache.get(key);
@@ -177,9 +186,9 @@ async function accountSetup(advertiserId, cfg, token) {
   const ids = await get('identity/get/', { advertiser_id: advertiserId, identity_type: 'CUSTOMIZED_USER' }, { token });
   const list = ids.identity_list || ids.list || [];
   const wanted = cfg.identity?.display_name;
-  identity = (wanted && list.find((i) => i.display_name === wanted)) || (cfg.identity?.mode !== 'create' && list[0]) || null;
+  identity = pickIdentity(list, cfg);
   if (!identity) {
-    const created = await post('identity/create/', { advertiser_id: advertiserId, display_name: wanted || 'Loja', ...(cfg.identity?.image_uri ? { image_uri: cfg.identity.image_uri } : {}) }, { token });
+    const created = await post('identity/create/', { advertiser_id: advertiserId, display_name: String(wanted || '').trim() || 'Loja', ...(cfg.identity?.image_uri ? { image_uri: cfg.identity.image_uri } : {}) }, { token });
     identity = { identity_id: created.identity_id, identity_type: 'CUSTOMIZED_USER' };
   }
   const out = { pixelId, pixelCode, identityId: String(identity.identity_id), identityType: identity.identity_type || 'CUSTOMIZED_USER' };
@@ -483,7 +492,7 @@ export async function checkAccounts(input) {
       const idr = await get('identity/get/', { advertiser_id: acc.advertiser_id, identity_type: 'CUSTOMIZED_USER' }, { token, retries: 2 });
       const list = idr.identity_list || idr.list || [];
       const wanted = cfg.identity?.display_name;
-      const found = (wanted && list.find((i) => i.display_name === wanted)) || (cfg.identity?.mode !== 'create' && list[0]) || null;
+      const found = pickIdentity(list, cfg);
       r.identity = found ? { ok: true, name: found.display_name || null, create: false } : { ok: true, name: wanted || 'Loja', create: true };
     } catch (e) { r.identity = { ok: false }; fail(errorKind(e.message) === 'token' ? 'token' : 'identity', `não deu para ler as identidades: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
     return r;

@@ -42,6 +42,8 @@ for (const a of S.advertisers) {
   S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_code: 'PX' + a.advertiser_id.slice(-6), pixel_name: 'Pixel Loja' }];
   S.identities[a.advertiser_id] = [];
 }
+// A 1ª conta já tem outra identidade: o anúncio precisa sair com o nome do modelo, não com essa
+S.identities[S.advertisers[0].advertiser_id].push({ identity_id: id(), identity_type: 'CUSTOMIZED_USER', display_name: 'Outra Loja' });
 // Públicos personalizados por conta: o mesmo nome tem um ID diferente em cada conta; nem toda conta tem todos
 S.audiences = {};
 S.advertisers.forEach((a, i) => {

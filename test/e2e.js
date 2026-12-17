@@ -317,6 +317,10 @@ try {
   assert.match(ad0.landing_page_url_list[0].landing_page_url, /utm_content=__CID_NAME__\|__CID__/);
   // Controle manual dentro do Smart+: 1 vídeo e 1 texto por anúncio, sem criativos automáticos, público e orçamento no conjunto
   assert.equal(ad0.creative_list.length, 1); assert.equal(ad0.ad_text_list.length, 1);
+  // Identidade: sempre o nome do modelo, mesmo na conta que já tinha outra ("Outra Loja")
+  const idName = (adv, iid) => (m.identities[adv] || []).find((i) => String(i.identity_id) === String(iid))?.display_name;
+  const l1Ads = m.ads.filter((a) => /_L1_/.test(a.ad_name));
+  assert.ok(l1Ads.length && l1Ads.every((a) => idName(a.advertiser_id, a.creative_list[0].creative_info.identity_id) === 'Loja Teste'), 'anúncio deveria sair com o nome do modelo');
   assert.equal(ad0.ad_configuration.creative_auto_add_toggle, false);
   const g0 = m.adgroups.find((g) => /_L1_/.test(g.adgroup_name));
   assert.deepEqual(g0.targeting_spec.age_groups, ['AGE_25_34', 'AGE_35_44']);
