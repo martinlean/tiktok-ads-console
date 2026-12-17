@@ -82,6 +82,30 @@ export async function syncAdgroups() {
       }
     } catch (e) { await logEvent('warn', 'conjuntos', `${acc.name}: ${e.message}`, 'conjuntos.erro', { account: acc.name, advertiser_id: acc.advertiser_id }); }
   }
+  await syncBatchOnOff();
+}
+
+// Ligou ou desligou direto no TikTok: o lote acompanha. Todas as campanhas do lote desligadas = lote pausado;
+// alguma ligada = lote ligado.
+async function syncBatchOnOff() {
+  // só vale leitura feita mais de 1 min depois da última ação no console (uma leitura de antes diria o estado velho)
+  const rows = await all(`WITH st AS (
+      SELECT b.id AS batch_id, bool_or(c.status = 'ENABLE') AS any_on FROM batches b
+        JOIN batch_items i ON i.batch_id = b.id AND i.state = 'done'
+        JOIN campaigns c ON c.campaign_id = i.campaign_id AND c.workspace_id = b.workspace_id
+       WHERE b.workspace_id = $1 AND b.status IN ('done', 'error')
+         AND c.updated_at > coalesce(greatest(b.activated_at, b.paused_at), b.created_at) + interval '1 minute'
+       GROUP BY b.id)
+    UPDATE batches b SET
+      paused_at = CASE WHEN st.any_on THEN NULL ELSE now() END,
+      activated_at = CASE WHEN st.any_on THEN coalesce(b.activated_at, now()) ELSE b.activated_at END
+    FROM st WHERE b.id = st.batch_id
+      AND ((st.any_on AND (b.paused_at IS NOT NULL OR b.activated_at IS NULL))
+        OR (NOT st.any_on AND b.activated_at IS NOT NULL AND b.paused_at IS NULL))
+    RETURNING b.id, st.any_on`, [ws()]);
+  for (const r of rows) {
+    await logEvent('info', 'lotes', `lote #${r.id} ${r.any_on ? 'ligado' : 'pausado'} no TikTok`, r.any_on ? 'lote.ligado_tiktok' : 'lote.pausado_tiktok', { batch_id: r.id });
+  }
 }
 
 // Gasto por anúncio (relatório AUCTION_AD) e status atual dos anúncios. Roda a cada 5 min (não a cada minuto como o

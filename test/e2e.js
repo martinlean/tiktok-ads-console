@@ -666,6 +666,28 @@ try {
   }
   assert.ok((await http('GET', '/api/events')).some((e) => /^(ligou|pausou) a campanha .+ · /.test(e.message)), 'atividade com nome da campanha e da conta');
   ok('painel: orçamento do conjunto muda no TikTok (aceita vírgula; mínimo, negativo e ID de fora recusados); campanha avisa "nos conjuntos" e o TikTok recusa orçamento nela; pausar e religar campanha');
+  {
+    // Desligou/ligou direto no TikTok: o lote acompanha na próxima leitura
+    const byAcc = new Map();
+    for (const it of d1.items) byAcc.set(it.advertiser_id, [...(byAcc.get(it.advertiser_id) || []), it.campaign_id]);
+    const setAll = async (status) => { for (const [adv, ids] of byAcc) await http('POST', '/api/status-update', { advertiser_id: adv, level: 'campaign', ids, status }); };
+    const backdate = () => q(`UPDATE batches SET activated_at = activated_at - interval '5 minutes', paused_at = paused_at - interval '5 minutes' WHERE id=$1`, [b1.batch.id]);
+    // parte desligada: o lote segue ligado e mostra "X de Y ligadas"
+    const [adv0, ids0] = [...byAcc.entries()][0];
+    await http('POST', '/api/status-update', { advertiser_id: adv0, level: 'campaign', ids: [ids0[0]], status: 'DISABLE' });
+    await backdate(); await W(() => syncAdgroups());
+    const part = await http('GET', `/api/batches/${b1.batch.id}`);
+    assert.equal(part.batch.paused_at, null); assert.equal(part.batch.camps_known, 50); assert.equal(part.batch.camps_on, 49);
+    assert.equal(part.items.find((i) => i.campaign_id === ids0[0]).campaign_status, 'DISABLE');
+    const partL = (await http('GET', '/api/batches')).find((x) => x.id === b1.batch.id);
+    assert.equal(partL.camps_on, 49); assert.equal(partL.camps_known, 50); assert.equal(partL.total, d1.items.length, 'contagem do lote não duplica');
+    await setAll('DISABLE'); await backdate(); await W(() => syncAdgroups());
+    assert.ok((await http('GET', `/api/batches/${b1.batch.id}`)).batch.paused_at, 'desligado no TikTok: lote pausado');
+    await setAll('ENABLE'); await backdate(); await W(() => syncAdgroups());
+    assert.equal((await http('GET', `/api/batches/${b1.batch.id}`)).batch.paused_at, null, 'ligado no TikTok: lote ligado');
+    assert.ok((await http('GET', '/api/events')).some((e) => e.message === `lote #${b1.batch.id} pausado no TikTok`));
+  }
+  ok('lote acompanha quando as campanhas são desligadas ou ligadas direto no TikTok');
   // Anúncios: gasto por anúncio (AUCTION_AD), venda pelo ID do anúncio, ligar/pausar; ordem e página no servidor; orçamento em massa; colunas por usuário
   {
     const { syncAds } = await import('../src/services/spend.js');

@@ -780,13 +780,19 @@ r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
     count(DISTINCT i.advertiser_id)::int AS accounts, b.config->'input' AS input,
     count(i.*)::int AS total, count(*) FILTER (WHERE i.state='done')::int AS done, count(*) FILTER (WHERE i.state='error')::int AS errors,
     count(*) FILTER (WHERE i.state IN ('pending','working'))::int AS open,
-    COALESCE(sum((i.review->>'pending')::int), 0)::int AS in_review
+    COALESCE(sum((i.review->>'pending')::int), 0)::int AS in_review,
+    count(c.campaign_id) FILTER (WHERE c.status = 'ENABLE')::int AS camps_on, count(c.campaign_id)::int AS camps_known
   FROM batches b LEFT JOIN templates t ON t.id=b.template_id LEFT JOIN batch_items i ON i.batch_id=b.id
+    LEFT JOIN campaigns c ON c.campaign_id = i.campaign_id AND c.workspace_id = b.workspace_id
   WHERE b.workspace_id=$1 GROUP BY b.id, t.name ORDER BY b.id DESC LIMIT 100`, [ws()])));
 r.on('GET', '/api/batches/:id', async (req, res, p) => {
   const batch = await one('SELECT * FROM batches WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
   if (!batch) throw new HttpError(404, 'lote não encontrado');
-  const items = await all(`SELECT i.*, a.name AS account, a.bc_id, a.currency, b.name AS bc_name FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id LEFT JOIN bcs b ON b.bc_id=a.bc_id WHERE batch_id=$1 ORDER BY seq`, [p.id]);
+  const items = await all(`SELECT i.*, a.name AS account, a.bc_id, a.currency, b.name AS bc_name, c.status AS campaign_status FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id LEFT JOIN bcs b ON b.bc_id=a.bc_id
+    LEFT JOIN campaigns c ON c.campaign_id = i.campaign_id AND c.workspace_id = $2 WHERE batch_id=$1 ORDER BY seq`, [p.id, ws()]);
+  // quantas campanhas do lote estão ligadas agora no TikTok (lidas a cada 5 min)
+  batch.camps_on = items.filter((i) => i.campaign_status === 'ENABLE').length;
+  batch.camps_known = items.filter((i) => i.campaign_status).length;
   // error_kind: causa do erro em código estável (pixel, video, identity, token, rate, balance, account, other) para a tela agrupar
   for (const i of items) i.error_kind = i.error ? errorKind(i.error) : null;
   // vídeos que falharam ao subir em cada conta com erro (para o botão "refazer o vídeo nesta conta")
