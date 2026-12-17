@@ -39,7 +39,7 @@ const ACTIONS = [['20', 'Beleza', 'VIDEO_RELATED', 1, ['2001', '2002']], ['2001'
   ['21', 'Culinária', 'VIDEO_RELATED', 1], ['22', 'Fitness', 'VIDEO_RELATED', 1], ['23', 'Moda', 'VIDEO_RELATED', 1], ['24', 'Compras e varejo', 'VIDEO_RELATED', 1],
   ['30', 'Criadores de beleza', 'CREATOR_RELATED', 1], ['31', 'Criadores de culinária', 'CREATOR_RELATED', 1], ['32', 'Criadores de fitness', 'CREATOR_RELATED', 1]];
 for (const a of S.advertisers) {
-  S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_name: 'Pixel Loja' }];
+  S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_code: 'PX' + a.advertiser_id.slice(-6), pixel_name: 'Pixel Loja' }];
   S.identities[a.advertiser_id] = [];
 }
 // Públicos personalizados por conta: o mesmo nome tem um ID diferente em cada conta; nem toda conta tem todos
@@ -93,6 +93,12 @@ const routes = {
   'tool/os_version/': (p) => [0, 'OK', { os_versions: (p.os_type === 'IOS' ? ['12.0', '13.0', '14.0', '15.0', '16.0', '17.0'] : ['8.0', '9.0', '10.0', '11.0', '12.0', '13.0']).map((v, i) => ({ os_id: `${p.os_type}_${i}`, os_type: p.os_type, version: v, name: `${p.os_type === 'IOS' ? 'iOS' : 'Android'} ${v}` })) }],
   'dmp/custom_audience/list/': (p) => [0, 'OK', page(S.audiences[p.advertiser_id] || [], p)],
   'pixel/list/': (p) => [0, 'OK', { pixels: S.pixels[p.advertiser_id] || [] }],
+  'catalog/eventsource_bind/get/': (p) => [0, 'OK', { event_sources: (S.catalogPixels?.[p.catalog_id] || []).map((c) => ({ pixel_code: c })) }],
+  'catalog/eventsource/bind/': (p) => {
+    if (need(p, ['advertiser_id', 'bc_id', 'catalog_id', 'pixel_code']).length) return [40002, 'missing params'];
+    ((S.catalogPixels ||= {})[p.catalog_id] ||= []).push(String(p.pixel_code));
+    return [0, 'OK', {}];
+  },
   'file/music/get/': (p) => (p.music_scene === 'CAROUSEL_ADS' && (p.filtering?.keyword || p.filtering?.image_urls?.length)
     ? [0, 'OK', { musics: [{ music_id: '7000000000000000001', name: 'Trilha liberada', duration: 30 }], page_info: { page: 1, total_number: 1 } }]
     : [40002, "Invalid param: 'search_type' is required for 'CAROUSEL_ADS'."]),
@@ -287,6 +293,7 @@ const sp = {
         if (p.ad_configuration?.catalog_creative_toggle !== true) return [40002, 'catalog_creative_toggle must be true for catalog creatives'];
         const g = S.adgroups.find((x) => x.adgroup_id === p.adgroup_id);
         if (!g?.catalog_id) return [40002, 'catalog creatives need an ad group with catalog_id'];
+        if (!(S.catalogPixels?.[g.catalog_id] || []).length) return [40002, "We couldn't find any products to generate creatives. Check your catalog to ensure your products are active, up to date, and contain images or videos."];
         if (!p.ad_configuration?.identity_id) return [40002, 'Invalid param(s): ad_configuration.identity_id is required for non-spark ad.'];
         if (!ci.music_info?.music_id) return [40002, 'Invalid param(s): music_id is required for carousel ad.'];
         continue;

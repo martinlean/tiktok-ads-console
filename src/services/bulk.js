@@ -150,13 +150,15 @@ async function accountSetup(advertiserId, cfg, token) {
   if (accountCache.has(key)) return accountCache.get(key);
   // Pixel
   let pixelId = cfg.pixel?.by_account?.[advertiserId] || null;
+  let pixelCode = null;
+  const px = await get('pixel/list/', { advertiser_id: advertiserId, page_size: 20 }, { token });
+  const pxList = px.pixels || px.list || [];
   if (!pixelId) {
-    const px = await get('pixel/list/', { advertiser_id: advertiserId, page_size: 20 }, { token });
-    const list = px.pixels || px.list || [];
-    const found = cfg.pixel?.mode === 'name' ? list.find((p) => (p.pixel_name || '').toLowerCase() === String(cfg.pixel.name || '').toLowerCase()) : list[0];
+    const found = cfg.pixel?.mode === 'name' ? pxList.find((p) => (p.pixel_name || '').toLowerCase() === String(cfg.pixel.name || '').toLowerCase()) : pxList[0];
     if (!found) throw new TikTokError(0.1, `conta ${advertiserId} sem pixel${cfg.pixel?.mode === 'name' ? ` com o nome "${cfg.pixel.name}"` : ''}`);
     pixelId = String(found.pixel_id);
   }
+  pixelCode = pxList.find((p) => String(p.pixel_id) === String(pixelId))?.pixel_code || null;
   // Identidade (nome e foto do anúncio)
   let identity = null;
   const ids = await get('identity/get/', { advertiser_id: advertiserId, identity_type: 'CUSTOMIZED_USER' }, { token });
@@ -167,9 +169,26 @@ async function accountSetup(advertiserId, cfg, token) {
     const created = await post('identity/create/', { advertiser_id: advertiserId, display_name: wanted || 'Loja', ...(cfg.identity?.image_uri ? { image_uri: cfg.identity.image_uri } : {}) }, { token });
     identity = { identity_id: created.identity_id, identity_type: 'CUSTOMIZED_USER' };
   }
-  const out = { pixelId, identityId: String(identity.identity_id), identityType: identity.identity_type || 'CUSTOMIZED_USER' };
+  const out = { pixelId, pixelCode, identityId: String(identity.identity_id), identityType: identity.identity_type || 'CUSTOMIZED_USER' };
   accountCache.set(key, out);
   return out;
+}
+
+// Anúncio de catálogo: o TikTok só monta os criativos com o pixel ligado ao catálogo (fonte de eventos).
+// Confere a ligação e, se faltar, liga o pixel da conta ao catálogo na BC.
+async function bindCatalogPixel(advertiserId, cfg, setup, token) {
+  const catalog_id = cfg.catalog?.catalog_id, bc_id = cfg.catalog?.bc_id;
+  if (!catalog_id || !bc_id || !setup.pixelCode) return null;
+  try {
+    const cur = await get('catalog/eventsource_bind/get/', { catalog_id, bc_id }, { token });
+    if ((cur.event_sources || []).some((e) => String(e.pixel_code) === String(setup.pixelCode))) return 'já ligado';
+    await post('catalog/eventsource/bind/', { advertiser_id: advertiserId, bc_id, catalog_id, pixel_code: setup.pixelCode }, { token });
+    await logEvent('info', 'catalogo', `pixel ${setup.pixelCode} ligado ao catálogo ${catalog_id}`, 'catalogo.pixel_ligado', { catalog_id, pixel_code: setup.pixelCode, advertiser_id: advertiserId });
+    return 'ligado';
+  } catch (e) {
+    console.log('[catalogo-pixel]', catalog_id, e.message);
+    return `erro: ${e.message}`;
+  }
 }
 
 // Carrossel de catálogo exige uma música (music_id). Usa a do modelo se houver;
@@ -276,6 +295,7 @@ export async function processItem(item) {
           const f = (existing.list || []).find((x) => x.ad_name === a.name);
           if (f) a.ad_id = adIdOf(f);
         }
+        if (KINDS[kind]?.catalog) await bindCatalogPixel(adv, cfg, setup, token);
         const musicId = isGenerated(kind) ? await carouselMusic(adv, cfg, token) : null;
         for (const [i, a] of g.ads.entries()) {
           if (a.ad_id) continue;
