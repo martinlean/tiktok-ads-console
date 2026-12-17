@@ -98,6 +98,11 @@ export async function planBatch(input) {
     [names.map((x) => x[0]), names.map((x) => x[1]), ws()]) : [];
   if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
   warnings.push(...await audienceWarnings(cfg, order));
+  if (generated && cfg.catalog?.catalog_id) {
+    const el = await one(`SELECT count(*)::int AS total, count(*) FILTER (WHERE review_info->>'eligible' = 'true')::int AS ok
+      FROM catalog_products WHERE catalog_id=$1`, [String(cfg.catalog.catalog_id)]).catch(() => null);
+    if (el && el.total && !el.ok) warnings.push('Nenhum produto do catálogo foi liberado pelo TikTok para anúncio de catálogo ainda (análise em andamento). O lote cria campanha e conjunto e espera: o anúncio sai sozinho quando o TikTok liberar.');
+  }
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);
   const uploads = order.length * videos.length;
@@ -290,10 +295,13 @@ export async function processItem(item) {
     await q(`UPDATE batch_items SET state='done', step='criado (pausado)', error=NULL, lease_until=NULL, updated_at=now() WHERE id=$1`, [item.id]);
     await finishBatchIfDone(item.batch_id);
   } catch (e) {
-    const temporary = e instanceof TikTokError ? e.temporary : true;
-    const giveUp = !temporary || item.attempts >= 6;
+    // Anúncio de catálogo antes de o TikTok liberar os produtos: espera e tenta de novo a cada 30 min (até 2 dias)
+    const waitCatalog = /couldn't find any products to generate creatives/i.test(e.message || '');
+    if (waitCatalog) e.message = 'aguardando o TikTok liberar os produtos do catálogo para anúncio de catálogo (análise em andamento). Tento de novo sozinho a cada 30 min.';
+    const temporary = waitCatalog || (e instanceof TikTokError ? e.temporary : true);
+    const giveUp = !temporary || item.attempts >= (waitCatalog ? 96 : 6);
     await q(`UPDATE batch_items SET state=$2, error=$3, lease_until=NULL, next_try_at = now() + ($4 || ' seconds')::interval, plan=$5, campaign_id=$6, updated_at=now() WHERE id=$1`,
-      [item.id, giveUp ? 'error' : 'pending', e.message, String(Math.min(600, 15 * 2 ** item.attempts)), JSON.stringify(item.plan), item.campaign_id]);
+      [item.id, giveUp ? 'error' : 'pending', e.message, String(waitCatalog ? 1800 : Math.min(600, 15 * 2 ** item.attempts)), JSON.stringify(item.plan), item.campaign_id]);
     if (giveUp) { await logEvent('error', 'lotes', `lote #${item.batch_id} ${item.campaign_name}: ${e.message}`, 'lote.item_erro', { batch_id: item.batch_id, campaign: item.campaign_name, tiktok_code: e.code ?? null }); await finishBatchIfDone(item.batch_id); }
   }
 }

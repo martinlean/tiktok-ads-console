@@ -452,14 +452,17 @@ export async function autoReview({ max = 3 } = {}) {
   const cats = await all(`SELECT c.catalog_id, c.name FROM catalogs c
     WHERE c.workspace_id = $1 AND c.bc_id IS NOT NULL
       AND (c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '15 minutes')
-      AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL AND p.sent_at > now() - interval '7 days' AND ${PENDING_SQL})
+      AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL AND p.sent_at > now() - interval '7 days'
+        AND (${PENDING_SQL} OR p.review_info->>'eligible' = 'false'))
     ORDER BY c.review_checked_at NULLS FIRST LIMIT $2`, [ws(), max]);
   const done = [];
   for (const c of cats) {
     try {
+      // também reconfere produtos disponíveis que o TikTok ainda não liberou para anúncio de catálogo
+      const before = await one(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND ${PENDING_SQL}`, [c.catalog_id]);
       const r = await syncProductReview(c.catalog_id, { quiet: true });
       const left = await one(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND ${PENDING_SQL}`, [c.catalog_id]);
-      if (!left.n) {
+      if (before.n && !left.n) {
         await logEvent(r.rejected ? 'warn' : 'info', 'catalogo', `análise do catálogo ${r.name} terminou: ${r.approved} disponível(is), ${r.rejected} reprovado(s)`, 'catalogo.analise_concluida',
           { catalog_id: c.catalog_id, catalog: r.name, approved: r.approved, rejected: r.rejected, eligible: r.eligible });
         done.push({ catalog_id: c.catalog_id, name: r.name, approved: r.approved, rejected: r.rejected, eligible: r.eligible, checked_at: r.checked_at, problems: r.problems.slice(0, 5) });
