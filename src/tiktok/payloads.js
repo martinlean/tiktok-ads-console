@@ -24,6 +24,8 @@ export const KINDS = {
   catalog_ads_smart: { label: 'Anúncio de catálogo: Smart+ automático', smart: true, manual: false, catalog: true, generated: true },
 };
 export const isGenerated = (kind) => !!KINDS[kind]?.generated;
+// Tipos que aparecem para criar modelo (config KINDS_OFFERED; 'all' = todos)
+export const offeredKinds = (setting) => (String(setting || '').trim() === 'all' ? Object.keys(KINDS) : String(setting || '').split(',').map((x) => x.trim()).filter((k) => KINDS[k]));
 
 // Todas as criações usam o Smart+ atualizado.
 export function paths() {

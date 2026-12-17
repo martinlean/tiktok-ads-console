@@ -29,7 +29,7 @@ import { mcpHandler } from './mcp/server.js';
 import { recordSale, productOf, unattributedReason, utmCheck } from './services/sales.js';
 import { evaluate, RULE_DEFAULTS } from './services/rules.js';
 import { notify, botInfo } from './services/telegram.js';
-import { KINDS, DEFAULT_UTM } from './tiktok/payloads.js';
+import { KINDS, DEFAULT_UTM, offeredKinds } from './tiktok/payloads.js';
 import { GOOGLE_CATEGORIES, withCatalogDefaults } from './services/google-categories.js';
 import { createCharge, getCharge, refreshPending, chargeFromWebhook, chargesOf, hubpayStatus, saveHubpayKey, testHubpay } from './services/hubpay.js';
 import { uploadToken, registerMedia, listMedia, deleteMedia } from './services/media.js';
@@ -462,7 +462,7 @@ r.on('GET', '/api/status', async (req, res) => {
   send(res, 200, {
     tiktok: tiktokReady(), simulator: !config.tiktok.apiBase.includes('business-api.tiktok.com'), apiBase: config.tiktok.apiBase,
     cdn: !!config.cdn.password && ws() === 1, telegram: !!config.telegram.token, publicUrl: config.publicUrl, qps: config.tiktok.qps,
-    callback: `${config.publicUrl}/tiktok/business/callback`, today: dayIn('America/Sao_Paulo'), kinds: KINDS, defaultUtm: DEFAULT_UTM, ...counts,
+    callback: `${config.publicUrl}/tiktok/business/callback`, today: dayIn('America/Sao_Paulo'), kinds: KINDS, kindsOffered: offeredKinds(config.kindsOffered), defaultUtm: DEFAULT_UTM, ...counts,
   });
 });
 
@@ -749,12 +749,15 @@ r.on('GET', '/api/templates', async (req, res) => send(res, 200, await all(`SELE
 r.on('POST', '/api/templates', async (req, res) => {
   const b = await readBody(req);
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
+  if (!offeredKinds(config.kindsOffered).includes(b.kind)) throw new HttpError(400, 'o Kardume sobe só anúncio de catálogo: escolha o tipo "Anúncio de catálogo"');
   if (!b.name) throw new HttpError(400, 'dê um nome ao modelo');
   send(res, 200, await one('INSERT INTO templates(name, kind, config, workspace_id) VALUES ($1,$2,$3,$4) RETURNING *', [b.name, b.kind, JSON.stringify(b.config || {}), ws()]));
 });
 r.on('PUT', '/api/templates/:id', async (req, res, p) => {
   const b = await readBody(req);
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
+  const cur = await one('SELECT kind FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
+  if (cur && cur.kind !== b.kind && !offeredKinds(config.kindsOffered).includes(b.kind)) throw new HttpError(400, 'o Kardume sobe só anúncio de catálogo: escolha o tipo "Anúncio de catálogo"');
   send(res, 200, await one('UPDATE templates SET name=$2, kind=$3, config=$4, updated_at=now() WHERE workspace_id=$5 AND id=$1 RETURNING *', [p.id, b.name, b.kind, JSON.stringify(b.config || {}), ws()]));
 });
 // Público do modelo: listas do TikTok lidas por uma conta conectada (países, idiomas, interesses, comportamentos, sistema)
@@ -762,7 +765,10 @@ r.on('GET', '/api/targeting/regions', async (req, res) => send(res, 200, await t
 r.on('GET', '/api/targeting/options', async (req, res) => send(res, 200, await targetingOptions(qs(req).get('advertiser_id'))));
 // Públicos personalizados e semelhantes de todas as contas, agrupados pelo nome
 r.on('GET', '/api/targeting/audiences', async (req, res) => send(res, 200, await targetingAudiences((qs(req).get('advertiser_ids') || '').split(',').filter(Boolean))));
-r.on('DELETE', '/api/templates/:id', async (req, res, p) => { await q('DELETE FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]); send(res, 200, { ok: true }); });
+r.on('DELETE', '/api/templates/:id', async (req, res, p) => {
+  // os lotes guardam a cópia do modelo: só perdem o vínculo (aparecem como "modelo excluído")
+  await q('UPDATE batches SET template_id=NULL WHERE workspace_id=$2 AND template_id=$1', [p.id, ws()]);
+  await q('DELETE FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]); send(res, 200, { ok: true }); });
 
 /* ---------------- Subida em massa ---------------- */
 r.on('POST', '/api/batches/preview', async (req, res) => send(res, 200, await planBatch(await readBody(req))));

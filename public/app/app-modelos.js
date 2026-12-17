@@ -68,9 +68,8 @@ ROUTES.modelos = async (arg) => {
       <div class="tpl-ill" aria-hidden="true"><i></i><i></i><i><b></b><s></s><u></u></i><em>${ic('plus')}</em></div>
       <h2>Crie seu primeiro modelo</h2><p class="muted">Configure uma vez. Use em quantas contas quiser.</p>
       <div class="tpl-presets">
-        <a class="opt-card on" href="#modelos/novo?tipo=web"><span class="tpl-rec">Recomendado</span><span class="tpl-ico">${ic('globe')}</span><b>Site · controle manual</b><small>Para testar criativos com orçamento por conjunto</small></a>
-        <a class="opt-card" href="#modelos/novo?tipo=web_smart"><span class="tpl-ico">${ic('sparkles')}</span><b>Site · Smart+</b><small>O TikTok otimiza e combina</small></a>
-        <a class="opt-card" href="#modelos/novo?tipo=catalog_manual"><span class="tpl-ico">${ic('catalogos')}</span><b>Catálogo</b><small>Anúncios com seus produtos</small></a>
+        <a class="opt-card on" href="#modelos/novo?tipo=catalog_ads"><span class="tpl-rec">Recomendado</span><span class="tpl-ico">${ic('catalogos')}</span><b>Anúncio de catálogo · controle manual</b><small>1 anúncio por produto, com o vídeo do produto</small></a>
+        <a class="opt-card" href="#modelos/novo?tipo=catalog_ads_smart"><span class="tpl-ico">${ic('sparkles')}</span><b>Anúncio de catálogo · Smart+</b><small>O TikTok otimiza o orçamento e a entrega</small></a>
       </div>
       <a class="btn" href="#modelos/novo">${ic('plus')}Começar do zero</a></div>`;
     return;
@@ -167,7 +166,7 @@ const TPL_AUD_TYPE = (a) => (a.lookalike ? 'Semelhante' : /file|arquivo/i.test(a
 async function editTemplate(t, { cats, nextLote }) {
   const qsKind = new URLSearchParams(location.hash.split('?')[1] || '').get('tipo');
   const c0 = structuredClone(t?.config || {});
-  const S = { name: t?.name || '', kind: t?.kind || (STATUS.kinds[qsKind] ? qsKind : 'web'), c: c0 };
+  const S = { name: t?.name || '', kind: t?.kind || ((STATUS.kindsOffered || []).includes(qsKind) ? qsKind : (STATUS.kindsOffered || [])[0] || 'catalog_ads'), c: c0 };
   const C = S.c;
   C.naming = { ...TPL_NAMING, ...(C.naming || {}) };
   C.budget = { mode: 'BUDGET_MODE_DAY', amount: 50, ...(C.budget || {}) };
@@ -212,8 +211,8 @@ async function editTemplate(t, { cats, nextLote }) {
   <section class="card" id="s-tipo">${secHead(1, 'Identificação e tipo', '', false)}
     <div class="tpl-2">${field('Nome do modelo', `<input id="name" value="${esc(S.name)}" maxlength="120">`, 'Só você vê este nome, aqui no Kardume. Ex.: o produto e o país.')}
       ${field('Produto', `<div class="tpl-prod"><input id="product" value="${esc(C.product || '')}" maxlength="80"><span class="mono" id="prodSlug"></span></div>`, 'Entra no nome das campanhas sem espaço nem acento (até 24 letras). Dá para trocar em cada lote.')}</div>
-    <div class="fld tpl-kinds-f"><label>Tipo de campanha${tip('Tudo sai pelo Smart+ do TikTok. Site: seus vídeos levam a um link. Seu vídeo + catálogo: seus vídeos com os produtos do catálogo. Anúncio de catálogo: 1 anúncio por produto da planilha, com o vídeo do produto (coluna video_link) e ligado a ele. Controle manual: você define orçamento, público, posicionamento e lance. Automático: o TikTok amplia o público e otimiza.')}</label>
-      <div class="tpl-kinds">${Object.keys(STATUS.kinds).map(kindCard).join('')}</div></div>
+    <div class="fld tpl-kinds-f"><label>Tipo de campanha${tip('Tudo sai pelo Smart+ do TikTok. Anúncio de catálogo: 1 anúncio por produto da planilha, com o vídeo do produto (coluna video_link) e ligado a ele. Controle manual: você define orçamento, público, posicionamento e lance. Automático: o TikTok amplia o público e otimiza.')}</label>
+      <div class="tpl-kinds">${[...new Set([...(STATUS.kindsOffered || Object.keys(STATUS.kinds)), ...(t ? [t.kind] : [])])].map(kindCard).join('')}</div></div>
   </section>
 
   <section class="card" id="s-nomes">${secHead(2, 'Nomes das campanhas', 'Os nomes precisam ser únicos: é por eles que o Kardume evita criar em dobro se o TikTok demorar para responder.', false)}

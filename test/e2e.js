@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
   TELEGRAM_BOT_TOKEN: '123:tg-teste', TELEGRAM_API_BASE: `http://localhost:${MOCK}/telegram`, CDN_URL: `http://localhost:${MOCK}/cdn`, CDN_PASSWORD: 'cdn-teste',
   RESEND_API_KEY: 're_teste_123', MAIL_FROM: 'Kardume <nao-responda@exemplo.com>', RESEND_API_BASE: `http://localhost:${MOCK}/resend`,
 };
@@ -411,6 +411,11 @@ try {
   const { errorKind } = await import('../src/services/bulk.js');
   assert.equal(errorKind('TikTok 0.1: conta 7 sem pixel com o nome "X"'), 'pixel');
   assert.equal(errorKind('TikTok 40100: too many requests'), 'rate');
+  {
+    const { offeredKinds } = await import('../src/tiktok/payloads.js');
+    assert.deepEqual(offeredKinds('catalog_ads,catalog_ads_smart'), ['catalog_ads', 'catalog_ads_smart'], 'padrão: só anúncio de catálogo');
+    assert.ok(offeredKinds('all').includes('web'));
+  }
   ok('rodízio na ordem marcada; modelos com contagem de uso; lotes com nº de contas; erro com causa (error_kind)');
   {
     // Antes de criar: pixel e identidade conta por conta
@@ -454,6 +459,9 @@ try {
     await assert.rejects(http('POST', `/api/batches/${b1.batch.id}/items/${d1.items[0].id}/retry`), /400/);
     await assert.rejects(http('POST', `/api/batches/${b1.batch.id}/items/${it4.id}/retry`), /400/);
     await waitBatch(b4.batch.id);
+    // Modelo já usado em lote pode ser apagado: o lote fica como "modelo excluído"
+    assert.equal((await http('DELETE', `/api/templates/${tPix.id}`)).ok, true);
+    assert.equal((await http('GET', '/api/batches')).find((b) => b.id === b4.batch.id).template_id, null);
     const { etaOf } = await import('../src/services/bulk.js');
     const t = Date.now(), at = (s) => new Date(t - s * 1000).toISOString();
     const eta = etaOf([{ state: 'done', updated_at: at(60) }, { state: 'done', updated_at: at(40) }, { state: 'error', updated_at: at(20) }, { state: 'done', updated_at: at(0) }, { state: 'pending' }, { state: 'pending' }, { state: 'working' }], t);
