@@ -503,6 +503,12 @@ try {
     assert.equal((await http('GET', `/api/batches/${b1.batch.id}`)).batch.paused_at, null);
     assert.ok((await mock()).campaigns.filter((c) => ids1.has(c.campaign_id)).every((c) => c.operation_status === 'ENABLE'));
     ok('"Pausar o lote" desliga as 50 campanhas no TikTok; "Ativar de novo" religa');
+    // Revisão conferida com o lote pausado é refeita depois de ligar
+    assert.ok((await http('GET', `/api/batches/${b1.batch.id}`)).items.some((i) => i.review?.ads?.some((a) => /DISABLE/.test(a.status))), 'antes: revisão do lote pausado');
+    await W(() => syncReview(200));
+    const r1 = (await http('GET', `/api/batches/${b1.batch.id}`)).items.flatMap((i) => i.review?.ads || []);
+    assert.ok(r1.length && r1.every((a) => a.status === 'AD_STATUS_DELIVERY_OK'), 'depois de ligar, revisão atualizada');
+    ok('revisão conferida com o lote pausado é refeita depois de ligar');
   }
 
   step('Vendas pelo webhook');

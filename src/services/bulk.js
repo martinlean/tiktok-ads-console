@@ -412,7 +412,11 @@ export async function pauseBatch(batchId) {
 export async function syncReview(limit = 30) {
   const items = await all(`SELECT i.*, b.kind FROM batch_items i JOIN batches b ON b.id=i.batch_id
     WHERE b.workspace_id = $2 AND i.state='done' AND b.created_at > now() - interval '7 days'
-      AND (i.review IS NULL OR (i.review->>'pending')::int > 0) ORDER BY i.updated_at LIMIT $1`, [limit, ws()]);
+      AND (i.review IS NULL OR (i.review->>'pending')::int > 0
+        -- lote ligado: confere de novo depois de ligar e a cada 20 min (o TikTok só revisa o que está ligado)
+        OR (b.activated_at IS NOT NULL AND b.paused_at IS NULL
+            AND ((i.review->>'at')::timestamptz < b.activated_at OR (i.review->>'at')::timestamptz < now() - interval '20 minutes')))
+    ORDER BY (i.review->>'at') NULLS FIRST, i.updated_at LIMIT $1`, [limit, ws()]);
   for (const it of items) {
     try {
       const token = await tokenForAccount(it.advertiser_id);
