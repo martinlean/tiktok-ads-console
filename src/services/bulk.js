@@ -176,9 +176,9 @@ async function carouselMusic(advertiserId, cfg, token) {
   if (musicCache.has(advertiserId)) return musicCache.get(advertiserId);
   // Só músicas da cena de carrossel servem (as da cena CREATIVE_ASSET são recusadas no carrossel)
   const tries = [
-    { music_scene: 'CAROUSEL_ADS', search_type: 'RECOMMEND', page_size: 20 },
+    // search_type aceitos: SEARCH_BY_RECOMMEND, SEARCH_BY_KEYWORD, SEARCH_BY_SOURCE, SEARCH_BY_LIKED, SEARCH_BY_HISTORY, SEARCH_BY_MUSIC_ID
+    { music_scene: 'CAROUSEL_ADS', search_type: 'SEARCH_BY_RECOMMEND', page_size: 20 },
     { music_scene: 'CAROUSEL_ADS', page_size: 20 },
-    { music_scene: 'CAROUSEL_ADS', search_type: 'SEARCH', page_size: 20 },
   ];
   let lastErr = null;
   for (const extra of tries) {
