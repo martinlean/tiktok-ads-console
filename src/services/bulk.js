@@ -174,19 +174,21 @@ async function carouselMusic(advertiserId, cfg, token) {
   const fixed = cfg.extra?.creative?.music_info?.music_id || cfg.music_id;
   if (fixed) return String(fixed);
   if (musicCache.has(advertiserId)) return musicCache.get(advertiserId);
+  // Só músicas da cena de carrossel servem (as da cena CREATIVE_ASSET são recusadas no carrossel)
   const tries = [
-    { music_scene: 'CAROUSEL_ADS', page_size: 20 },
     { music_scene: 'CAROUSEL_ADS', search_type: 'RECOMMEND', page_size: 20 },
-    { page_size: 20 },
+    { music_scene: 'CAROUSEL_ADS', page_size: 20 },
+    { music_scene: 'CAROUSEL_ADS', search_type: 'SEARCH', page_size: 20 },
   ];
   let lastErr = null;
   for (const extra of tries) {
     try {
       const data = await get('file/music/get/', { advertiser_id: advertiserId, ...extra }, { token });
       const list = data.musics || data.music_list || data.list || [];
-      const m = list.find((x) => x.music_id);
+      console.log('[musica]', JSON.stringify(extra), 'itens:', list.length, JSON.stringify(list.slice(0, 3)).slice(0, 900), 'chaves:', Object.keys(data || {}).join(','));
+      const m = list.find((x) => x.music_id && !/CUSTOM/i.test(String(x.sources || x.source || '')));
       if (m) { const idv = String(m.music_id); musicCache.set(advertiserId, idv); return idv; }
-    } catch (e) { lastErr = e; }
+    } catch (e) { lastErr = e; console.log('[musica]', JSON.stringify(extra), 'erro:', e.message); }
   }
   throw new TikTokError(0.4, `não achei música liberada para carrossel na conta ${advertiserId}${lastErr ? ` (${lastErr.message})` : ''}`);
 }
