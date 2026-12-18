@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CATALOG_WAIT_MIN: '0', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CATALOG_WAIT_MIN: '0', ALLOW_PRIVATE_URLS: '1', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
   TELEGRAM_BOT_TOKEN: '123:tg-teste', TELEGRAM_API_BASE: `http://localhost:${MOCK}/telegram`, CDN_URL: `http://localhost:${MOCK}/cdn`, CDN_PASSWORD: 'cdn-teste',
   RESEND_API_KEY: 're_teste_123', MAIL_FROM: 'Kardume <nao-responda@exemplo.com>', RESEND_API_BASE: `http://localhost:${MOCK}/resend`,
 };
@@ -390,16 +390,63 @@ try {
       assert.ok(cw && cw.minutes_left > 50 && cw.minutes_left <= 60 && /liberam às \d{2}\/\d{2},? \d{2}:\d{2} \(faltam \d+ min\)/.test(cw.message), JSON.stringify(cw));
       assert.equal(await W(() => catalogWait(catalog_id, 0)), null, 'sem espera configurada, libera');
       const back = await q(`SELECT created_at FROM catalogs WHERE catalog_id=$1`, [catalog_id]);
-      const sent = await q(`SELECT sku_id, sent_at FROM catalog_products WHERE catalog_id=$1`, [catalog_id]);
+      const sent = await q(`SELECT sku_id, sent_at, first_sent_at FROM catalog_products WHERE catalog_id=$1`, [catalog_id]);
+      assert.ok(sent.rows.some((r) => r.first_sent_at), 'envio marca a 1ª ida ao TikTok');
       await q(`UPDATE catalogs SET created_at = now() - interval '2 hours' WHERE catalog_id=$1`, [catalog_id]);
-      await q(`UPDATE catalog_products SET sent_at = now() - interval '61 minutes' WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [catalog_id]);
+      await q(`UPDATE catalog_products SET sent_at = now() - interval '61 minutes', first_sent_at = now() - interval '61 minutes' WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [catalog_id]);
       assert.equal(await W(() => catalogWait(catalog_id, 60)), null, 'depois de 1 h, libera');
       await q(`UPDATE catalog_products SET sent_at = now() - interval '10 minutes' WHERE catalog_id=$1 AND sku_id='K1'`, [catalog_id]);
-      assert.ok((await W(() => catalogWait(catalog_id, 60)))?.minutes_left >= 49, 'produto enviado de novo há 10 min: volta a esperar');
+      assert.equal(await W(() => catalogWait(catalog_id, 60)), null, 'produto só atualizado (preço, estoque) não trava lote novo');
+      await q(`UPDATE catalog_products SET first_sent_at = now() - interval '10 minutes' WHERE catalog_id=$1 AND sku_id='K1'`, [catalog_id]);
+      assert.ok((await W(() => catalogWait(catalog_id, 60)))?.minutes_left >= 49, 'produto novo enviado há 10 min: volta a esperar');
       await q(`UPDATE catalogs SET created_at=$2 WHERE catalog_id=$1`, [catalog_id, back.rows[0].created_at]);
-      for (const r of sent.rows) await q(`UPDATE catalog_products SET sent_at=$3 WHERE catalog_id=$1 AND sku_id=$2`, [catalog_id, r.sku_id, r.sent_at]);
+      for (const r of sent.rows) await q(`UPDATE catalog_products SET sent_at=$3, first_sent_at=$4 WHERE catalog_id=$1 AND sku_id=$2`, [catalog_id, r.sku_id, r.sent_at, r.first_sent_at]);
     }
     ok('catálogo novo ou com produto enviado há menos de 1 h: campanha só depois, com o horário de liberação');
+    // Feed da loja: o Kardume relê sozinho, atualiza pelo SKU, deixa fora de estoque quem saiu e manda o que mudou ao TikTok
+    {
+      const { syncStoreFeeds, updateCatalog } = await import('../src/services/catalog.js');
+      const { config: cfgIn } = await import('../src/config.js');
+      const feed = (body, status = 200) => fetch(`http://localhost:${MOCK}/__storefeed`, { method: 'POST', body: JSON.stringify({ body, status }) });
+      const row = (sku, price, av = 'in stock') => `${sku};Produto ${sku};Descrição ${sku};${price};${av};https://img.exemplo.com/${sku}.jpg;https://loja.exemplo.com/${sku};Marca`;
+      const head = 'sku_id;title;description;price;availability;image_url;landing_page_url;brand';
+      await feed([head, row('F1', '10,00'), row('F2', '20,00')].join('\n'));
+      const { catalog_id: fc } = await http('POST', '/api/catalogs', { bc_id: bc, name: 'Loja com feed', region: 'BR', currency: 'BRL' });
+      const fUrl = `http://localhost:${MOCK}/loja/redir`;
+      let c = await http('PATCH', `/api/catalogs/${fc}`, { store_feed_url: fUrl, store_feed_every_min: 15 });
+      assert.equal(c.store_feed_every_min, 15);
+      assert.equal(c.store_feed_url, fUrl);
+      assert.deepEqual({ ok: c.store_feed_status.ok, received: c.store_feed_status.received, changed: c.store_feed_status.changed, sent: c.store_feed_status.sent }, { ok: true, received: 2, changed: 2, sent: 2 }, JSON.stringify(c.store_feed_status));
+      let mp = await mock();
+      const inTk = (sku) => mp.products.find((x) => x.catalog_id === fc && x.sku_id === sku);
+      assert.ok(inTk('F1') && inTk('F2'), 'ligou o feed: 1ª leitura na hora e enviado ao TikTok');
+      // a loja muda: F1 com preço novo, F2 sai do feed, F3 entra
+      await feed([head, row('F1', '12,50'), row('F3', '30,00')].join('\n'));
+      const r2 = await http('POST', `/api/catalogs/${fc}/store-feed/read`);
+      assert.deepEqual({ changed: r2.changed, out: r2.out_of_stock, sent: r2.sent }, { changed: 3, out: 1, sent: 3 }, JSON.stringify(r2));
+      mp = await mock();
+      assert.equal(inTk('F1').price_info.price, 12.5, 'preço novo chegou ao TikTok');
+      assert.equal(inTk('F2').available, false, 'quem saiu do feed fica fora de estoque no TikTok');
+      assert.ok(inTk('F3'), 'produto novo enviado');
+      const r3 = await http('POST', `/api/catalogs/${fc}/store-feed/read`);
+      assert.deepEqual({ changed: r3.changed, sent: r3.sent }, { changed: 0, sent: 0 }, 'nada mudou: nada é enviado');
+      // worker: só lê quando passa o intervalo
+      assert.equal((await W(() => syncStoreFeeds())).filter((x) => x.catalog_id === fc).length, 0, 'dentro do intervalo não relê');
+      await q(`UPDATE catalogs SET store_feed_read_at = now() - interval '16 minutes' WHERE catalog_id=$1`, [fc]);
+      await feed('', 500);
+      const f1 = (await W(() => syncStoreFeeds())).find((x) => x.catalog_id === fc);
+      assert.ok(f1 && f1.ok === false && f1.newly_failed && /500/.test(f1.error), JSON.stringify(f1));
+      assert.equal((await http('POST', `/api/catalogs/${fc}/store-feed/read`)).newly_failed, false, 'avisa só na 1ª falha');
+      assert.equal((await http('GET', `/api/catalogs/${fc}/products?limit=10`)).total, 3, 'falha na leitura não apaga produtos');
+      // link interno é recusado (o servidor busca sozinho)
+      cfgIn.allowPrivateUrls = false;
+      await assert.rejects(W(() => updateCatalog(fc, { store_feed_url: 'http://127.0.0.1:9/feed.csv' })), /endereço interno/);
+      cfgIn.allowPrivateUrls = true;
+      c = await http('PATCH', `/api/catalogs/${fc}`, { store_feed_url: '' });
+      assert.equal(c.store_feed_url, null, 'desliga o feed da loja');
+      await http('DELETE', `/api/catalogs/${fc}`);
+    }
+    ok('feed da loja: relê no intervalo, atualiza pelo SKU, quem sai fica fora de estoque e o que mudou vai sozinho ao TikTok');
     // Foto da identidade: sobe a foto em cada conta, cria a identidade com nome + foto e reaproveita no lote seguinte
     {
       const photo = 'https://img.exemplo.com/avatar-loja.jpg';

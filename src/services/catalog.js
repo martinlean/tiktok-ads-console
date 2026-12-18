@@ -12,6 +12,8 @@ import { config } from '../config.js';
 import { normalizeProduct, parseProductsFile, productsCsv, toTikTokProduct } from './products.js';
 import { withCatalogDefaults, resolveCategory } from './google-categories.js';
 import { ws } from '../tenant.js';
+import { lookup } from 'node:dns/promises';
+import net from 'node:net';
 import { checkLimit } from './plans.js';
 
 export { parseCsv } from './products.js';
@@ -102,6 +104,7 @@ export async function updateCatalog(id, b) {
   const google = b.google_category === undefined ? c.google_category : (resolveCategory(b.google_category) || null);
   await q('UPDATE catalogs SET name=$2, region=$3, currency=$4, google_category=$5, updated_at=now() WHERE catalog_id=$1',
     [id, String(b.name || c.name).trim(), String(b.region || c.region || 'BR').toUpperCase(), String(b.currency || c.currency || 'BRL').toUpperCase(), google]);
+  if (b.store_feed_url !== undefined || b.store_feed_every_min !== undefined) await setStoreFeed(c, b);
   if (google !== (c.google_category || null)) {
     // produtos que herdam a categoria mudaram: entram de novo em "Enviar o que mudou"
     const r = await q(`UPDATE catalog_products SET sent_at=NULL WHERE catalog_id=$1 AND sent_at IS NOT NULL AND COALESCE(data->>'google_product_category','')=''`, [id]);
@@ -135,7 +138,7 @@ export async function compareSkus(catalogId, skus) {
   return { current: r.total, update: r.kept, remove: r.total - r.kept, add: list.length - r.kept };
 }
 
-export async function importProducts(catalogId, { csv, text, products, mode = 'upsert', filename = '', dry_run = false } = {}) {
+export async function importProducts(catalogId, { csv, text, products, mode = 'upsert', filename = '', dry_run = false, quiet = false } = {}) {
   const cat = await getCatalog(catalogId);
   const currency = cat.currency || 'BRL';
   const rows = products || parseProductsFile(text ?? csv ?? '', filename);
@@ -184,15 +187,26 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
   report.ignored_columns = [...ignoredCols];
   report.duplicates = [...new Set(report.duplicates)];
   await q('UPDATE catalogs SET updated_at=now() WHERE catalog_id=$1', [catalogId]);
+  if (quiet) return Object.defineProperty(report, 'skus', { value: keep.map((r) => r.product.sku_id) }); // leitura do feed da loja: o resumo é dela
   await logEvent(report.invalid ? 'warn' : 'info', 'catalogo', `${cat.name}: ${report.saved} produto(s) importados (${report.valid} válidos, ${report.invalid} com erro)`, 'catalogo.importado',
     { catalog_id: catalogId, catalog: cat.name, saved: report.saved, valid: report.valid, invalid: report.invalid, mode });
   return report;
 }
 
-// Busca a planilha/feed num link (Google Planilhas publicado como CSV, feed XML da loja, etc.)
-export async function importFromUrl(catalogId, { url, mode = 'upsert', dry_run = false }) {
+// O servidor busca o link sozinho: só endereço público (nada de localhost ou rede interna)
+const PRIVATE = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^0\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, /^::1$/, /^::$/, /^f[cd]/i, /^fe[89ab]/i, /^::ffff:/i];
+async function assertPublic(u) {
+  if (config.allowPrivateUrls) return;
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  let addrs;
+  try { addrs = net.isIP(host) ? [host] : (await lookup(host, { all: true })).map((a) => a.address); } catch { addrs = []; }
+  if (!addrs.length) throw Object.assign(new Error(`não encontramos o endereço ${host}`), { status: 400 });
+  if (addrs.some((a) => PRIVATE.some((re) => re.test(a)))) throw Object.assign(new Error('esse link aponta para um endereço interno: use o link público do feed'), { status: 400 });
+}
+
+function parseUrl(url) {
   let u;
-  try { u = new URL(url); } catch { throw Object.assign(new Error('link inválido'), { status: 400 }); }
+  try { u = new URL(String(url || '').trim()); } catch { throw Object.assign(new Error('link inválido'), { status: 400 }); }
   if (!/^https?:$/.test(u.protocol)) throw Object.assign(new Error('use um link http(s)'), { status: 400 });
   // Google Planilhas: link de edição vira exportação CSV
   const gs = u.href.match(/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/);
@@ -200,12 +214,96 @@ export async function importFromUrl(catalogId, { url, mode = 'upsert', dry_run =
     const gid = u.searchParams.get('gid') || (u.hash.match(/gid=(\d+)/) || [])[1] || '0';
     u = new URL(`https://docs.google.com/spreadsheets/d/${gs[1]}/export?format=csv&gid=${gid}`);
   }
-  const res = await fetch(u, { signal: AbortSignal.timeout(45000), redirect: 'follow' });
+  return u;
+}
+
+// Busca a planilha/feed num link (Google Planilhas publicado como CSV, feed XML da loja, etc.)
+async function readUrl(url) {
+  let u = parseUrl(url);
+  let res;
+  for (let hop = 0; ; hop++) {
+    await assertPublic(u);
+    res = await fetch(u, { signal: AbortSignal.timeout(45000), redirect: 'manual', headers: { 'user-agent': 'Kardume-Feed/1.0' } });
+    const loc = res.status >= 300 && res.status < 400 && res.headers.get('location');
+    if (!loc) break;
+    if (hop >= 5) throw Object.assign(new Error('o link redireciona vezes demais'), { status: 400 });
+    u = new URL(loc, u);
+    if (!/^https?:$/.test(u.protocol)) throw Object.assign(new Error('o link redireciona para um endereço que não é http(s)'), { status: 400 });
+  }
   if (!res.ok) throw Object.assign(new Error(`o link respondeu ${res.status}`), { status: 400 });
+  if (Number(res.headers.get('content-length')) > 40 * 1024 * 1024) throw Object.assign(new Error('arquivo grande demais (máx. 40 MB)'), { status: 400 });
   const text = await res.text();
   if (text.length > 40 * 1024 * 1024) throw Object.assign(new Error('arquivo grande demais (máx. 40 MB)'), { status: 400 });
   if (/^\s*<!doctype html|^\s*<html/i.test(text)) throw Object.assign(new Error('o link abriu uma página, não uma planilha (no Google Planilhas use Arquivo → Compartilhar → Publicar na Web → CSV, ou deixe o link aberto para leitura)'), { status: 400 });
-  return importProducts(catalogId, { text, mode, filename: u.pathname, dry_run });
+  return { text, filename: u.pathname };
+}
+
+export async function importFromUrl(catalogId, { url, mode = 'upsert', dry_run = false }) {
+  const { text, filename } = await readUrl(url);
+  return importProducts(catalogId, { text, mode, filename, dry_run });
+}
+
+/* ---------------- Feed da loja: o Kardume relê sozinho e manda o que mudou ---------------- */
+
+export const STORE_FEED_EVERY = [15, 60, 360, 1440]; // minutos
+
+async function setStoreFeed(cat, b) {
+  const every = STORE_FEED_EVERY.includes(Number(b.store_feed_every_min)) ? Number(b.store_feed_every_min) : (cat.store_feed_every_min || 60);
+  const raw = b.store_feed_url === undefined ? cat.store_feed_url : String(b.store_feed_url || '').trim();
+  if (!raw) {
+    await q('UPDATE catalogs SET store_feed_url=NULL, store_feed_status=NULL, store_feed_read_at=NULL, store_feed_every_min=$2 WHERE catalog_id=$1', [cat.catalog_id, every]);
+    if (cat.store_feed_url) await logEvent('info', 'catalogo', `${cat.name}: feed da loja desligado`, 'catalogo.feed_loja', { catalog_id: cat.catalog_id, catalog: cat.name, on: false });
+    return;
+  }
+  const u = parseUrl(raw);
+  await assertPublic(u);
+  const changed = u.href !== cat.store_feed_url;
+  await q(`UPDATE catalogs SET store_feed_url=$2, store_feed_every_min=$3 ${changed ? ', store_feed_read_at=NULL, store_feed_status=NULL' : ''} WHERE catalog_id=$1`, [cat.catalog_id, u.href, every]);
+  if (changed) {
+    await logEvent('info', 'catalogo', `${cat.name}: feed da loja ligado (relê a cada ${every} min)`, 'catalogo.feed_loja', { catalog_id: cat.catalog_id, catalog: cat.name, on: true, every_min: every });
+    await readStoreFeed(cat.catalog_id); // primeira leitura na hora: o resultado aparece na tela
+  }
+}
+
+/**
+ * Lê o feed da loja: atualiza os produtos pelo SKU, deixa "fora de estoque" quem sumiu do feed (o anúncio dele
+ * para de entregar) e, se o catálogo já está no TikTok, manda só o que mudou. Não lança erro: grava o resultado.
+ */
+export async function readStoreFeed(catalogId) {
+  const cat = await getCatalog(catalogId);
+  if (!cat.store_feed_url) throw Object.assign(new Error('cadastre o link do feed da loja'), { status: 400 });
+  const prev = cat.store_feed_status;
+  let st;
+  try {
+    const { text, filename } = await readUrl(cat.store_feed_url);
+    const rep = await importProducts(catalogId, { text, filename, mode: 'upsert', quiet: true });
+    const gone = await q(`UPDATE catalog_products SET data = jsonb_set(data, '{availability}', '"out of stock"'), updated_at=now(), sent_at=NULL
+      WHERE catalog_id=$1 AND NOT (sku_id = ANY($2)) AND COALESCE(data->>'availability','') <> 'out of stock'`, [catalogId, rep.skus]);
+    const pending = (await one('SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND valid AND sent_at IS NULL', [catalogId])).n;
+    st = { ok: true, at: new Date().toISOString(), received: rep.received, valid: rep.valid, invalid: rep.invalid, changed: pending, out_of_stock: gone.rowCount, sent: 0 };
+    if (pending && cat.source === 'tiktok' && cat.bc_id) {
+      try { st.sent = (await pushCatalog(catalogId)).sent; } catch (e) { st.push_error = e.message; }
+    }
+    if (st.changed || st.out_of_stock || st.push_error) {
+      await logEvent(st.push_error ? 'warn' : 'info', 'catalogo', `${cat.name}: feed da loja lido · ${st.changed} produto(s) mudaram${st.out_of_stock ? ` · ${st.out_of_stock} saíram do feed (fora de estoque)` : ''}${st.sent ? ` · ${st.sent} enviados ao TikTok` : ''}${st.push_error ? ` · envio ao TikTok falhou: ${st.push_error}` : ''}`,
+        'catalogo.feed_loja_lido', { catalog_id: catalogId, catalog: cat.name, changed: st.changed, out_of_stock: st.out_of_stock, sent: st.sent, push_error: st.push_error || null });
+    }
+  } catch (e) {
+    st = { ok: false, at: new Date().toISOString(), error: e.message };
+    if (prev?.ok !== false) await logEvent('warn', 'catalogo', `${cat.name}: não conseguimos ler o feed da loja (${e.message})`, 'catalogo.feed_loja_falhou', { catalog_id: catalogId, catalog: cat.name, error: e.message });
+  }
+  await q('UPDATE catalogs SET store_feed_read_at=now(), store_feed_status=$2 WHERE catalog_id=$1', [catalogId, JSON.stringify(st)]);
+  return { ...st, name: cat.name, catalog_id: catalogId, newly_failed: !st.ok && prev?.ok !== false };
+}
+
+// Worker: lê os feeds de loja vencidos (até 10 por rodada)
+export async function syncStoreFeeds() {
+  const due = await all(`SELECT catalog_id FROM catalogs WHERE workspace_id=$1 AND store_feed_url IS NOT NULL
+      AND (store_feed_read_at IS NULL OR store_feed_read_at <= now() - make_interval(mins => store_feed_every_min) + interval '1 minute')
+    ORDER BY store_feed_read_at NULLS FIRST LIMIT 10`, [ws()]);
+  const out = [];
+  for (const c of due) out.push(await readStoreFeed(c.catalog_id));
+  return out;
 }
 
 export async function listProducts(catalogId, { status, review, search, skus, limit = 200, offset = 0 } = {}) {
@@ -291,7 +389,7 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
   for (const part of chunk(rows, 500)) {
     const r = await post('catalog/product/upload/', { bc_id: cat.bc_id, catalog_id: catalogId, products: part.map((x) => toTikTokProduct(withCatalogDefaults(x.data, cat), cat.currency || 'BRL')) }, { token });
     logs.push(r.feed_log_id || null);
-    await q('UPDATE catalog_products SET sent_at=now() WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, part.map((x) => x.sku_id)]);
+    await q('UPDATE catalog_products SET sent_at=now(), first_sent_at=COALESCE(first_sent_at, now()) WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, part.map((x) => x.sku_id)]);
     sent += part.length;
   }
   await logEvent('info', 'catalogo', `${sent} produto(s) enviados ao catálogo ${cat.name} no TikTok`, 'catalogo.enviado', { catalog_id: cat.catalog_id, catalog: cat.name, sent });

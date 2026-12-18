@@ -10,7 +10,7 @@ import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { checkAlerts } from './src/services/alerts.js';
 import { checkLifecycle, checkActivity, catalogoAnalisado } from './src/services/emails.js';
-import { autoReview } from './src/services/catalog.js';
+import { autoReview, syncStoreFeeds } from './src/services/catalog.js';
 import { notify as telegram } from './src/services/telegram.js';
 import { ws } from './src/tenant.js';
 import { sleep } from './src/util.js';
@@ -79,6 +79,12 @@ const timers = [
       await telegram(`Catálogo "${c.name}": ${c.skus.length} produto(s) saíram do ar no TikTok (${c.skus.slice(0, 5).join(', ')}${c.skus.length > 5 ? '…' : ''}). Os próximos lotes deixam esses produtos de fora.`);
     }
     return r.checked;
+  })),
+  // feed da loja: relê no intervalo escolhido e manda o que mudou ao TikTok; avisa quando a leitura começa a falhar
+  every(5 * 60e3, 'feed-loja', perWorkspace('feed-loja', async () => {
+    const r = await syncStoreFeeds();
+    for (const c of r.filter((x) => x.newly_failed)) await telegram(`Catálogo "${c.name}": não conseguimos ler o feed da loja (${c.error}). Os produtos ficam como estavam até a próxima leitura dar certo.`);
+    return r.length;
   })),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
   every(30 * 60e3, 'emails', () => checkLifecycle()), // avisos de teste/plano acabando (uma vez por ciclo)

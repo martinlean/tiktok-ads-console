@@ -261,6 +261,15 @@ button.ct-chip { cursor:pointer; } button.ct-chip:hover { border-color:var(--lin
 .ct-pop button:hover, .ct-pop button:focus-visible { background:var(--hover); color:var(--text); }
 .ct-pop button.danger { color:var(--err); }
 /* importar */
+.ct-sfeed { margin-bottom:16px; display:flex; flex-direction:column; gap:12px; }
+.ct-sfh { display:flex; align-items:flex-start; gap:12px; }
+.ct-sfh > div { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.ct-sfh small { color:var(--muted); font-size:12.5px; }
+.ct-sfrow { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:16px; align-items:end; }
+.ct-sfrow .fld { margin:0; }
+.ct-sfst { display:flex; flex-direction:column; gap:4px; }
+.ct-sfst .i { vertical-align:-2px; margin-right:4px; }
+@media (max-width:720px) { .ct-sfrow { grid-template-columns:1fr; } }
 .ct-imp { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:16px; align-items:start; }
 .ct-drop { display:flex; flex-direction:column; align-items:center; gap:6px; padding:28px; border:1.5px dashed var(--line2); border-radius:var(--r-lg); cursor:pointer; text-align:center; color:var(--muted); transition:border-color .16s,background .16s; }
 .ct-drop:hover, .ct-drop.over, .ct-drop:focus-visible { border-color:var(--accent-line); background:var(--accent-soft); }

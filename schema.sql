@@ -128,6 +128,11 @@ ALTER TABLE catalogs ALTER COLUMN bc_id DROP NOT NULL;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'tiktok';
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS feed_token text UNIQUE;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+-- feed da loja (o Kardume relê e manda o que mudou ao TikTok)
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_url text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_every_min int NOT NULL DEFAULT 60;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_read_at timestamptz;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_status jsonb;
 CREATE TABLE IF NOT EXISTS catalog_products (
   catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE,
   sku_id text NOT NULL,
@@ -142,6 +147,7 @@ CREATE TABLE IF NOT EXISTS catalog_products (
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS issues jsonb;
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS valid boolean NOT NULL DEFAULT true;
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS first_sent_at timestamptz;
 -- aprovação no TikTok (o console também cria sozinho: ensureReviewColumns)
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_info jsonb;
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS review_checked_at timestamptz;

@@ -48,14 +48,14 @@ export function errorKind(msg) {
 const brClock = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 export async function catalogWait(catalogId, minutes = config.catalogWaitMin) {
   if (!catalogId || !minutes) return null;
-  const r = await one(`SELECT greatest(c.created_at, max(p.sent_at)) AS at FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id
+  const r = await one(`SELECT greatest(c.created_at, max(p.first_sent_at)) AS at FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id
     WHERE c.catalog_id = $1 AND c.workspace_id = $2 GROUP BY c.created_at`, [String(catalogId), ws()]);
   if (!r?.at) return null;
   const until = new Date(new Date(r.at).getTime() + minutes * 60000);
   const left = Math.ceil((until.getTime() - Date.now()) / 60000);
   if (left <= 0) return null;
   return { since: new Date(r.at).toISOString(), until: until.toISOString(), minutes_left: left, wait_min: minutes,
-    message: `Catálogo novo ou com produtos enviados há pouco: para evitar bloqueio, campanhas para ele liberam às ${brClock(until)} (faltam ${left} min).` };
+    message: `Catálogo novo ou com produtos novos enviados há pouco: para evitar bloqueio, campanhas para ele liberam às ${brClock(until)} (faltam ${left} min).` };
 }
 
 export async function planBatch(input) {

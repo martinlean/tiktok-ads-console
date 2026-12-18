@@ -353,7 +353,18 @@ async function catalogPage(id) {
 
   /* ---- Importar ---- */
   const lastRep = ROUTES.catalogos.lastReport?.id === id ? ROUTES.catalogos.lastReport : null;
-  const importTab = () => `<div class="ct-imp"><section class="ct-box"><h2>Importar produtos${tip('Colunas do TikTok (sku_id, title, price, image_link…) ou em português (código, nome, preço, imagem…). Preço pode vir como 199,90 · R$ 1.299,90 · 199.90 BRL.')}</h2>
+  /* ---- Feed da loja: o Kardume relê sozinho ---- */
+  const sf = cat.store_feed_status, sfOn = !!cat.store_feed_url;
+  const sfEvery = [[15, '15 min'], [60, '1 hora'], [360, '6 horas'], [1440, '1 dia']];
+  const sfState = () => !sfOn ? '' : !sf ? `<span class="small faint">${ic('clock')}Primeira leitura em instantes.</span>`
+    : sf.ok ? `<span class="small"><span class="ok-t">${ic('check')}Lido ${ctAgo(sf.at)}</span> · ${num(sf.received)} no feed · ${sf.changed ? `${ctPlural(sf.changed, 'mudou', 'mudaram')}` : 'nada mudou'}${sf.out_of_stock ? ` · ${num(sf.out_of_stock)} fora de estoque` : ''}${sf.sent ? ` · <b>${num(sf.sent)} enviados ao TikTok</b>` : ''}${sf.invalid ? ` · <span class="warn-t">${num(sf.invalid)} com erro</span>` : ''}</span>${sf.push_error ? `<span class="small err-t">${ic('alert')}O envio ao TikTok falhou: ${esc(sf.push_error)}</span>` : ''}`
+    : `<span class="small err-t">${ic('alert')}Não conseguimos ler ${ctAgo(sf.at)}: ${esc(sf.error)}. Os produtos ficam como estavam.</span>`;
+  const storeFeedBox = () => `<section class="ct-box ct-sfeed"><div class="ct-sfh"><span class="ct-pi">${ic('refresh')}</span><div><b>Feed da loja · automático</b><small>O Kardume relê o link sozinho${local ? '' : ' e manda o que mudou ao TikTok'}. Quem sair do feed fica fora de estoque.</small></div>${sfOn ? pill('ok', 'ligado') : pill('', 'desligado')}</div>
+      <div class="ct-sfrow">${field('Link do feed da loja', `<input id="sfUrl" type="url" autocomplete="off" placeholder="https://sualoja.com/feed.xml" value="${esc(cat.store_feed_url || '')}">`, 'Feed XML do Google Shopping (Shopify, Nuvemshop, Yampi, WooCommerce), CSV ou Google Planilhas aberto para leitura.')}
+        ${field('Reler a cada', seg('sfEvery', sfEvery, cat.store_feed_every_min || 60))}</div>
+      <div class="ct-sfst">${sfState()}</div>
+      <div class="row"><button class="btn primary" id="sfSave">${ic('check')}${sfOn ? 'Salvar' : 'Ligar'}</button>${sfOn ? `<button class="btn" id="sfRead">${ic('refresh')}Ler agora</button><button class="btn ghost" id="sfOff">Desligar</button>` : ''}</div></section>`;
+  const importTab = () => `${storeFeedBox()}<div class="ct-imp"><section class="ct-box"><h2>Importar produtos${tip('Colunas do TikTok (sku_id, title, price, image_link…) ou em português (código, nome, preço, imagem…). Preço pode vir como 199,90 · R$ 1.299,90 · 199.90 BRL.')}</h2>
       <label class="ct-drop" id="drop" tabindex="0">${ic('upload', 'xl')}<b>Solte o arquivo aqui ou clique para escolher</b><span class="small faint">CSV, TSV, XML do Google Shopping ou JSON</span>
         <input type="file" id="pfile" accept=".csv,.tsv,.txt,.xml,.json,text/csv,text/xml" hidden></label>
       <div class="ct-file" id="fcard" hidden></div>
@@ -501,6 +512,27 @@ async function catalogPage(id) {
 
   /* ---- Importar ---- */
   if (st.tab === 'importar') {
+    $('#sfSave').onclick = async (e) => {
+      const btn = e.currentTarget, url = $('#sfUrl').value.trim();
+      if (url && url !== cat.store_feed_url && cat.products && !(await confirmBox('Ligar o feed da loja neste catálogo?', `O feed passa a mandar no catálogo: os produtos de hoje (${num(cat.products)}) que não estiverem no feed ficam <b>fora de estoque</b> e o anúncio deles para de entregar.`, 'Ligar o feed'))) return;
+      run(btn, async () => {
+      if (!url) throw new Error('cole o link do feed da loja');
+      const r = await api('PATCH', `/api/catalogs/${enc}`, { store_feed_url: url, store_feed_every_min: Number(segValue($('#sfEvery'))) });
+      const s = r.store_feed_status;
+      toast(s && !s.ok ? `Salvo, mas a leitura falhou: ${s.error}` : s ? `Feed lido: ${num(s.received)} produtos${s.sent ? `, ${num(s.sent)} enviados ao TikTok` : ''}` : 'Salvo', 6000);
+      again();
+      });
+    };
+    $('#sfRead') && ($('#sfRead').onclick = (e) => run(e.currentTarget, async () => {
+      const s = await api('POST', `/api/catalogs/${enc}/store-feed/read`);
+      toast(!s.ok ? `A leitura falhou: ${s.error}` : s.changed ? `${ctPlural(s.changed, 'produto mudou', 'produtos mudaram')}${s.sent ? `, ${num(s.sent)} enviados ao TikTok` : ''}` : 'Nada mudou no feed', 6000);
+      again();
+    }));
+    $('#sfOff') && ($('#sfOff').onclick = async (e) => {
+      const b = e.currentTarget;
+      if (!(await confirmBox('Desligar o feed da loja?', 'O Kardume para de reler o link. Os produtos ficam como estão.', 'Desligar'))) return;
+      run(b, async () => { await api('PATCH', `/api/catalogs/${enc}`, { store_feed_url: '' }); toast('Feed da loja desligado'); again(); });
+    });
     const drop = $('#drop'), file = $('#pfile');
     let mode = 'upsert', lines = 0;
     const mapCols = async (headers) => {

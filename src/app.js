@@ -18,7 +18,7 @@ import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './service
 import { planBatch, createBatch, activateBatch, pauseBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
 import {
   syncCatalogs, createCatalog, listCatalogs, getCatalog, updateCatalog, deleteCatalog, rotateFeedToken, importProducts, importFromUrl, listProducts,
-  upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, createFeed, createProductSet, syncProductReview,
+  upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, createFeed, readStoreFeed, createProductSet, syncProductReview,
   renameProductSet, deleteProductSet, compareSkus,
 } from './services/catalog.js';
 import { catalogIssues } from './services/catalog-issues.js';
@@ -894,6 +894,7 @@ r.on('GET', '/api/catalogs/:id/export.csv', async (req, res, p) => {
   csvFile(res, `catalogo-${catalog.name}.csv`, csv);
 });
 r.on('POST', '/api/catalogs/:id/push', async (req, res, p) => send(res, 200, await pushCatalog(p.id, await readBody(req))));
+r.on('POST', '/api/catalogs/:id/store-feed/read', async (req, res, p) => send(res, 200, await readStoreFeed(p.id)));
 r.on('POST', '/api/catalogs/:id/review', async (req, res, p) => send(res, 200, await syncProductReview(p.id)));
 r.on('POST', '/api/catalogs/:id/feed', async (req, res, p) => send(res, 200, await createFeed(p.id, await readBody(req))));
 r.on('POST', '/api/catalogs/:id/sets', async (req, res, p) => send(res, 200, { product_set_id: await createProductSet(p.id, await readBody(req)) }));

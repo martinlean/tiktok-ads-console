@@ -10,6 +10,7 @@ export const config = {
   // Tipos de modelo oferecidos para criar (o Kardume sobe só anúncio de catálogo). 'all' = todos (testes)
   kindsOffered: env('KINDS_OFFERED', 'catalog_ads,catalog_ads_smart'),
   // minutos de espera depois de o catálogo ser criado ou de os produtos irem ao TikTok, antes de subir campanha para ele
+  allowPrivateUrls: env('ALLOW_PRIVATE_URLS', '') === '1', // só nos testes: deixa buscar link em localhost
   catalogWaitMin: Math.max(0, Number(env('CATALOG_WAIT_MIN', '60')) || 0),
   mcpToken: env('MCP_TOKEN'), // chave do conector do Claude (URL /mcp/<token>); vazio = MCP desligado
   tiktok: {

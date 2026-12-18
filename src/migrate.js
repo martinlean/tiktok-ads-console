@@ -235,6 +235,17 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ad_backfill_tries int NOT NULL DEF
   PRIMARY KEY (advertiser_id, display_name, image_url)
 );`,
   },
+  {
+    // feed da loja: o Kardume relê o link sozinho e manda o que mudou ao TikTok.
+    // first_sent_at: quando o produto foi ao TikTok pela 1ª vez (a espera de 1 h conta daqui, não de cada atualização)
+    v: 13,
+    sql: `ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_url text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_every_min int NOT NULL DEFAULT 60;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_read_at timestamptz;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_status jsonb;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS first_sent_at timestamptz;
+UPDATE catalog_products SET first_sent_at = sent_at WHERE first_sent_at IS NULL AND sent_at IS NOT NULL;`,
+  },
 ];
 
 let done = null;

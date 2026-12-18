@@ -391,6 +391,7 @@ async function hubpay(req, res, u) {
   return out(404, { error: 'rota' });
 }
 
+let STORE_FEED = {};
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${port}`);
   // Página de autorização simulada: aprova na hora e volta ao redirect_uri
@@ -420,6 +421,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ blobs: Array.from({ length: 95 }, (_, i) => ({ url: `https://cdn.exemplo.com/videos/cdn-${String(i + 1).padStart(3, '0')}.mp4`, pathname: `videos/cdn-${String(i + 1).padStart(3, '0')}.mp4`, size: 1000000 + i })) }));
   }
+  // Feed de uma loja (o Kardume relê): o teste troca o conteúdo com POST /__storefeed {status, body}
+  if (u.pathname === '/__storefeed' && req.method === 'POST') {
+    let raw = ''; for await (const ch of req) raw += ch;
+    STORE_FEED = JSON.parse(raw || '{}'); res.writeHead(200); return res.end('ok');
+  }
+  if (u.pathname === '/loja/feed.csv') { STORE_FEED.reads = (STORE_FEED.reads || 0) + 1; res.writeHead(STORE_FEED.status || 200, { 'Content-Type': 'text/csv' }); return res.end(STORE_FEED.body || ''); }
+  if (u.pathname === '/loja/redir') { res.writeHead(302, { Location: '/loja/feed.csv' }); return res.end(); }
   if (u.pathname === '/__mails') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(MAILS)); }
   // HubPay simulada (API v1 de cobranças)
   if (u.pathname.startsWith('/hubpay/') || u.pathname.startsWith('/__hubpay/')) return hubpay(req, res, u);
