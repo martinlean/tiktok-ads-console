@@ -96,7 +96,7 @@ export const TOOLS = [
     input: S.obj(), call: () => ['GET', '/api/templates'] },
   { name: 'salvar_modelo', title: 'Criar ou editar modelo', annotations: WRITE,
     description: `Cria (sem id) ou substitui (com id) um modelo de campanha. Para editar, leia antes com listar_modelos e mande o config completo.\n${TEMPLATE_CONFIG_HELP}`,
-    input: S.obj({ id: S.int('ID para editar (vazio = novo)'), name: S.str('nome do modelo'), kind: S.str('tipo: sempre catalog_ads (anúncio de catálogo)', { enum: ['catalog_ads'] }), config: S.obj({}, [], 'veja a descrição') }, ['name', 'kind', 'config']),
+    input: S.obj({ id: S.int('ID para editar (vazio = novo)'), name: S.str('nome do modelo'), kind: S.str('tipo: catalog_ads (controle manual: você define público, posicionamento e lance) ou catalog_ads_smart (Smart+ automático: o TikTok amplia o público e otimiza)', { enum: ['catalog_ads', 'catalog_ads_smart'] }), config: S.obj({}, [], 'veja a descrição') }, ['name', 'kind', 'config']),
     call: (a) => (a.id ? ['PUT', `/api/templates/${a.id}`, { name: a.name, kind: a.kind, config: a.config }] : ['POST', '/api/templates', { name: a.name, kind: a.kind, config: a.config }]) },
   { name: 'remover_modelo', title: 'Remover modelo', annotations: DESTR,
     description: 'Apaga um modelo de campanha (lotes já criados com ele não mudam).', input: S.obj({ id: S.int('ID do modelo') }, ['id']), call: (a) => ['DELETE', `/api/templates/${a.id}`] },

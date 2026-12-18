@@ -8,7 +8,7 @@ export const config = {
   sessionSecret: env('SESSION_SECRET'),
   tokenKey: env('TOKEN_KEY'), // 32 bytes em base64 (AES-256-GCM)
   // Tipos de modelo oferecidos para criar (o Kardume sobe só anúncio de catálogo). 'all' = todos (testes)
-  kindsOffered: env('KINDS_OFFERED', 'catalog_ads'),
+  kindsOffered: env('KINDS_OFFERED', 'catalog_ads,catalog_ads_smart'),
   mcpToken: env('MCP_TOKEN'), // chave do conector do Claude (URL /mcp/<token>); vazio = MCP desligado
   tiktok: {
     appId: env('TIKTOK_APP_ID'),
