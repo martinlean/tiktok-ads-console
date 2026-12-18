@@ -226,7 +226,9 @@ async function editTemplate(t, { cats, nextLote }) {
   </section>
 
   <section class="card" id="s-anuncio">${secHead(5, 'Anúncio', '', false)}
-      <div class="fld tpl-one"><label>Nome que aparece no anúncio${tip('Usa a identidade com esse nome em cada conta; se não existir, o Kardume cria.')}</label><div class="tpl-ident"><span class="avatar sm" id="idAv"></span><input id="idname" value="${esc(C.identity.display_name || '')}" maxlength="40" aria-label="Nome que aparece no anúncio"></div></div>
+      <div class="fld tpl-one"><label>Nome e foto que aparecem no anúncio${tip('Sem foto: usa a identidade com esse nome em cada conta (ou cria). Com foto: o Kardume envia a foto para cada conta e cria a identidade com nome e foto; nos lotes seguintes, reaproveita.')}</label><div class="tpl-ident"><span class="avatar sm" id="idAv"></span><input id="idname" value="${esc(C.identity.display_name || '')}" maxlength="40" aria-label="Nome que aparece no anúncio"></div>
+        <div class="row tpl-idph"><button type="button" class="btn sm" id="idUp">${ic('upload')}Enviar foto</button><button type="button" class="btn sm ghost" id="idLib">${ic('image')}Da minha mídia</button><button type="button" class="btn sm ghost danger" id="idRm"${C.identity.image_url ? '' : ' hidden'}>Tirar a foto</button><input type="file" id="idFile" hidden accept="image/jpeg,image/png,image/webp"></div>
+        <small class="faint tpl-idmsg" id="idMsg">Foto quadrada, de preferência o logo. Se não for quadrada, cortamos no centro.</small></div>
     <div class="fld"><label>Textos do anúncio${tip('No controle manual cada anúncio usa um texto, em rodízio. No Smart+ automático o TikTok combina todos com os vídeos.')}<span class="opt tpl-lim">até 100 caracteres cada</span></label><div id="texts" class="tpl-texts"></div>
       <button type="button" class="tpl-addtxt" id="addTxt">${ic('plus')}Adicionar texto</button></div>
   </section>
@@ -507,7 +509,10 @@ async function editTemplate(t, { cats, nextLote }) {
     $('[data-sec="cat"]').hidden = !k.catalog; x('s-cat').hidden = !k.catalog;
     // prévia do anúncio
     const nm = cfg.identity.display_name || S.name || 'Sua marca';
-    x('phName').textContent = nm; x('idAv').textContent = (cfg.identity.display_name || S.name || 'K').trim().charAt(0).toUpperCase();
+    x('phName').textContent = nm;
+    const av = x('idAv');
+    if (C.identity.image_url) av.innerHTML = `<img src="${esc(C.identity.image_url)}" alt="">`; else av.textContent = (cfg.identity.display_name || S.name || 'K').trim().charAt(0).toUpperCase();
+    x('idRm').hidden = !C.identity.image_url;
     x('phText').textContent = cfg.ad.texts[0] || 'O texto do anúncio aparece aqui.';
     x('phCta').textContent = TPL_CTAS.find(([q]) => q === C.ad.call_to_action)?.[1] || 'Comprar agora';
     x('urlOk').innerHTML = validUrl(cfg.ad.landing_page_url) ? `<span class="tpl-urlok">${ic('tick')}</span>` : '';
@@ -586,8 +591,25 @@ async function editTemplate(t, { cats, nextLote }) {
     }
     refresh();
   });
-  root.addEventListener('click', (e) => {
+  // Foto da identidade: enviar do computador (cortada em quadrado) ou escolher da Mídia
+  const idMsg = (t, bad) => { x('idMsg').textContent = t; x('idMsg').classList.toggle('err-t', !!bad); };
+  x('idFile').onchange = async () => {
+    const f = x('idFile').files[0]; x('idFile').value = ''; if (!f) return;
+    try {
+      const sq = await squareAvatar(f);
+      const m = await uploadMedia(sq, (t, pc) => idMsg(`${t} ${Math.round(pc)}%`));
+      C.identity.image_url = m.url; idMsg('Foto pronta. Ela vai para cada conta quando o lote subir.'); refresh();
+    } catch (err) { idMsg(err.message || String(err), true); }
+  };
+  root.addEventListener('click', async (e) => {
     const b = e.target.closest('button, a[data-sec], li[data-go]'); if (!b) return;
+    if (b.id === 'idUp') { x('idFile').click(); return; }
+    if (b.id === 'idRm') { delete C.identity.image_url; idMsg('Sem foto: usa a identidade com esse nome em cada conta.'); refresh(); return; }
+    if (b.id === 'idLib') {
+      const [m] = await pickMedia('image');
+      if (m) { C.identity.image_url = m.url; idMsg(m.width && m.width !== m.height ? 'Essa foto não é quadrada: o TikTok pode cortar. Para cortar no centro, use "Enviar foto".' : 'Foto pronta. Ela vai para cada conta quando o lote subir.'); refresh(); }
+      return;
+    }
     const d = b.dataset;
     if (d.kind) { S.kind = d.kind; if (!tplKind(S.kind).manual && !t) { C.budget.level = 'campaign'; $('#blevel [data-v=campaign]').click(); } drawKinds(); }
     else if (d.preset) { C.naming[ui.lvl] = d.preset; drawNames(); }
@@ -644,4 +666,16 @@ async function editTemplate(t, { cats, nextLote }) {
     location.hash = thenUse ? `#massa?modelo=${r.id}` : '#modelos';
   });
   x('save').onclick = save(false); x('saveUse').onclick = save(true);
+}
+
+// Foto da identidade: corta no centro em quadrado de 400 px (JPG leve, como o TikTok pede para avatar)
+async function squareAvatar(file) {
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error('não consegui abrir esta imagem (use JPG, PNG ou WEBP)'); });
+  const side = Math.min(bmp.width, bmp.height), out = Math.min(400, Math.max(200, side));
+  if (side < 98) throw new Error(`foto pequena demais (${bmp.width}×${bmp.height}): use uma de pelo menos 200 × 200`);
+  const cv = Object.assign(document.createElement('canvas'), { width: out, height: out });
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, out, out); cx.imageSmoothingQuality = 'high';
+  cx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.85));
+  return new File([blob], `${file.name.replace(/\.[^.]*$/, '') || 'avatar'}-avatar.jpg`, { type: 'image/jpeg' });
 }

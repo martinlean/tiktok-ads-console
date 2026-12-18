@@ -233,3 +233,14 @@ CREATE TABLE IF NOT EXISTS events_log (
 );
 
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS google_category text;
+
+-- identidade com foto: a que o Kardume criou em cada conta para o nome + foto do modelo
+CREATE TABLE IF NOT EXISTS identity_photos (
+  advertiser_id text NOT NULL,
+  display_name text NOT NULL,
+  image_url text NOT NULL,
+  identity_id text NOT NULL,
+  workspace_id int,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, display_name, image_url)
+);

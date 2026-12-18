@@ -108,7 +108,9 @@ const routes = {
   'identity/get/': (p) => [0, 'OK', { identity_list: S.identities[p.advertiser_id] || [] }],
   'identity/create/': (p) => {
     if (need(p, ['advertiser_id', 'display_name']).length) return [40002, 'display_name is required'];
-    const it = { identity_id: id(), identity_type: 'CUSTOMIZED_USER', display_name: p.display_name };
+    // foto: image_uri tem de ser uma imagem enviada por file/image/ad/upload/ (o ID vale para qualquer conta no simulador)
+    if (p.image_uri && !S.images[String(p.image_uri).split('/').pop()]) return [40002, 'image_uri is invalid'];
+    const it = { identity_id: id(), identity_type: 'CUSTOMIZED_USER', display_name: p.display_name, ...(p.image_uri ? { image_uri: p.image_uri, image_url: S.images[String(p.image_uri).split('/').pop()] } : {}) };
     (S.identities[p.advertiser_id] ||= []).push(it);
     return [0, 'OK', { identity_id: it.identity_id }];
   },

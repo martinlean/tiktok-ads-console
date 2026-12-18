@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CATALOG_WAIT_MIN: '0', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
   TELEGRAM_BOT_TOKEN: '123:tg-teste', TELEGRAM_API_BASE: `http://localhost:${MOCK}/telegram`, CDN_URL: `http://localhost:${MOCK}/cdn`, CDN_PASSWORD: 'cdn-teste',
   RESEND_API_KEY: 're_teste_123', MAIL_FROM: 'Kardume <nao-responda@exemplo.com>', RESEND_API_BASE: `http://localhost:${MOCK}/resend`,
 };
@@ -383,6 +383,46 @@ try {
     assert.ok(k1);
     assert.ok(m.adgroups.filter((g) => re.test(g.adgroup_name)).every((g) => g.catalog_id === catalog_id && g.product_source === 'CATALOG'));
     assert.ok(m.campaigns.filter((c) => re.test(c.campaign_name)).every((c) => c.smart && c.catalog_enabled && c.operation_status === 'DISABLE'));
+    // Espera do catálogo: com produtos enviados há pouco, campanha só depois de 1 h (o servidor de teste roda com 0 min)
+    {
+      const { catalogWait } = await import('../src/services/bulk.js');
+      const cw = await W(() => catalogWait(catalog_id, 60));
+      assert.ok(cw && cw.minutes_left > 50 && cw.minutes_left <= 60 && /liberam às \d{2}\/\d{2},? \d{2}:\d{2} \(faltam \d+ min\)/.test(cw.message), JSON.stringify(cw));
+      assert.equal(await W(() => catalogWait(catalog_id, 0)), null, 'sem espera configurada, libera');
+      const back = await q(`SELECT created_at FROM catalogs WHERE catalog_id=$1`, [catalog_id]);
+      const sent = await q(`SELECT sku_id, sent_at FROM catalog_products WHERE catalog_id=$1`, [catalog_id]);
+      await q(`UPDATE catalogs SET created_at = now() - interval '2 hours' WHERE catalog_id=$1`, [catalog_id]);
+      await q(`UPDATE catalog_products SET sent_at = now() - interval '61 minutes' WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [catalog_id]);
+      assert.equal(await W(() => catalogWait(catalog_id, 60)), null, 'depois de 1 h, libera');
+      await q(`UPDATE catalog_products SET sent_at = now() - interval '10 minutes' WHERE catalog_id=$1 AND sku_id='K1'`, [catalog_id]);
+      assert.ok((await W(() => catalogWait(catalog_id, 60)))?.minutes_left >= 49, 'produto enviado de novo há 10 min: volta a esperar');
+      await q(`UPDATE catalogs SET created_at=$2 WHERE catalog_id=$1`, [catalog_id, back.rows[0].created_at]);
+      for (const r of sent.rows) await q(`UPDATE catalog_products SET sent_at=$3 WHERE catalog_id=$1 AND sku_id=$2`, [catalog_id, r.sku_id, r.sent_at]);
+    }
+    ok('catálogo novo ou com produto enviado há menos de 1 h: campanha só depois, com o horário de liberação');
+    // Foto da identidade: sobe a foto em cada conta, cria a identidade com nome + foto e reaproveita no lote seguinte
+    {
+      const photo = 'https://img.exemplo.com/avatar-loja.jpg';
+      const tPh = await http('POST', '/api/templates', { name: 'Catálogo com foto', kind: 'catalog_ads', config: { ...genCfg, identity: { display_name: 'Loja Foto', image_url: photo } } });
+      const ckPh = await http('POST', '/api/batches/check', { template_id: tPh.id, advertiser_ids: active.slice(0, 1) });
+      assert.deepEqual(ckPh.accounts[0].identity, { ok: true, name: 'Loja Foto', create: true, photo: true });
+      const run = async () => { const b = await http('POST', '/api/batches', await withPixels({ template_id: tPh.id, advertiser_ids: active.slice(0, 1), campaigns_per_account: 1, adgroups_per_campaign: 1 })); return waitBatch(b.batch.id).then((d) => ({ b, d })); };
+      const r1 = await run();
+      assert.ok(r1.d.items.every((i) => i.state === 'done'), JSON.stringify(r1.d.items.map((i) => i.error)));
+      let mp = await mock();
+      const mine = (mp.identities[active[0]] || []).filter((i) => i.display_name === 'Loja Foto');
+      assert.equal(mine.length, 1); assert.equal(mine[0].image_url, photo, 'identidade criada com a foto');
+      const phAds = mp.ads.filter((a) => new RegExp(`_L${r1.b.batch.id}_`).test(a.ad_name));
+      assert.ok(phAds.length && phAds.every((a) => String(a.creative_list[0].creative_info.identity_id) === String(mine[0].identity_id)), 'anúncios com a identidade da foto');
+      assert.equal((await http('POST', '/api/batches/check', { template_id: tPh.id, advertiser_ids: active.slice(0, 1) })).accounts[0].identity.create, false, 'depois de criada, reaproveita');
+      await run();
+      mp = await mock();
+      assert.equal((mp.identities[active[0]] || []).filter((i) => i.display_name === 'Loja Foto').length, 1, 'não cria outra no lote seguinte');
+      const row = await q('SELECT identity_id FROM identity_photos WHERE advertiser_id=$1 AND display_name=$2 AND image_url=$3', [active[0], 'Loja Foto', photo]);
+      assert.equal(row.rows[0]?.identity_id, String(mine[0].identity_id));
+      await http('DELETE', `/api/templates/${tPh.id}`);
+    }
+    ok('foto da identidade: enviada à conta, identidade criada com nome + foto e reaproveitada no lote seguinte');
     // produto que sai do ar (sem estoque) depois de aprovado: a conferência de catálogo em uso pega e avisa; o lote deixa de fora
     {
       const { autoReview } = await import('../src/services/catalog.js');

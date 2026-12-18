@@ -9,6 +9,7 @@ import { ensureVideo, addVideoUrl } from './creatives.js';
 import { syncProductReview } from './catalog.js';
 import { fillName, dayIn, chunk } from '../util.js';
 import { ws } from '../tenant.js';
+import { config } from '../config.js';
 import { resolveAudiences, audienceWarnings } from './targeting.js';
 
 const ownBatch = async (id) => {
@@ -42,6 +43,21 @@ export function errorKind(msg) {
  * Monta o lote. input: { name, template_id, advertiser_ids[], video_ids[], campaigns_per_account,
  *   adgroups_per_campaign, ads_per_adgroup, distribution: 'rotate'|'all', product, preview }
  */
+// Catálogo recém-criado ou com produtos recém-enviados: espera antes de subir campanha para ele (menos risco de bloqueio).
+// Conta a partir do que for mais recente: criação do catálogo no Kardume ou último envio de produto ao TikTok.
+const brClock = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+export async function catalogWait(catalogId, minutes = config.catalogWaitMin) {
+  if (!catalogId || !minutes) return null;
+  const r = await one(`SELECT greatest(c.created_at, max(p.sent_at)) AS at FROM catalogs c LEFT JOIN catalog_products p ON p.catalog_id = c.catalog_id
+    WHERE c.catalog_id = $1 AND c.workspace_id = $2 GROUP BY c.created_at`, [String(catalogId), ws()]);
+  if (!r?.at) return null;
+  const until = new Date(new Date(r.at).getTime() + minutes * 60000);
+  const left = Math.ceil((until.getTime() - Date.now()) / 60000);
+  if (left <= 0) return null;
+  return { since: new Date(r.at).toISOString(), until: until.toISOString(), minutes_left: left, wait_min: minutes,
+    message: `Catálogo novo ou com produtos enviados há pouco: para evitar bloqueio, campanhas para ele liberam às ${brClock(until)} (faltam ${left} min).` };
+}
+
 export async function planBatch(input) {
   const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw new Error('modelo não encontrado');
@@ -125,8 +141,10 @@ export async function planBatch(input) {
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);
   const uploads = order.length * (generated ? catProducts.length : videos.length);
+  const wait = KINDS[tpl.kind]?.catalog ? await catalogWait(tpl.config?.catalog?.catalog_id) : null;
+  if (wait) warnings.push(wait.message);
   return {
-    template: { id: tpl.id, name: tpl.name, kind: tpl.kind }, items, warnings, blocked: clash.length > 0,
+    template: { id: tpl.id, name: tpl.name, kind: tpl.kind }, items, warnings, blocked: clash.length > 0 || !!wait, catalog_wait: wait,
     totals: { campaigns: items.length, adgroups: items.length * groups, ads: totalAds, accounts: order.length, videos: generated ? catProducts.length : videos.length,
       dailyBudget: byCurrency, apiCalls: uploads * 3 + items.length * (1 + groups * 2) + totalAds },
   };
@@ -135,6 +153,8 @@ export async function planBatch(input) {
 export async function createBatch(input) {
   const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw new Error('modelo não encontrado');
+  const wait = KINDS[tpl.kind]?.catalog ? await catalogWait(tpl.config?.catalog?.catalog_id) : null;
+  if (wait) throw Object.assign(new Error(wait.message), { status: 400 });
   const manual = await all('SELECT name FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1) AND connection_id IS NULL', [input.advertiser_ids || [], ws()]);
   if (manual.length) throw Object.assign(new Error(`conta(s) sem conexão com o TikTok: ${manual.map((a) => a.name).join(', ')}. Conecte pelo TikTok ou use a planilha de campanhas.`), { status: 400 });
   // Pixel: escolhido pela pessoa, conta por conta (input.pixels = { advertiser_id: pixel_id }). Sem escolha, o lote não sai.
@@ -173,6 +193,8 @@ const accountCache = new Map(); // pixel e identidade por conta (no processo)
 // Identidade do anúncio: com nome no modelo, sempre esse nome (usa a que já existe na conta ou cria);
 // sem nome, a primeira identidade da conta (ou cria "Loja" se não houver nenhuma).
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+// Foto da identidade (link https da Mídia); vazio = sem foto
+export const identityPhoto = (cfg) => (/^https:\/\//.test(String(cfg?.identity?.image_url || '')) ? String(cfg.identity.image_url) : '');
 export function pickIdentity(list, cfg) {
   const wanted = String(cfg.identity?.display_name || '').trim();
   if (wanted) return list.find((i) => sameName(i.display_name, wanted)) || null;
@@ -180,7 +202,7 @@ export function pickIdentity(list, cfg) {
 }
 
 async function accountSetup(advertiserId, cfg, token) {
-  const key = `${advertiserId}:${cfg.pixel?.by_account?.[advertiserId]}:${cfg.identity?.mode}:${cfg.identity?.display_name}`;
+  const key = `${advertiserId}:${cfg.pixel?.by_account?.[advertiserId]}:${cfg.identity?.mode}:${cfg.identity?.display_name}:${cfg.identity?.image_url || ''}`;
   if (accountCache.has(key)) return accountCache.get(key);
   // Pixel: sempre o que a pessoa escolheu para esta conta ao criar o lote (o sistema nunca escolhe sozinho)
   const pixelId = cfg.pixel?.by_account?.[advertiserId] ? String(cfg.pixel.by_account[advertiserId]) : null;
@@ -191,13 +213,30 @@ async function accountSetup(advertiserId, cfg, token) {
   pixelCode = pxList.find((p) => String(p.pixel_id) === String(pixelId))?.pixel_code || null;
   // Identidade (nome e foto do anúncio)
   let identity = null;
-  const ids = await get('identity/get/', { advertiser_id: advertiserId, identity_type: 'CUSTOMIZED_USER' }, { token });
-  const list = ids.identity_list || ids.list || [];
-  const wanted = cfg.identity?.display_name;
-  identity = pickIdentity(list, cfg);
-  if (!identity) {
-    const created = await post('identity/create/', { advertiser_id: advertiserId, display_name: String(wanted || '').trim() || 'Loja', ...(cfg.identity?.image_uri ? { image_uri: cfg.identity.image_uri } : {}) }, { token });
-    identity = { identity_id: created.identity_id, identity_type: 'CUSTOMIZED_USER' };
+  const wanted = String(cfg.identity?.display_name || '').trim();
+  const photo = identityPhoto(cfg);
+  if (photo) {
+    // Com foto: usa a identidade que o Kardume já criou nesta conta com este nome e esta foto; senão cria uma nova com a foto
+    // (a que já existe com o mesmo nome pode estar sem foto, e a foto de uma identidade não muda depois de criada)
+    const name = wanted || 'Loja';
+    const mine = await one('SELECT identity_id FROM identity_photos WHERE advertiser_id=$1 AND display_name=$2 AND image_url=$3', [advertiserId, name, photo]);
+    if (mine) identity = { identity_id: mine.identity_id, identity_type: 'CUSTOMIZED_USER' };
+    else {
+      const img = await post('file/image/ad/upload/', { advertiser_id: advertiserId, upload_type: 'UPLOAD_BY_URL', image_url: photo }, { token });
+      const imageUri = img.image_id || img.web_uri || img.material_id;
+      if (!imageUri) throw new TikTokError(0.2, 'identidade: o TikTok não devolveu o ID da foto enviada');
+      const created = await post('identity/create/', { advertiser_id: advertiserId, display_name: name, image_uri: imageUri }, { token });
+      identity = { identity_id: created.identity_id, identity_type: 'CUSTOMIZED_USER' };
+      await q(`INSERT INTO identity_photos(advertiser_id, display_name, image_url, identity_id, workspace_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+        [advertiserId, name, photo, String(created.identity_id), ws()]);
+    }
+  } else {
+    const ids = await get('identity/get/', { advertiser_id: advertiserId, identity_type: 'CUSTOMIZED_USER' }, { token });
+    identity = pickIdentity(ids.identity_list || ids.list || [], cfg);
+    if (!identity) {
+      const created = await post('identity/create/', { advertiser_id: advertiserId, display_name: wanted || 'Loja' }, { token });
+      identity = { identity_id: created.identity_id, identity_type: 'CUSTOMIZED_USER' };
+    }
   }
   const out = { pixelId, pixelCode, identityId: String(identity.identity_id), identityType: identity.identity_type || 'CUSTOMIZED_USER' };
   accountCache.set(key, out);
@@ -538,8 +577,10 @@ export async function checkAccounts(input) {
       const idr = await get('identity/get/', { advertiser_id: acc.advertiser_id, identity_type: 'CUSTOMIZED_USER' }, { token, retries: 2 });
       const list = idr.identity_list || idr.list || [];
       const wanted = cfg.identity?.display_name;
-      const found = pickIdentity(list, cfg);
-      r.identity = found ? { ok: true, name: found.display_name || null, create: false } : { ok: true, name: wanted || 'Loja', create: true };
+      const photo = identityPhoto(cfg);
+      const mine = photo ? await one('SELECT identity_id FROM identity_photos WHERE advertiser_id=$1 AND display_name=$2 AND image_url=$3', [acc.advertiser_id, String(wanted || '').trim() || 'Loja', photo]) : null;
+      const found = photo ? (mine ? { display_name: String(wanted || '').trim() || 'Loja' } : null) : pickIdentity(list, cfg);
+      r.identity = found ? { ok: true, name: found.display_name || null, create: false, photo: !!photo } : { ok: true, name: wanted || 'Loja', create: true, photo: !!photo };
     } catch (e) { r.identity = { ok: false }; fail(errorKind(e.message) === 'token' ? 'token' : 'identity', `não deu para ler as identidades: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
     return r;
   };

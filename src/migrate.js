@@ -222,6 +222,19 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ad_backfill_tries int NOT NULL DEF
     v: 11,
     sql: `ALTER TABLE batches ADD COLUMN IF NOT EXISTS paused_at timestamptz;`,
   },
+  {
+    // identidade com foto: a que o Kardume criou em cada conta para o nome + foto do modelo
+    v: 12,
+    sql: `CREATE TABLE IF NOT EXISTS identity_photos (
+  advertiser_id text NOT NULL,
+  display_name text NOT NULL,
+  image_url text NOT NULL,
+  identity_id text NOT NULL,
+  workspace_id int,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (advertiser_id, display_name, image_url)
+);`,
+  },
 ];
 
 let done = null;

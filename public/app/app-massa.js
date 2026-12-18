@@ -291,10 +291,10 @@ ROUTES.massa = async () => {
   const names = { campaign: first?.campaign_name || '', adgroup: first?.plan.adgroups[0]?.name || '', ad: first?.plan.adgroups[0]?.ads[0]?.name || '' };
   const cbo = tplCbo(tpl.kind, tpl.config), budget = Number(tpl.config?.budget?.amount) || 0;
   const perCamp = cbo ? budget : budget * w.adgroups_per_campaign;
-  const clash = p.blocked;
+  const cw = p.catalog_wait, clash = p.blocked && !cw, stop = p.blocked;
   const warns = [
     ...p.warnings.map((x) => ['alert', 'warn', esc(x)]),
-    ...(clash ? [] : [['tick', 'ok', 'Nenhum nome repetido de outros lotes.']]),
+    ...(clash || p.warnings.some((x) => /nome\(s\) já usados/.test(x)) ? [] : [['tick', 'ok', 'Nenhum nome repetido de outros lotes.']]),
     ...(p.warnings.some((x) => /conta/.test(x)) ? [] : [['tick', 'ok', `As ${t.accounts} conta${t.accounts === 1 ? '' : 's'} estão conectadas e ativas.`]]),
   ];
   const moneyCur = (d) => cur.map((c) => money(t.dailyBudget[c] * d, c === '?' ? 'BRL' : c)).join(' + ');
@@ -306,7 +306,8 @@ ROUTES.massa = async () => {
   wiz.innerHTML = `<div class="card ms-ready"><div class="ms-ch"><div><h2>Pronto para criar <span class="ms-paused">${pill('ok', 'Tudo nasce pausado')}${tip('Campanhas, conjuntos e anúncios são criados pausados. Nada gasta até você clicar em Ativar na página do lote, depois da revisão do TikTok.')}</span></h2><p class="muted small">Confira o custo, os nomes e os avisos. Você ainda pode voltar e mudar.</p></div>
       <div class="push ms-tplname"><small class="faint">Modelo</small><b>${esc(tpl.name)}</b><small class="muted">${esc(tplKindShort(tpl.kind))}</small></div></div>
     <div class="ms-flowbig">${[[t.videos, gen ? 'vídeos de produto' : 'vídeos'], [t.accounts, `conta${t.accounts === 1 ? '' : 's'} em ${bcN} BC${bcN === 1 ? '' : 's'}`], [t.campaigns, 'campanhas'], [t.adgroups, 'conjuntos'], [t.ads, 'anúncios']].map(([n, l], i, a) => `<div class="${i === a.length - 1 ? 'on' : ''}"><b class="mono">${num(n)}</b><span>${l}</span></div>${i < a.length - 1 ? ic('arrow') : ''}`).join('')}</div></div>
-  ${clash ? `<div class="ms-block">${ic('error')}<div><b>Nomes repetidos: o lote não pode ser criado assim</b><span>${esc(p.warnings.at(-1) || '')}</span></div><button class="btn" id="fixProd">${ic('pencil')}Trocar o produto no nome</button></div>` : ''}
+  ${cw ? `<div class="ms-block info">${ic('clock')}<div><b>Catálogo novo: espere ${esc(String(cw.minutes_left))} min para subir</b><span>${esc(cw.message)} Subir campanha para um catálogo com menos de ${cw.wait_min} min aumenta o risco de bloqueio.</span></div><button class="btn" id="cwAgain">${ic('refresh')}Conferir de novo</button></div>` : ''}
+  ${clash ? `<div class="ms-block">${ic('error')}<div><b>Nomes repetidos: o lote não pode ser criado assim</b><span>${esc(p.warnings.find((x) => /nome\(s\) já usados/.test(x)) || p.warnings.at(-1) || '')}</span></div><button class="btn" id="fixProd">${ic('pencil')}Trocar o produto no nome</button></div>` : ''}
   ${locked ? `<div class="ms-block info">${ic('lock')}<div><b>App do TikTok em aprovação</b><span>Enquanto isso, baixe a planilha do plano para criar as campanhas à mão no Gerenciador.</span></div><button class="btn primary" id="plancsv2">${ic('download')}Baixar planilha</button></div>` : ''}
   <div class="ms-2col r"><div class="ms-colm">
     <div class="card"><div class="ms-ch"><h2>Custo por dia${tip('O máximo que o lote pode gastar por dia depois de ativado, se o TikTok gastar o orçamento inteiro.')}</h2><span class="pill">${one ? `Tudo em ${esc(one)}` : 'Moedas diferentes'}</span></div>
@@ -330,7 +331,8 @@ ROUTES.massa = async () => {
   <div class="ms-foot sticky"><span class="ms-sel"><b>${num(t.ads)} anúncios em ${t.accounts} conta${t.accounts === 1 ? '' : 's'}</b><span class="mono">${daily}/dia quando você ativar</span></span><div class="push"><button class="btn" id="back">${ic('back')}Voltar</button>
     ${locked ? `<span class="ms-lock">${ic('lock')}Criar no TikTok${tip('O app do TikTok ainda está em aprovação. Use a planilha para criar à mão.')}</span>` : `<span class="faint small" id="nextWhy" hidden>Conferindo o pixel das contas…</span><button class="btn primary" id="next" disabled>${ic('play')}Criar ${num(t.campaigns)} campanha${t.campaigns === 1 ? '' : 's'} pausada${t.campaigns === 1 ? '' : 's'}</button>`}</div></div>`;
   bindBack();
-  massaCheck(w, tpl, locked, clash);
+  massaCheck(w, tpl, locked, stop);
+  if ($('#cwAgain')) $('#cwAgain').onclick = () => route();
   $$('[data-copy]').forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
   const dl = (e) => run(e.currentTarget, () => download('POST', '/api/batches/plan.csv', w, `plano-${(w.name || tpl.name || 'campanhas').replace(/[^\w-]+/g, '_')}.csv`));
   $('#plancsv').onclick = dl; $('#plancsv2') && ($('#plancsv2').onclick = dl);

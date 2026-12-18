@@ -9,6 +9,8 @@ export const config = {
   tokenKey: env('TOKEN_KEY'), // 32 bytes em base64 (AES-256-GCM)
   // Tipos de modelo oferecidos para criar (o Kardume sobe só anúncio de catálogo). 'all' = todos (testes)
   kindsOffered: env('KINDS_OFFERED', 'catalog_ads,catalog_ads_smart'),
+  // minutos de espera depois de o catálogo ser criado ou de os produtos irem ao TikTok, antes de subir campanha para ele
+  catalogWaitMin: Math.max(0, Number(env('CATALOG_WAIT_MIN', '60')) || 0),
   mcpToken: env('MCP_TOKEN'), // chave do conector do Claude (URL /mcp/<token>); vazio = MCP desligado
   tiktok: {
     appId: env('TIKTOK_APP_ID'),

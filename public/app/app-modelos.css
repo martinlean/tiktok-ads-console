@@ -237,7 +237,10 @@ input.tok-end { border-color:transparent !important; } input.tok-end:focus { bor
 
 /* anúncio */
 .tpl-ident { display:flex; gap:8px; }
-.tpl-ident .avatar.sm { width:40px; height:40px; border-radius:99px; font-size:14px; }
+.tpl-ident .avatar.sm { width:40px; height:40px; border-radius:99px; font-size:14px; overflow:hidden; flex:none; }
+.tpl-ident .avatar.sm img { width:100%; height:100%; object-fit:cover; display:block; }
+.tpl-idph { margin-top:8px; gap:6px; flex-wrap:wrap; }
+.tpl-idmsg { display:block; margin-top:6px; }
 .tpl-utm { margin-top:20px; border:1px solid var(--line); border-radius:var(--r); padding:14px 16px; }
 .tpl-utm-h { display:flex; align-items:center; gap:4px; }
 .tpl-utm-h label.toggle { gap:12px; } .tpl-utm-h b { font-weight:500; color:var(--text); }
