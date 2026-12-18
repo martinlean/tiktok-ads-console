@@ -383,6 +383,28 @@ try {
     assert.ok(k1);
     assert.ok(m.adgroups.filter((g) => re.test(g.adgroup_name)).every((g) => g.catalog_id === catalog_id && g.product_source === 'CATALOG'));
     assert.ok(m.campaigns.filter((c) => re.test(c.campaign_name)).every((c) => c.smart && c.catalog_enabled && c.operation_status === 'DISABLE'));
+    // produto que sai do ar (sem estoque) depois de aprovado: a conferência de catálogo em uso pega e avisa; o lote deixa de fora
+    {
+      const { autoReview } = await import('../src/services/catalog.js');
+      await q(`UPDATE catalog_products SET review_status='approved' WHERE catalog_id=$1 AND sku_id IN ('K1','K2')`, [catalog_id]);
+      await http('POST', `/api/catalogs/${catalog_id}/products`, { products: [
+        { sku_id: 'K2', title: 'Kit 2', description: 'Kit dois', price: 299.9, link: 'https://loja.exemplo.com/k2', image_link: 'https://img.exemplo.com/k2.jpg', brand: 'Marca', video_link: 'https://loja.exemplo.com/videos/k2.mp4', availability: 'out of stock' },
+      ], send: true });
+      assert.equal((await mock()).products.find((x) => x.catalog_id === catalog_id && x.sku_id === 'K2').available, false);
+      await q(`UPDATE catalogs SET review_checked_at = now() - interval '4 hours' WHERE catalog_id=$1`, [catalog_id]);
+      await q(`UPDATE catalog_products SET review_status='approved' WHERE catalog_id=$1 AND sku_id IN ('K1','K2')`, [catalog_id]);
+      const ar = await W(() => autoReview({ max: 20 }));
+      const off = ar.offline.find((c) => c.catalog_id === catalog_id);
+      assert.ok(off && off.skus.includes('K2') && !off.skus.includes('K1'), JSON.stringify(ar.offline));
+      const k2 = (await q(`SELECT review_status FROM catalog_products WHERE catalog_id=$1 AND sku_id='K2'`, [catalog_id])).rows[0];
+      assert.equal(k2.review_status, 'unavailable', 'aprovado na análise mas sem estoque = indisponível');
+      const pOff = await http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 1), video_ids: [], campaigns_per_account: 1, adgroups_per_campaign: 1 });
+      assert.equal(pOff.totals.ads, 1, 'indisponível fica de fora'); assert.equal(pOff.items[0].plan.adgroups[0].ads[0].sku, 'K1');
+      assert.ok(pOff.warnings.some((w) => /1 produto\(s\) indisponível/.test(w)), JSON.stringify(pOff.warnings));
+      const again = await W(() => autoReview({ max: 20 }));
+      assert.ok(!again.offline.some((c) => c.catalog_id === catalog_id), 'não avisa de novo');
+    }
+    ok('produto aprovado que fica sem estoque vira "indisponível", é avisado e fica de fora do próximo lote');
     // catálogo sem nenhum vídeo: recusa com motivo
     await http('POST', `/api/catalogs/${catalog_id}/products`, { products: ['K1', 'K2'].map((k) => ({ sku_id: k, title: `Kit ${k}`, description: 'x', price: 10, link: `https://loja.exemplo.com/${k}`, image_link: `https://img.exemplo.com/${k}.jpg`, brand: 'Marca' })), send: false });
     await assert.rejects(http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 1), campaigns_per_account: 1 }), /video_link/);

@@ -55,18 +55,22 @@ export async function planBatch(input) {
   if (!videos.length && !generated) throw new Error('escolha ao menos um vídeo');
   if (generated && videos.length) videos.length = 0; // anúncio de catálogo usa o vídeo de cada produto (coluna video_link)
   // Anúncio de catálogo: 1 anúncio por produto, com o vídeo do próprio produto. Produto sem vídeo fica de fora.
-  let catProducts = [], noVideo = 0;
+  let catProducts = [], noVideo = 0, offAir = 0;
   if (generated) {
     const catId = String(tpl.config?.catalog?.catalog_id || '');
     if (!catId) throw new Error('o modelo não tem catálogo');
     const rows = await all(`SELECT p.sku_id, p.data->>'video_link' AS url, p.data->>'title' AS title FROM catalog_products p JOIN catalogs c ON c.catalog_id = p.catalog_id
       WHERE c.workspace_id=$2 AND p.catalog_id=$1 AND p.valid ORDER BY p.sku_id`, [catId, ws()]);
+    // indisponível ou reprovado no TikTok: anúncio não entrega, fica de fora
+    const off = new Set((await all(`SELECT sku_id FROM catalog_products WHERE catalog_id=$1 AND review_status IN ('unavailable','rejected')`, [catId])).map((x) => x.sku_id));
+    offAir = rows.filter((r) => off.has(r.sku_id)).length;
+    rows.splice(0, rows.length, ...rows.filter((r) => !off.has(r.sku_id)));
     noVideo = rows.filter((r) => !/^https:\/\//.test(r.url || '')).length;
     for (const r of rows.filter((x) => /^https:\/\//.test(x.url || ''))) {
       const v = await addVideoUrl(r.url, `catalogo_${r.sku_id}`);
       catProducts.push({ sku: r.sku_id, title: r.title, video_id: v.id });
     }
-    if (!catProducts.length) throw new Error('nenhum produto do catálogo tem vídeo (coluna video_link): sem vídeo não há criativo');
+    if (!catProducts.length) throw new Error(offAir && !rows.length ? 'nenhum produto do catálogo está disponível no TikTok (indisponível ou reprovado)' : 'nenhum produto do catálogo tem vídeo (coluna video_link): sem vídeo não há criativo');
   }
   const cfg = tpl.config;
   const perAccount = Math.max(1, Math.min(500, Number(input.campaigns_per_account) || 1));
@@ -116,6 +120,7 @@ export async function planBatch(input) {
     [names.map((x) => x[0]), names.map((x) => x[1]), ws()]) : [];
   if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
   warnings.push(...await audienceWarnings(cfg, order));
+  if (generated && offAir) warnings.push(`${offAir} produto(s) indisponível(is) ou reprovado(s) no TikTok ficam de fora.`);
   if (generated && noVideo) warnings.push(`${noVideo} produto(s) do catálogo sem vídeo (coluna video_link) ficam de fora.`);
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);
   const totalAds = items.reduce((s, i) => s + i.plan.adgroups.reduce((t, g) => t + g.ads.length, 0), 0);

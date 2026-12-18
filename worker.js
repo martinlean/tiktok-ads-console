@@ -75,6 +75,9 @@ const timers = [
       await telegram(`Catálogo "${c.name}": análise do TikTok terminou. ${c.approved} disponível(is) no TikTok${c.rejected ? `, ${c.rejected} reprovado(s): veja o motivo no catálogo` : ''}.`);
       await catalogoAnalisado(ws(), c).catch(() => {});
     }
+    for (const c of r.offline) {
+      await telegram(`Catálogo "${c.name}": ${c.skus.length} produto(s) saíram do ar no TikTok (${c.skus.slice(0, 5).join(', ')}${c.skus.length > 5 ? '…' : ''}). Os próximos lotes deixam esses produtos de fora.`);
+    }
     return r.checked;
   })),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),

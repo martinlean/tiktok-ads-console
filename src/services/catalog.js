@@ -415,8 +415,9 @@ export async function syncProductReview(catalogId, { quiet = false } = {}) {
       // desligado ou indisponível → indisponível. Só fica "em análise" o que o TikTok ainda não processou.
       const audit_ = String(audit.audit_status || p.audit_status || '').toLowerCase();
       const off = p.active_status === 'DEACTIVATED' || p.available === false;
-      status = audit_ === 'rejected' ? 'rejected' : audit_ === 'approved' ? 'approved'
-        : off ? 'unavailable' : p.active_status === 'ACTIVATED' ? 'approved' : 'processing';
+      // desligado ou sem estoque vale mesmo para produto já aprovado na análise
+      status = audit_ === 'rejected' ? 'rejected' : off ? 'unavailable'
+        : audit_ === 'approved' || p.active_status === 'ACTIVATED' ? 'approved' : 'processing';
       const reasons = (audit.reject_info || p.reject_info || []).map((x) => ({ reason: x.reason, suggestion: x.suggestion, placements: x.affected_placement, countries: x.affected_country }));
       const image = p.image_status || null;
       info = {
@@ -451,14 +452,28 @@ export async function autoReview({ max = 3 } = {}) {
   await ensureReviewColumns();
   const cats = await all(`SELECT c.catalog_id, c.name FROM catalogs c
     WHERE c.workspace_id = $1 AND c.bc_id IS NOT NULL
-      AND (c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '15 minutes')
-      AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL AND p.sent_at > now() - interval '7 days' AND ${PENDING_SQL})
+      AND (
+        ((c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '15 minutes')
+          AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL AND p.sent_at > now() - interval '7 days' AND ${PENDING_SQL}))
+        -- catálogo em uso (está em algum modelo): reconfere a cada 3 h para pegar produto que saiu do ar
+        OR ((c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '3 hours')
+          AND EXISTS (SELECT 1 FROM templates t WHERE t.workspace_id = c.workspace_id AND t.config->'catalog'->>'catalog_id' = c.catalog_id)
+          AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL)))
     ORDER BY c.review_checked_at NULLS FIRST LIMIT $2`, [ws(), max]);
-  const done = [];
+  const done = [], offline = [];
   for (const c of cats) {
     try {
       const before = await one(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND ${PENDING_SQL}`, [c.catalog_id]);
+      const wasOk = new Set((await all(`SELECT sku_id FROM catalog_products WHERE catalog_id=$1 AND review_status = 'approved'`, [c.catalog_id])).map((x) => x.sku_id));
       const r = await syncProductReview(c.catalog_id, { quiet: true });
+      // produto que estava disponível e saiu do ar (desligado, sem estoque ou reprovado depois)
+      const lost = (await all(`SELECT sku_id, review_status FROM catalog_products WHERE catalog_id=$1 AND review_status IN ('unavailable','rejected') ORDER BY sku_id`, [c.catalog_id]))
+        .filter((x) => wasOk.has(x.sku_id));
+      if (lost.length) {
+        await logEvent('warn', 'catalogo', `catálogo ${r.name}: ${lost.length} produto(s) saíram do ar no TikTok (${lost.slice(0, 5).map((x) => x.sku_id).join(', ')}${lost.length > 5 ? '…' : ''})`, 'catalogo.produto_fora_do_ar',
+          { catalog_id: c.catalog_id, catalog: r.name, skus: lost.map((x) => x.sku_id), unavailable: lost.filter((x) => x.review_status === 'unavailable').length, rejected: lost.filter((x) => x.review_status === 'rejected').length });
+        offline.push({ catalog_id: c.catalog_id, name: r.name, skus: lost.map((x) => x.sku_id), unavailable: lost.filter((x) => x.review_status === 'unavailable').length, rejected: lost.filter((x) => x.review_status === 'rejected').length });
+      }
       const left = await one(`SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND sent_at IS NOT NULL AND ${PENDING_SQL}`, [c.catalog_id]);
       if (before.n && !left.n) {
         await logEvent(r.rejected ? 'warn' : 'info', 'catalogo', `análise do catálogo ${r.name} terminou: ${r.approved} disponível(is), ${r.rejected} reprovado(s)`, 'catalogo.analise_concluida',
@@ -470,5 +485,5 @@ export async function autoReview({ max = 3 } = {}) {
       await logEvent('warn', 'catalogo', `aprovação automática do catálogo ${c.name}: ${e.message}`, 'catalogo.aprovacao_erro', { catalog_id: c.catalog_id, catalog: c.name });
     }
   }
-  return { checked: cats.length, done };
+  return { checked: cats.length, done, offline };
 }

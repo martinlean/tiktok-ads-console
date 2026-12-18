@@ -215,7 +215,7 @@ const routes = {
       if (need(pr, ['sku_id', 'title', 'image_url']).length || !pr.price_info?.price || !pr.product_detail) return [40002, `product ${pr.sku_id}: 'price_info' and 'product_detail' are required in 'ECOM' catalog`];
       const prev = S.products.find((x) => x.catalog_id === p.catalog_id && x.sku_id === pr.sku_id);
       S.products = S.products.filter((x) => x !== prev);
-      S.products.push({ ...pr, product_id: prev?.product_id || id(), catalog_id: p.catalog_id, audit: { audit_status: 'processing' }, active_status: 'ACTIVATED', available: true, ad_creation_eligible: 'NOT_AVAILABLE' }); // formato real: análise da API segue "processing" com o produto já disponível
+      S.products.push({ ...pr, product_id: prev?.product_id || id(), catalog_id: p.catalog_id, audit: { audit_status: 'processing' }, active_status: 'ACTIVATED', available: !/out.?of.?stock/i.test(String(pr.availability || '')), ad_creation_eligible: 'NOT_AVAILABLE' }); // formato real: análise da API segue "processing" com o produto já disponível
     }
     return [0, 'OK', { feed_log_id: id() }];
   },
