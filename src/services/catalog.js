@@ -5,7 +5,7 @@
 // Campos marcados CONFERIR: validar no 1º teste real.
 import { q, one, all, logEvent, tx } from '../db.js';
 import { get, post } from '../tiktok/client.js';
-import { tokenOf } from './connections.js';
+import { tokenOf, tokenForAccount } from './connections.js';
 import { chunk } from '../util.js';
 import { randomId } from '../crypto.js';
 import { config } from '../config.js';
@@ -584,4 +584,61 @@ export async function autoReview({ max = 3 } = {}) {
     }
   }
   return { checked: cats.length, done, offline };
+}
+
+/* ---------------- Pixel do catálogo ---------------- */
+// O TikTok liga pixels ao catálogo (fontes de eventos). Os lotes de catálogo usam só esses pixels.
+
+// Pixels das contas do BC (o mesmo pixel liberado em várias contas tem o mesmo código). Cache de 10 min.
+const bcPixelCache = new Map();
+export async function bcPixels(bcId, { fresh = false } = {}) {
+  const key = `${ws()}:${bcId}`;
+  const hit = bcPixelCache.get(key);
+  if (!fresh && hit && Date.now() - hit.at < 600000) return hit.list;
+  const accs = await all(`SELECT advertiser_id, name, status FROM accounts WHERE workspace_id=$1 AND bc_id=$2 AND connection_id IS NOT NULL ORDER BY name LIMIT 60`, [ws(), bcId]);
+  const byCode = new Map();
+  for (const part of chunk(accs, 5)) {
+    await Promise.all(part.map(async (a) => {
+      try {
+        const px = await get('pixel/list/', { advertiser_id: a.advertiser_id, page_size: 20 }, { token: await tokenForAccount(a.advertiser_id), retries: 2 });
+        for (const p of px.pixels || px.list || []) {
+          if (!p.pixel_code) continue;
+          const cur = byCode.get(p.pixel_code) || { code: String(p.pixel_code), id: String(p.pixel_id), name: p.pixel_name || null, accounts: [] };
+          cur.accounts.push(a.advertiser_id);
+          byCode.set(p.pixel_code, cur);
+        }
+      } catch { /* conta sem acesso aos pixels: fica de fora */ }
+    }));
+  }
+  const list = [...byCode.values()].sort((a, b) => b.accounts.length - a.accounts.length || String(a.name).localeCompare(String(b.name)));
+  bcPixelCache.set(key, { at: Date.now(), list });
+  return list;
+}
+
+// Códigos dos pixels ligados ao catálogo no TikTok
+export async function boundPixelCodes(cat) {
+  if (!cat?.bc_id || cat.source !== 'tiktok') return [];
+  const cur = await get('catalog/eventsource_bind/get/', { catalog_id: cat.catalog_id, bc_id: cat.bc_id }, { token: await bcToken(cat.bc_id), retries: 2 });
+  return [...new Set((cur.event_sources || []).map((e) => String(e.pixel_code || '')).filter(Boolean))];
+}
+
+export async function catalogPixels(catalogId, { fresh = false } = {}) {
+  const cat = await getCatalog(catalogId);
+  if (!cat.bc_id || cat.source !== 'tiktok') return { local: true, bound: [], options: [] };
+  const codes = await boundPixelCodes(cat);
+  const known = await bcPixels(cat.bc_id, { fresh });
+  const info = (code) => { const p = known.find((x) => x.code === code); return { code, id: p?.id || null, name: p?.name || null, accounts: p?.accounts.length || 0 }; };
+  return { bound: codes.map(info), options: known.filter((p) => !codes.includes(p.code)).map((p) => ({ ...p, accounts: p.accounts.length })), accounts_total: (await one('SELECT count(*)::int AS n FROM accounts WHERE workspace_id=$1 AND bc_id=$2 AND connection_id IS NOT NULL', [ws(), cat.bc_id])).n };
+}
+
+export async function bindPixel(catalogId, { pixel_code } = {}) {
+  const cat = await getCatalog(catalogId);
+  if (!cat.bc_id || cat.source !== 'tiktok') throw Object.assign(new Error('ligue o catálogo ao TikTok antes de vincular um pixel'), { status: 400 });
+  const code = String(pixel_code || '').trim();
+  const p = (await bcPixels(cat.bc_id)).find((x) => x.code === code) || (await bcPixels(cat.bc_id, { fresh: true })).find((x) => x.code === code);
+  if (!p) throw Object.assign(new Error('esse pixel não está em nenhuma conta deste Business Center'), { status: 400 });
+  if ((await boundPixelCodes(cat)).includes(code)) return catalogPixels(catalogId);
+  await post('catalog/eventsource/bind/', { advertiser_id: p.accounts[0], bc_id: cat.bc_id, catalog_id: cat.catalog_id, pixel_code: code }, { token: await tokenForAccount(p.accounts[0]), noRetryOnNetwork: true });
+  await logEvent('info', 'catalogo', `pixel ${p.name || code} vinculado ao catálogo ${cat.name}`, 'catalogo.pixel_ligado', { catalog_id: cat.catalog_id, catalog: cat.name, pixel_code: code, pixel: p.name, advertiser_id: p.accounts[0] });
+  return catalogPixels(catalogId);
 }

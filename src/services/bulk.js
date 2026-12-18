@@ -6,7 +6,7 @@ import { get, post, TikTokError } from '../tiktok/client.js';
 import { campaignBody, adgroupBody, adBody, paths, KINDS, ID_FIELD, adIdOf, isGenerated } from '../tiktok/payloads.js';
 import { tokenForAccount, isActive } from './connections.js';
 import { ensureVideo, addVideoUrl } from './creatives.js';
-import { syncProductReview } from './catalog.js';
+import { syncProductReview, boundPixelCodes } from './catalog.js';
 import { fillName, dayIn, chunk } from '../util.js';
 import { ws } from '../tenant.js';
 import { config } from '../config.js';
@@ -547,6 +547,15 @@ export async function checkAccounts(input) {
   const ids = (input.advertiser_ids || []).map(String).slice(0, 500);
   const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [ids, ws()]);
   accounts.sort((a, b) => ids.indexOf(a.advertiser_id) - ids.indexOf(b.advertiser_id));
+  // Lote de catálogo: o pixel vem do catálogo (pixels vinculados a ele no TikTok); cada conta precisa ter esse pixel liberado
+  let catPx = null;
+  if (KINDS[tpl.kind]?.catalog && cfg.catalog?.catalog_id) {
+    const cat = await one('SELECT catalog_id, bc_id, source, name FROM catalogs WHERE workspace_id=$2 AND catalog_id=$1', [String(cfg.catalog.catalog_id), ws()]);
+    catPx = { catalog_id: String(cfg.catalog.catalog_id), catalog: cat?.name || null, codes: [] };
+    if (cat?.bc_id && cat.source === 'tiktok') {
+      try { catPx.codes = await boundPixelCodes(cat); } catch (e) { catPx.error = String(e.message).replace(/^TikTok -?[\d.]+:\s*/, ''); }
+    }
+  }
   const check = async (acc) => {
     const r = { advertiser_id: acc.advertiser_id, name: acc.name, ok: true, pixel: null, pixels: [], identity: null, problems: [] };
     const fail = (kind, text) => { r.ok = false; r.problems.push({ kind, text }); };
@@ -565,13 +574,20 @@ export async function checkAccounts(input) {
         return { id: String(p.pixel_id), name: p.pixel_name || null, code: p.pixel_code || null, events: names, has_event: names.length ? names.includes(ev) : raw.length === 0 && Array.isArray(p.events) ? false : null };
       });
       r.pixels = list; r.event = ev;
-      for (const p of (px.pixels || px.list || []).slice(0, 5)) console.log('[pixel-eventos]', acc.advertiser_id, p.pixel_id, JSON.stringify((p.events || []).slice(0, 8).map((e) => ({ o: e?.optimization_event, t: e?.event_type, n: e?.name, k: Object.keys(e || {}).join(',') }))));
       const prev = String(input.pixels?.[acc.advertiser_id] || '');
-      const byName = cfg.pixel?.mode === 'name' ? list.find((p) => String(p.name || '').trim().toLowerCase() === String(cfg.pixel.name || '').trim().toLowerCase()) : null;
-      const sug = list.find((p) => p.id === prev) || byName || list.find((p) => p.has_event) || list[0];
-      if (sug) r.pixel = { ok: true, id: sug.id, name: sug.name, by: sug.id === prev ? 'escolhido' : sug === byName ? 'nome' : 'primeiro' };
-      else { r.pixel = { ok: false }; fail('pixel', 'conta sem pixel: crie um pixel nessa conta no TikTok'); }
-      if (cfg.pixel?.mode === 'name' && !byName && list.length) r.pixel.name_missing = cfg.pixel.name;
+      if (catPx?.codes.length) {
+        // pixel do catálogo: só os vinculados a ele; escolha anterior > o que tem o evento > o primeiro vinculado
+        r.pixels = list.filter((p) => catPx.codes.includes(p.code));
+        const sug = r.pixels.find((p) => p.id === prev) || r.pixels.find((p) => p.has_event) || r.pixels[0];
+        if (sug) r.pixel = { ok: true, id: sug.id, name: sug.name, code: sug.code, by: sug.id === prev ? 'escolhido' : 'catalogo' };
+        else { r.pixel = { ok: false }; fail('pixel', 'o pixel do catálogo não está liberado nesta conta: no Business Center, atribua o pixel a ela (Ativos → Pixels) ou tire a conta do lote'); }
+      } else {
+        const byName = cfg.pixel?.mode === 'name' ? list.find((p) => String(p.name || '').trim().toLowerCase() === String(cfg.pixel.name || '').trim().toLowerCase()) : null;
+        const sug = list.find((p) => p.id === prev) || byName || list.find((p) => p.has_event) || list[0];
+        if (sug) r.pixel = { ok: true, id: sug.id, name: sug.name, code: sug.code, by: sug.id === prev ? 'escolhido' : sug === byName ? 'nome' : 'primeiro' };
+        else { r.pixel = { ok: false }; fail('pixel', 'conta sem pixel: crie um pixel nessa conta no TikTok'); }
+        if (cfg.pixel?.mode === 'name' && !byName && list.length) r.pixel.name_missing = cfg.pixel.name;
+      }
     } catch (e) { r.pixel = { ok: false }; r.pixels = []; fail(errorKind(e.message) === 'token' ? 'token' : 'pixel', `não deu para ler os pixels: ${String(e.message).replace(/^TikTok -?[\d.]+:\s*/, '')}`); }
     try {
       const idr = await get('identity/get/', { advertiser_id: acc.advertiser_id, identity_type: 'CUSTOMIZED_USER' }, { token, retries: 2 });
@@ -586,5 +602,14 @@ export async function checkAccounts(input) {
   };
   const out = [];
   for (const part of chunk(accounts, 4)) out.push(...(await Promise.all(part.map(check))));
-  return { accounts: out, failing: out.filter((r) => !r.ok).length };
+  // pixels do catálogo com nome (das contas), para a tela mostrar e escolher um só para o lote inteiro
+  if (catPx) {
+    const named = new Map();
+    for (const r of out) for (const p of r.pixels || []) if (p.code && !named.has(p.code)) named.set(p.code, p.name);
+    catPx.bound = catPx.codes.map((code) => ({ code, name: named.get(code) || null }));
+    // ainda sem pixel vinculado: os pixels das contas viram as opções para vincular
+    if (!catPx.codes.length) catPx.options = [...new Map(out.flatMap((r) => r.pixels || []).filter((p) => p.code).map((p) => [p.code, { code: p.code, name: p.name, accounts: out.filter((r) => (r.pixels || []).some((x) => x.code === p.code)).length }])).values()];
+    delete catPx.codes;
+  }
+  return { accounts: out, failing: out.filter((r) => !r.ok).length, catalog_pixels: catPx };
 }

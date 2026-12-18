@@ -38,8 +38,9 @@ const INTERESTS = [['10', 'Beleza e cuidados pessoais', 1, ['1001', '1002', '100
 const ACTIONS = [['20', 'Beleza', 'VIDEO_RELATED', 1, ['2001', '2002']], ['2001', 'Maquiagem', 'VIDEO_RELATED', 2], ['2002', 'Cuidados com a pele', 'VIDEO_RELATED', 2],
   ['21', 'Culinária', 'VIDEO_RELATED', 1], ['22', 'Fitness', 'VIDEO_RELATED', 1], ['23', 'Moda', 'VIDEO_RELATED', 1], ['24', 'Compras e varejo', 'VIDEO_RELATED', 1],
   ['30', 'Criadores de beleza', 'CREATOR_RELATED', 1], ['31', 'Criadores de culinária', 'CREATOR_RELATED', 1], ['32', 'Criadores de fitness', 'CREATOR_RELATED', 1]];
+const SHARED_PIXEL = id(); // "Pixel Loja": o mesmo pixel liberado em todas as contas pelo BC (mesmo ID e código)
 for (const a of S.advertisers) {
-  S.pixels[a.advertiser_id] = [{ pixel_id: id(), pixel_code: 'PX' + a.advertiser_id.slice(-6), pixel_name: 'Pixel Loja', events: ['SHOPPING', 'ON_WEB_ORDER', 'INITIATE_ORDER', 'ON_WEB_CART', 'FORM', 'LANDING_PAGE_VIEW'].map((e) => ({ optimization_event: e })) }];
+  S.pixels[a.advertiser_id] = [{ pixel_id: SHARED_PIXEL, pixel_code: 'PXLOJA0001', pixel_name: 'Pixel Loja', events: ['SHOPPING', 'ON_WEB_ORDER', 'INITIATE_ORDER', 'ON_WEB_CART', 'FORM', 'LANDING_PAGE_VIEW'].map((e) => ({ optimization_event: e })) }];
   S.identities[a.advertiser_id] = [];
 }
 // A 1ª conta já tem outra identidade: o anúncio precisa sair com o nome do modelo, não com essa

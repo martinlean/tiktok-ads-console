@@ -355,3 +355,10 @@
 /* Anúncio de catálogo: sem vídeo, esconde rodízio, vídeos por conjunto e atalhos de vídeo */
 .ms-2col.q.gen .ms-novid { display:none; }
 .ms-gen { border-style:dashed; }
+
+/* pixel do catálogo (passo 4) */
+.ms-cpx { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--panel2); margin-bottom:8px; }
+.ms-cpx > div { display:flex; flex-direction:column; min-width:0; }
+.ms-cpx .i { color:var(--ok, var(--accent)); flex:none; }
+.ms-pxcard p { margin:6px 0 8px; }
+.ms-pxcard p .i { vertical-align:-2px; margin-right:4px; }

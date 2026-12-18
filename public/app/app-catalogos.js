@@ -394,6 +394,7 @@ async function catalogPage(id) {
         ${field('Catálogo no TikTok', `${seg('pushmode', [['new', 'Criar um novo'], ['old', 'Usar um existente']], 'new')}<input id="pushcat" class="mono" hidden aria-label="ID do catálogo no TikTok">`, 'Use um existente se o catálogo já foi criado no TikTok Ads Manager.')}
         <button class="btn primary" id="push" ${cat.valid ? '' : 'disabled'}>${ic('upload')}Ligar e enviar ${num(cat.valid)}</button>`
       : `<p class="small muted">${STATUS.tiktok ? 'Conecte um login do TikTok com Business Center em Conexões.' : 'Disponível quando o app do TikTok estiver configurado. Até lá, use o link de feed ou a planilha.'}</p>`}</section>` : ''}
+    ${!local && STATUS.tiktok ? `<section class="ct-box ct-pxbox" id="ctPx"><p class="small faint"><span class="spin"></span>Lendo os pixels do catálogo no TikTok…</p></section>` : ''}
     <div class="ct-pub">${!local ? `<section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('upload')}</span><b>Pela API</b>${tip('Envio direto para o catálogo no Business Center. Depois do primeiro envio, manda só o que mudou.')}</div>
         ${pill('ok', `ligado ao ${esc(bcName[cat.bc_id] || 'BC')}`)}
         <div class="ct-pring">${ctRing([[cat.sent, 'ok']], Math.max(1, cat.valid), `${cat.valid ? Math.round((cat.sent / cat.valid) * 100) : 0}%`, 72)}<span><b class="mono">${num(cat.sent)}</b> de <b class="mono">${num(cat.valid)}</b> válidos já estão no TikTok<small>${changes ? `${ctPlural(changes, 'mudança esperando', 'mudanças esperando')} envio` : 'nada esperando envio'}</small></span></div>
@@ -631,6 +632,18 @@ async function catalogPage(id) {
       st.tab = 'produtos';
       if (r.catalog_id && r.catalog_id !== id) { st.open = r.catalog_id; location.hash = `#catalogos/${encodeURIComponent(r.catalog_id)}`; } else again();
     }));
+    if ($('#ctPx')) {
+      const paintPx = (d) => {
+        const box = $('#ctPx'); if (!box) return;
+        box.innerHTML = `<div class="ct-pbh"><span class="ct-pi">${ic('activity')}</span><b>Pixel do catálogo</b>${tip('O TikTok mede as compras dos anúncios deste catálogo pelos pixels vinculados aqui. Todo lote deste catálogo usa um destes pixels: você não escolhe conta por conta.')}${d.bound.length ? pill('ok', d.bound.length === 1 ? 'vinculado' : `${d.bound.length} vinculados`) : pill('warn', 'sem pixel')}</div>
+          ${d.bound.length ? `<ul class="ct-pxl">${d.bound.map((p) => `<li>${ic('check')}<div><b>${esc(p.name || 'Pixel sem nome')}</b><small class="mono faint">${esc(p.code)}</small></div><span class="small ${p.accounts < d.accounts_total ? 'warn-t' : 'faint'}">em ${p.accounts} de ${d.accounts_total} conta${d.accounts_total === 1 ? '' : 's'}</span></li>`).join('')}</ul>`
+            : '<p class="small muted">Sem pixel vinculado, o lote deste catálogo não sai. Vincule o pixel da loja.</p>'}
+          ${d.options.length ? `<div class="ct-pxadd"><select id="pxPick" aria-label="Pixel para vincular">${d.options.map((p) => `<option value="${esc(p.code)}">${esc(p.name || 'Pixel sem nome')} · em ${p.accounts} de ${d.accounts_total} conta${d.accounts_total === 1 ? '' : 's'}</option>`).join('')}</select><button class="btn${d.bound.length ? '' : ' primary'}" id="pxBind">${ic('link')}Vincular${d.bound.length ? ' outro' : ''}</button></div>` : ''}
+          ${d.bound.some((p) => p.accounts < d.accounts_total) ? '<p class="small faint">Conta sem o pixel fica de fora do lote. Para liberar, no Business Center: Ativos → Pixels → atribuir à conta.</p>' : ''}`;
+        $('#pxBind') && ($('#pxBind').onclick = (e) => run(e.currentTarget, async () => { paintPx(await api('POST', `/api/catalogs/${enc}/pixels`, { pixel_code: $('#pxPick').value })); toast('Pixel vinculado ao catálogo'); }));
+      };
+      api('GET', `/api/catalogs/${enc}/pixels`).then(paintPx).catch((e) => { const box = $('#ctPx'); if (box) box.innerHTML = `<p class="small err-t">Não deu para ler os pixels do catálogo: ${esc(e.message)}</p>`; });
+    }
     $('#feedApi') && ($('#feedApi').onclick = (e) => run(e.currentTarget, async () => { await api('POST', `/api/catalogs/${enc}/feed`, {}); toast('Link de feed cadastrado no TikTok (relê todo dia)'); }));
   }
 

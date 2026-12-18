@@ -342,7 +342,7 @@ ROUTES.massa = async () => {
   $('#fixProd') && ($('#fixProd').onclick = () => { $('#prod').focus(); $('#prod').select(); $('#prod').scrollIntoView({ block: 'center', behavior: 'smooth' }); });
   $('#next') && ($('#next').onclick = (e) => run(e.currentTarget, async () => {
     if (!pxReady(w)) throw new Error('escolha o pixel de cada conta antes de criar');
-    const r = await api('POST', '/api/batches', { ...w, step: undefined });
+    const r = await api('POST', '/api/batches', { ...w, step: undefined, cat_px_missing: undefined, cat_px_gap: undefined });
     ROUTES.massa.w = null;
     toast(`Lote #${r.batch.id} na fila`);
     location.hash = `#lote/${r.batch.id}`;
@@ -355,7 +355,43 @@ const pxReady = (w) => w.advertiser_ids.every((id) => w.pixels?.[id]);
 function massaSyncNext(w, clash) {
   const b = $('#next'); if (!b) return;
   b.disabled = !!clash || !pxReady(w);
-  const why = $('#nextWhy'); if (why) why.hidden = !!clash || pxReady(w);
+  const why = $('#nextWhy'); if (why) { why.hidden = !!clash || pxReady(w); why.textContent = w.cat_px_missing ? 'Vincule um pixel ao catálogo' : w.cat_px_gap ? 'Há conta sem o pixel escolhido' : 'Conferindo o pixel das contas…'; }
+}
+// Pixel do catálogo no passo 4: mostra o(s) pixel(s) vinculado(s) e escolhe um para o lote; sem nenhum, vincula aqui mesmo
+function massaCatPx(w, r, cp, tpl, sync) {
+  const box = $('#msPx'); if (!box) return;
+  const catLink = `#catalogos/${encodeURIComponent(cp.catalog_id)}`;
+  w.cat_px_missing = !cp.bound.length && !cp.error;
+  if (cp.error) {
+    box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo</h2></div><p class="small err-t">${ic('alert')}Não deu para ler os pixels do catálogo no TikTok (${esc(cp.error)}).</p><button class="btn sm" id="cpAgain">${ic('refresh')}Tentar de novo</button>`;
+    $('#cpAgain').onclick = () => { ROUTES.massa.ck = null; massaCheck(w, tpl, false, null); };
+    return;
+  }
+  if (!cp.bound.length) {
+    box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo${tip('O TikTok mede as compras do anúncio de catálogo pelo pixel vinculado ao catálogo. Vinculado uma vez, todo lote deste catálogo já sai com ele.')}</h2>${pill('warn', 'falta')}</div>
+      <p class="small muted">O catálogo <b>${esc(cp.catalog || '')}</b> ainda não tem pixel. Vincule um e ele passa a valer para todos os lotes deste catálogo.</p>
+      ${cp.options?.length ? `<div class="ms-px"><label class="ms-px-row"><span><b>Pixel</b><small class="faint">dos pixels das contas do lote</small></span><select id="cpPick">${cp.options.map((p) => `<option value="${esc(p.code)}">${esc(p.name || 'Pixel sem nome')} · ${p.accounts} de ${r.accounts.length} conta${r.accounts.length === 1 ? '' : 's'}</option>`).join('')}</select></label></div>
+        <div class="row"><button class="btn primary sm" id="cpBind">${ic('link')}Vincular ao catálogo</button><a class="btn sm ghost" href="${catLink}">Abrir o catálogo</a></div>`
+      : `<p class="small warn-t">${ic('alert')}As contas do lote não têm pixel. Crie um pixel no TikTok e libere nas contas.</p>`}`;
+    $('#cpBind') && ($('#cpBind').onclick = (e) => run(e.currentTarget, async () => {
+      await api('POST', `/api/catalogs/${encodeURIComponent(cp.catalog_id)}/pixels`, { pixel_code: $('#cpPick').value });
+      toast('Pixel vinculado ao catálogo');
+      ROUTES.massa.ck = null; w.pixel_code = $('#cpPick').value;
+      await massaCheck(w, tpl, false, null);
+    }));
+    return;
+  }
+  const chosen = cp.bound.find((p) => p.code === w.pixel_code) || cp.bound[0];
+  const missing = r.accounts.filter((a) => a.ok && !(a.pixels || []).some((p) => p.code === chosen.code));
+  const noEvent = r.accounts.filter((a) => (a.pixels || []).find((p) => p.code === chosen.code)?.has_event === false);
+  w.cat_px_gap = missing.length;
+  box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo${tip('Os pixels vêm do catálogo. Para vincular outro, abra o catálogo → Publicar.')}</h2>${pill('ok', 'do catálogo')}</div>
+    ${cp.bound.length === 1 ? `<div class="ms-cpx">${ic('check')}<div><b>${esc(chosen.name || 'Pixel sem nome')}</b><small class="faint mono">${esc(chosen.code)}</small></div></div>`
+      : `<div class="ms-px"><label class="ms-px-row"><span><b>Pixel do lote</b><small class="faint">${cp.bound.length} vinculados ao catálogo</small></span><select id="cpSel">${cp.bound.map((p) => `<option value="${esc(p.code)}"${p.code === chosen.code ? ' selected' : ''}>${esc(p.name || 'Pixel sem nome')} · ${esc(p.code.slice(-6))}</option>`).join('')}</select></label></div>`}
+    ${missing.length ? `<p class="small warn-t">${ic('alert')}${missing.length === 1 ? `A conta <b>${esc(missing[0].name)}</b> não tem` : `${missing.length} contas não têm`} este pixel liberado: escolha outro ou tire ${missing.length === 1 ? 'a conta' : 'as contas'} do lote.</p>` : ''}
+    ${noEvent.length ? `<p class="small warn-t">${ic('alert')}Este pixel não tem o evento “${esc(tplEvent(noEvent[0].event))}” que o modelo usa: o TikTok recusa o conjunto.</p>` : ''}
+    <a class="small" href="${catLink}">Ver os pixels do catálogo</a>`;
+  $('#cpSel') && ($('#cpSel').onchange = (e) => { w.pixel_code = e.target.value; cp.fill(); massaCatPx(w, r, cp, tpl, sync); sync(); });
 }
 async function massaCheck(w, tpl, locked, clash) {
   const box = $('#msCheck');
@@ -375,7 +411,18 @@ async function massaCheck(w, tpl, locked, clash) {
       keep[a.advertiser_id] = a.pixels.some((p) => p.id === cur) ? cur : a.pixel?.id || a.pixels[0].id;
     }
     w.pixels = keep;
-    const withPx = r.accounts.filter((a) => a.pixels?.length);
+    const cp = r.catalog_pixels;
+    // Lote de catálogo: um pixel só para o lote inteiro, entre os vinculados ao catálogo
+    if (cp) {
+      const codes = cp.bound.map((p) => p.code);
+      if (!codes.length) w.pixels = {};
+      else {
+        if (!codes.includes(w.pixel_code)) w.pixel_code = r.accounts.find((a) => a.pixel?.code && codes.includes(a.pixel.code))?.pixel.code || codes[0];
+        const fill = () => { const next = {}; for (const a of r.accounts) { const p = (a.pixels || []).find((x) => x.code === w.pixel_code); if (p) next[a.advertiser_id] = p.id; } w.pixels = next; };
+        fill(); cp.fill = fill;
+      }
+    }
+    const withPx = cp ? [] : r.accounts.filter((a) => a.pixels?.length);
     const hint = (a) => a.pixel?.name_missing ? `<small class="warn-t">sem o pixel “${esc(a.pixel.name_missing)}” do modelo: escolha um</small>`
       : a.pixels.length === 1 ? '<small class="faint">único pixel da conta</small>'
       : `<small class="faint">${a.pixels.length} pixels na conta${a.pixel?.by === 'nome' ? ' · marcado pelo nome do modelo' : ''}</small>`;
@@ -386,7 +433,8 @@ async function massaCheck(w, tpl, locked, clash) {
 `;
     // Pixel de cada conta: cartão próprio, acima dos avisos
     const pxBox = $('#msPx');
-    pxBox.hidden = !withPx.length;
+    pxBox.hidden = !withPx.length && !cp;
+    if (cp) { massaCatPx(w, r, cp, tpl, () => massaSyncNext(w, clash)); massaSyncNext(w, clash); return; }
     pxBox.innerHTML = withPx.length ? `<div class="ms-ch"><h2>Pixel de cada conta${tip('O conjunto de anúncios usa o pixel escolhido aqui para medir as compras. Confira conta por conta: o sistema nunca escolhe sozinho.')}</h2></div>
       <div class="ms-px">${withPx.map((a) => `<label class="ms-px-row"><span><b>${esc(a.name)}</b>${hint(a)}</span><select data-px="${esc(a.advertiser_id)}" aria-label="Pixel da conta ${esc(a.name)}">${a.pixels.map((p) => `<option value="${esc(p.id)}"${p.id === String(w.pixels[a.advertiser_id]) ? ' selected' : ''}>${esc(p.name || 'Pixel sem nome')} · final ${esc(p.id.slice(-6))}${p.has_event === false ? ' · sem o evento' : ''}</option>`).join('')}</select><small class="warn-t" data-evw="${esc(a.advertiser_id)}"></small></label>`).join('')}</div>` : '';
     $('#ckDrop') && ($('#ckDrop').onclick = () => { const drop = new Set(bad.map((a) => a.advertiser_id)); w.advertiser_ids = w.advertiser_ids.filter((x) => !drop.has(x)); ROUTES.massa.ck = null; toast(`${drop.size} conta${drop.size === 1 ? '' : 's'} fora do lote`); route(); });

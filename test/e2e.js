@@ -446,6 +446,35 @@ try {
       assert.equal(c.store_feed_url, null, 'desliga o feed da loja');
       await http('DELETE', `/api/catalogs/${fc}`);
     }
+    // Pixel do catálogo: o lote de catálogo usa só os pixels vinculados ao catálogo (um para o lote inteiro)
+    {
+      const px = await http('GET', `/api/catalogs/${catalog_id}/pixels`);
+      assert.deepEqual(px.bound.map((p) => [p.code, p.name]), [['PXLOJA0001', 'Pixel Loja']], JSON.stringify(px.bound));
+      assert.equal(px.bound[0].accounts, px.accounts_total, 'pixel da loja liberado em todas as contas do BC');
+      const promo = px.options.find((p) => p.name === 'Pixel Promo');
+      assert.ok(promo && promo.accounts === 1, 'pixel só de uma conta aparece para vincular');
+      const ck = await http('POST', '/api/batches/check', { template_id: tGen.id, advertiser_ids: active.slice(0, 2) });
+      assert.deepEqual(ck.catalog_pixels.bound, [{ code: 'PXLOJA0001', name: 'Pixel Loja' }]);
+      assert.ok(ck.accounts.every((a) => a.ok && a.pixels.length === 1 && a.pixels[0].code === 'PXLOJA0001' && a.pixel.by === 'catalogo'), 'conta só oferece o pixel do catálogo');
+      // catálogo novo, sem pixel: a conferência pede para vincular e oferece os pixels das contas
+      const { catalog_id: c2 } = await http('POST', '/api/catalogs', { bc_id: bc, name: 'Sem pixel', region: 'BR', currency: 'BRL' });
+      const t2 = await http('POST', '/api/templates', { name: 'Catálogo sem pixel', kind: 'catalog_ads', config: { ...genCfg, catalog: { ...genCfg.catalog, catalog_id: c2 } } });
+      const ck2 = await http('POST', '/api/batches/check', { template_id: t2.id, advertiser_ids: active.slice(0, 2) });
+      assert.equal(ck2.catalog_pixels.bound.length, 0);
+      assert.deepEqual(ck2.catalog_pixels.options.map((p) => [p.code, p.accounts]).sort(), [['PXLOJA0001', 2], [promo.code, 1]].sort());
+      // vincula o pixel que só a 1ª conta tem: a 2ª conta falha com o motivo
+      const after = await http('POST', `/api/catalogs/${c2}/pixels`, { pixel_code: promo.code });
+      assert.deepEqual(after.bound.map((p) => p.code), [promo.code]);
+      assert.equal((await mock()).catalogPixels[c2].length, 1, 'vinculado no TikTok');
+      await http('POST', `/api/catalogs/${c2}/pixels`, { pixel_code: promo.code });
+      assert.equal((await mock()).catalogPixels[c2].length, 1, 'vincular de novo não duplica');
+      const ck3 = await http('POST', '/api/batches/check', { template_id: t2.id, advertiser_ids: active.slice(0, 2) });
+      assert.ok(ck3.accounts[0].ok && ck3.accounts[0].pixels[0].code === promo.code);
+      assert.ok(!ck3.accounts[1].ok && /não está liberado nesta conta/.test(ck3.accounts[1].problems[0].text), JSON.stringify(ck3.accounts[1].problems));
+      await assert.rejects(http('POST', `/api/catalogs/${c2}/pixels`, { pixel_code: 'NAOEXISTE' }), /não está em nenhuma conta/);
+      await http('DELETE', `/api/templates/${t2.id}`); await http('DELETE', `/api/catalogs/${c2}`);
+    }
+    ok('pixel do catálogo: vinculado uma vez, o lote só oferece esse pixel; conta sem ele é avisada; catálogo sem pixel vincula na hora');
     ok('feed da loja: relê no intervalo, atualiza pelo SKU, quem sai fica fora de estoque e o que mudou vai sozinho ao TikTok');
     // Foto da identidade: sobe a foto em cada conta, cria a identidade com nome + foto e reaproveita no lote seguinte
     {
