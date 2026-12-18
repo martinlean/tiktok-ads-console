@@ -144,7 +144,7 @@ export async function createBatch(input) {
   if (noPixel.length) throw Object.assign(new Error(`escolha o pixel de cada conta antes de criar o lote (falta em: ${noPixel.map((a) => a.name).join(', ')})`), { status: 400 });
   const chosen = Object.fromEntries(accs.map((a) => [a.advertiser_id, pixels[a.advertiser_id]]));
   const batch = await one(`INSERT INTO batches(name, template_id, kind, config, workspace_id) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [input.name || `Lote ${new Date().toLocaleString('pt-BR')}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, pixel: { ...(tpl.config?.pixel || {}), by_account: chosen }, input: { ...input, pixels: chosen } }), ws()]);
+    [input.name || `Lote ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`, tpl.id, tpl.kind, JSON.stringify({ ...tpl.config, pixel: { ...(tpl.config?.pixel || {}), by_account: chosen }, input: { ...input, pixels: chosen } }), ws()]);
   const plan = await planBatch({ ...input, batchNo: batch.id });
   if (plan.blocked) { await q('DELETE FROM batches WHERE id = $1', [batch.id]); throw new Error(plan.warnings.at(-1)); }
   for (const it of plan.items) {

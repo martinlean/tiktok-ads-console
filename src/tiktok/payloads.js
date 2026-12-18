@@ -12,7 +12,7 @@
 //     com todos os vídeos e textos, para o TikTok combinar e otimizar.
 // Campos conferidos na especificação oficial (SDK tiktok/tiktok-business-api-sdk, yml_files/smart_plus_*).
 import { createHash } from 'node:crypto';
-import { tiktokTime } from '../util.js';
+import { tiktokTime, brTime } from '../util.js';
 
 export const KINDS = {
   web: { label: 'Conversão no site: controle manual', smart: true, manual: true, catalog: false },
@@ -116,8 +116,8 @@ export function adgroupBody(kind, cfg, ctx) {
     ...(manualPlacements ? { placements: cfg.placements } : {}),
     ...(campaignBudget(kind, cfg) ? {} : budgetFields(cfg.budget)),
     schedule_type: cfg.schedule?.end ? 'SCHEDULE_START_END' : 'SCHEDULE_FROM_NOW',
-    schedule_start_time: tiktokTime(cfg.schedule?.start ? new Date(cfg.schedule.start) : new Date(Date.now() + 10 * 60000)),
-    ...(cfg.schedule?.end ? { schedule_end_time: tiktokTime(new Date(cfg.schedule.end)) } : {}),
+    schedule_start_time: tiktokTime(cfg.schedule?.start ? brTime(cfg.schedule.start) : new Date(Date.now() + 10 * 60000)),
+    ...(cfg.schedule?.end ? { schedule_end_time: tiktokTime(brTime(cfg.schedule.end)) } : {}),
     operation_status: 'DISABLE',
   };
   if (KINDS[kind]?.catalog) {

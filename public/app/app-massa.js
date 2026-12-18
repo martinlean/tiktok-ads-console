@@ -273,7 +273,16 @@ ROUTES.massa = async () => {
   }
 
   /* ---------- Passo 4: revisão ---------- */
-  const p = await api('POST', '/api/batches/preview', w);
+  let p;
+  try { p = await api('POST', '/api/batches/preview', w); }
+  catch (e) {
+    const msg = String(e.message || e).replace(/^Erro:\s*/, '');
+    const cat = tpl.config?.catalog?.catalog_id;
+    wiz.innerHTML = `<div class="ms-block">${ic('error')}<div><b>Não dá para montar este lote</b><span>${esc(msg)}</span></div>${cat ? `<a class="btn" href="#catalogos/${esc(cat)}">${ic('catalogos')}Ver o catálogo</a>` : ''}</div>
+      <div class="ms-foot"><div class="push"><button class="btn" id="back">${ic('back')}Voltar</button><button class="btn" id="toTpl">${ic('modelos')}Trocar o modelo</button></div></div>`;
+    bindBack(); $('#toTpl').onclick = () => go(1);
+    return;
+  }
   const t = p.totals;
   const cur = Object.keys(t.dailyBudget);
   const one = cur.length === 1 ? (cur[0] === '?' ? 'BRL' : cur[0]) : null;

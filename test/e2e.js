@@ -436,6 +436,9 @@ try {
   {
     const { offeredKinds } = await import('../src/tiktok/payloads.js');
     assert.deepEqual(offeredKinds('catalog_ads,catalog_ads_smart'), ['catalog_ads', 'catalog_ads_smart'], 'padrão: só anúncio de catálogo');
+    const { brTime, tiktokTime } = await import('../src/util.js');
+    assert.equal(tiktokTime(brTime('2026-12-18T10:00')), '2026-12-18 13:00:00', 'início do modelo é horário de Brasília');
+    assert.equal(tiktokTime(brTime('2026-12-18T22:30')), '2026-12-19 01:30:00');
     assert.ok(offeredKinds('all').includes('web'));
   }
   ok('rodízio na ordem marcada; modelos com contagem de uso; lotes com nº de contas; erro com causa (error_kind)');

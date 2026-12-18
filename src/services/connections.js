@@ -29,7 +29,7 @@ export async function exchangeCode(authCode, { reconnect } = {}) {
     return old.id;
   }
   const conn = await one('INSERT INTO connections(label, token_enc, scope, workspace_id) VALUES ($1, $2, $3, $4) RETURNING id',
-    [`Conexão de ${new Date().toLocaleDateString('pt-BR')}`, encrypt(data.access_token), JSON.stringify(data.scope || null), ws()]);
+    [`Conexão de ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`, encrypt(data.access_token), JSON.stringify(data.scope || null), ws()]);
   await logEvent('info', 'conexoes', `nova conexão #${conn.id} (${(data.advertiser_ids || []).length} contas)`, 'conexao.nova', { connection_id: conn.id, accounts: (data.advertiser_ids || []).length });
   await syncConnection(conn.id, { force: true });
   return conn.id;

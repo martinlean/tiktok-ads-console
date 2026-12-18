@@ -7,6 +7,8 @@ export function dayIn(tz, d = new Date()) {
   catch { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); }
 }
 // "YYYY-MM-DD HH:MM:SS" em UTC
+// Data e hora digitadas no modelo ("AAAA-MM-DDTHH:MM", sem fuso) são horário de Brasília (o servidor roda em UTC).
+export function brTime(s) { const v = String(s || ''); return new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(v) ? `${v.length === 16 ? `${v}:00` : v}-03:00` : v); }
 export function tiktokTime(d = new Date()) { return d.toISOString().slice(0, 19).replace('T', ' '); }
 // Preenche o padrão de nome: {produto} {data} {conta} {n} {video} {lote}
 export function fillName(pattern, vars) {
