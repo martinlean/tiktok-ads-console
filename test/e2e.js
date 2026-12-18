@@ -766,20 +766,31 @@ try {
   // Por BC e por conta, e filtro: a soma das partes bate com o total; filtrado não conta venda sem atribuição
   {
     const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.01;
-    const byBcRows = (await http('GET', '/api/overview?level=bc')).rows;
-    assert.ok(byBcRows.length >= 1 && near(byBcRows.reduce((x, r) => x + Number(r.spend), 0), ov.totals.spend));
+    // O worker relê o gasto a cada 60 s e no simulador o gasto dos conjuntos ligados cresce com o tempo: compara as partes
+    // com o total lido na mesma hora e, se uma leitura do worker cair no meio, repete (o total antes e depois tem de bater).
+    const totalNow = async () => Number((await http('GET', '/api/overview?level=adgroup')).totals.spend);
+    let snap;
+    for (let tries = 0; tries < 4 && !snap; tries++) {
+      const before = await totalNow();
+      const byBcRows = (await http('GET', '/api/overview?level=bc')).rows;
+      const accRows = (await http('GET', '/api/overview?level=account')).rows.filter((r) => Number(r.spend) > 0);
+      const filtered = [];
+      for (const r of accRows) filtered.push([r, await http('GET', `/api/overview?level=campaign&acc=${r.id}`)]);
+      if (near(before, await totalNow())) snap = { total: before, byBcRows, accRows, filtered };
+    }
+    assert.ok(snap, 'gasto parou de mudar entre duas leituras');
+    const { total, byBcRows, accRows, filtered } = snap;
+    assert.ok(byBcRows.length >= 1 && near(byBcRows.reduce((x, r) => x + Number(r.spend), 0), total), 'soma por BC = total');
     assert.ok(byBcRows.every((r) => r.name && r.accounts >= 1));
-    const accRows = (await http('GET', '/api/overview?level=account')).rows.filter((r) => Number(r.spend) > 0);
     assert.ok(accRows.length >= 2, 'gasto em 2+ contas');
     let sumSpend = 0, sumSales = 0;
-    for (const r of accRows) {
-      const f = await http('GET', `/api/overview?level=campaign&acc=${r.id}`);
+    for (const [r, f] of filtered) {
       assert.ok(near(f.totals.spend, r.spend), `filtro da conta ${r.id}`);
       assert.equal(f.totals.unattributed, 0);
       assert.ok(f.rows.every((x) => x.account === r.name || !x.account));
       sumSpend += Number(f.totals.spend); sumSales += f.totals.sales;
     }
-    assert.ok(near(sumSpend, ov.totals.spend));
+    assert.ok(near(sumSpend, total), 'soma por conta = total');
     assert.equal(sumSales, 1, 'só a venda atribuída entra no filtro');
     const bcId = (await q("SELECT bc_id FROM accounts WHERE bc_id IS NOT NULL LIMIT 1")).rows[0]?.bc_id;
     if (bcId) assert.ok((await http('GET', `/api/overview?bc=${bcId}`)).totals.spend > 0);
