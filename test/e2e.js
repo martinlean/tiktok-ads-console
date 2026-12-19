@@ -637,6 +637,70 @@ try {
       await http('DELETE', `/api/catalogs/${lm.catalog_id}`);
     }
     ok('Meta: catálogo publicado por feed no formato da Meta (com vídeo), lido de hora em hora; aprovado, reprovado com motivo e desatualizado; diário no fuso do Pacífico, parado e de volta; pixel ligado ao catálogo');
+    // Meta, etapa 3: modelo da Meta, conferência, lote (tudo pausado, 1 anúncio por produto), revisão, ativar e pausar
+    {
+      const metaTick = async () => (await fetch(`http://localhost:${MOCK}/__metatick`, { method: 'POST' })).json();
+      const metaState = async () => (await fetch(`http://localhost:${MOCK}/__metastate`)).json();
+      const mconn = (await q('SELECT id FROM meta_connections WHERE NOT revoked ORDER BY id LIMIT 1')).rows[0].id;
+      const lb = await http('POST', '/api/catalogs', { name: 'Loja Lote Meta', currency: 'BRL' });
+      const pr = (sku, title, video) => ({ sku_id: sku, title, description: `${title} para teste`, price: 79.9, link: `https://loja.exemplo.com/${sku}`, image_link: `https://img.exemplo.com/${sku}.jpg`, brand: 'Marca', ...(video ? { video_link: `https://loja.exemplo.com/videos/${sku}.mp4` } : {}) });
+      await http('POST', `/api/catalogs/${lb.catalog_id}/products`, { products: [pr('N1', 'Kit Norte', true), pr('N2', 'Kit Sem Vídeo', false), pr('N3', 'Kit Sul', true)] });
+      await http('POST', `/api/catalogs/${lb.catalog_id}/meta`, { connection_id: mconn });
+      const tM = await http('POST', '/api/templates', { name: 'Meta Loja', platform: 'meta', config: { mode: 'advantage', catalog: { catalog_id: lb.catalog_id }, page_id: 'pg_1', budget: { amount: 20 }, ad: { text: 'Confira o kit', call_to_action: 'SHOP_NOW' }, targeting: { countries: ['BR'], age_min: 18, age_max: 65 }, product: 'kitmeta' } });
+      assert.deepEqual([tM.platform, tM.kind], ['meta', 'meta_catalog']);
+      await assert.rejects(http('POST', '/api/batches/preview', { template_id: tM.id, advertiser_ids: ['act_1001'], campaigns_per_account: 1 }), /a Meta ainda não leu o feed/);
+      await metaTick(); await metaTick();
+      await http('POST', `/api/catalogs/${lb.catalog_id}/meta/review`);
+      const pvM = await http('POST', '/api/batches/preview', { template_id: tM.id, advertiser_ids: ['act_1001'], campaigns_per_account: 2 });
+      assert.deepEqual([pvM.platform, pvM.totals.campaigns, pvM.totals.ads], ['meta', 2, 4], 'só os produtos com vídeo: 2 por campanha');
+      assert.ok(pvM.warnings.some((w) => /1 produto\(s\) do catálogo sem vídeo/.test(w)), JSON.stringify(pvM.warnings));
+      // conferência: conta sem pagamento e desativada falham; sem pixel ligado ao catálogo a tela pede para ligar
+      let ckM = await http('POST', '/api/batches/check', { template_id: tM.id, advertiser_ids: ['act_1001', 'act_1002', 'act_1003'] });
+      assert.equal(ckM.catalog_pixels.bound.length, 0);
+      await http('POST', `/api/catalogs/${lb.catalog_id}/meta/pixels`, { pixel_id: 'px_900' });
+      ckM = await http('POST', '/api/batches/check', { template_id: tM.id, advertiser_ids: ['act_1001', 'act_1002', 'act_1003'] });
+      assert.deepEqual(ckM.catalog_pixels.bound, [{ code: 'px_900', name: 'Pixel Loja (Meta)' }]);
+      assert.deepEqual(ckM.accounts.map((a) => [a.advertiser_id, a.ok, a.pixels.map((p) => p.id).join()]), [['act_1001', true, 'px_900'], ['act_1002', false, ''], ['act_1003', false, '']]);
+      assert.match(ckM.accounts[1].problems[0].text, /sem forma de pagamento/);
+      assert.deepEqual(ckM.accounts[0].identity, { ok: true, name: 'Loja Teste', instagram: 'lojateste', create: false });
+      await assert.rejects(http('POST', '/api/batches', { template_id: tM.id, advertiser_ids: ['act_1002'], pixels: { act_1002: 'px_900' } }), /não podem receber lote/);
+      await assert.rejects(http('POST', '/api/batches', { template_id: tM.id, advertiser_ids: ['act_1001'] }), /escolha o pixel/);
+      const bM = await http('POST', '/api/batches', { template_id: tM.id, advertiser_ids: ['act_1001'], campaigns_per_account: 2, pixels: { act_1001: 'px_900' }, name: 'Lote Meta' });
+      assert.equal(bM.batch.platform, 'meta');
+      const dM = await waitBatch(bM.batch.id);
+      assert.ok(dM.items.every((i) => i.state === 'done'), JSON.stringify(dM.items.map((i) => i.error)));
+      let st = await metaState();
+      const objs = Object.entries(st.objs).map(([id, o]) => ({ id, ...o }));
+      const camps = objs.filter((o) => o.type === 'campaign' && dM.items.some((i) => i.campaign_id === o.id));
+      assert.equal(camps.length, 2); assert.ok(camps.every((c) => c.status === 'PAUSED' && c.promoted_object.product_catalog_id), 'campanhas de vendas com catálogo, pausadas');
+      const sets = objs.filter((o) => o.type === 'adset' && camps.some((c) => c.id === o.campaign_id));
+      assert.ok(sets.length === 2 && sets.every((x) => x.daily_budget === 2000 && x.promoted_object.pixel_id === 'px_900' && x.promoted_object.custom_event_type === 'PURCHASE' && x.targeting.targeting_automation.advantage_audience === 1), 'conjunto: R$ 20 em centavos, pixel do catálogo, Advantage+');
+      const adsM = objs.filter((o) => o.type === 'ad' && sets.some((x) => x.id === o.adset_id));
+      assert.equal(adsM.length, 4); assert.deepEqual([...new Set(adsM.map((a) => a.sku))].sort(), ['N1', 'N3'], 'um anúncio por produto com vídeo');
+      const cr0 = st.objs[adsM[0].creative_id];
+      assert.ok(cr0.spec.page_id === 'pg_1' && cr0.spec.instagram_user_id === 'ig_1' && cr0.dof.creative_features_spec.standard_enhancements.enroll_status === 'OPT_OUT' && /utm_medium=paid/.test(cr0.url_tags), 'Página, Instagram, UTMs e sem melhorias automáticas');
+      // a Meta revisa: N3 reprovado com o motivo
+      await fetch(`http://localhost:${MOCK}/__metareview`, { method: 'POST', body: JSON.stringify({ reject_sku: 'N3' }) });
+      const { syncReview } = await import('../src/services/bulk.js');
+      await q(`UPDATE batch_items SET review=NULL WHERE batch_id=$1`, [bM.batch.id]);
+      await W(() => syncReview(500));
+      const rvM = (await http('GET', `/api/batches/${bM.batch.id}`)).items.flatMap((i) => i.review.ads);
+      assert.deepEqual([rvM.filter((a) => a.status === 'APPROVED').length, rvM.filter((a) => a.status === 'REJECTED').length], [2, 2]);
+      assert.ok(rvM.find((a) => a.status === 'REJECTED').reason.includes('promete resultado'), 'motivo da reprovação');
+      const acM = await http('POST', `/api/batches/${bM.batch.id}/activate`, { onlyApproved: true });
+      assert.deepEqual([acM.campaigns, acM.ads, acM.errors.length], [2, 2, 0]);
+      st = await metaState();
+      assert.ok(Object.values(st.objs).filter((o) => o.type === 'ad' && o.sku === 'N1').every((o) => o.status === 'ACTIVE') && Object.values(st.objs).filter((o) => o.type === 'ad' && o.sku === 'N3').every((o) => o.status === 'PAUSED'), 'só os aprovados ligam');
+      const paM = await http('POST', `/api/batches/${bM.batch.id}/pause`);
+      assert.equal(paM.campaigns, 2);
+      const st2 = await metaState();
+      assert.ok(camps.every((c) => st2.objs[c.id].status === 'PAUSED'), 'pausar desliga as campanhas na Meta');
+      assert.ok((await http('GET', `/api/batches/${bM.batch.id}`)).batch.paused_at);
+      // os lotes do TikTok não mudam: a lista traz a plataforma
+      assert.ok((await http('GET', '/api/batches')).some((b) => b.id === bM.batch.id && b.platform === 'meta'));
+      await http('DELETE', `/api/templates/${tM.id}`);
+    }
+    ok('Meta: modelo próprio, conferência (pagamento, Página, pixel do catálogo), lote com campanhas de vendas pausadas e 1 anúncio por produto com vídeo, revisão com motivo, ativa só aprovados e pausa');
     ok('pixel do catálogo: vinculado uma vez, o lote só oferece esse pixel; conta sem ele é avisada; catálogo sem pixel vincula na hora');
     ok('feed da loja: relê no intervalo, atualiza pelo SKU, quem sai fica fora de estoque e o que mudou vai sozinho ao TikTok');
     // Foto da identidade: sobe a foto em cada conta, cria a identidade com nome + foto e reaproveita no lote seguinte

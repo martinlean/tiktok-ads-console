@@ -425,7 +425,7 @@ async function hubpay(req, res, u) {
 }
 
 let STORE_FEED = {};
-const META = { cats: [], feeds: [], products: {}, sources: {} };
+const META = { cats: [], feeds: [], products: {}, sources: {}, objs: {}, seq: 0 };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${port}`);
   // Página de autorização simulada: aprova na hora e volta ao redirect_uri
@@ -504,6 +504,13 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(outR));
   }
+  // A Meta revisa os anúncios: aprova todos (pausados continuam pausados) e reprova os do SKU pedido
+  if (u.pathname === '/__metareview' && req.method === 'POST') {
+    let raw = ''; for await (const ch of req) raw += ch;
+    const b = JSON.parse(raw || '{}');
+    for (const o of Object.values(META.objs)) if (o.type === 'ad' && o.effective_status === 'PENDING_REVIEW') o.effective_status = o.sku === b.reject_sku ? 'DISAPPROVED' : o.status;
+    res.writeHead(200); return res.end('ok');
+  }
   if (u.pathname === '/__metastate') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(META)); }
   if (u.pathname === '/__meta' && req.method === 'POST') {
     let raw = ''; for await (const ch of req) raw += ch;
@@ -516,7 +523,7 @@ const server = http.createServer(async (req, res) => {
     back.searchParams.set('code', 'meta_code'); back.searchParams.set('state', u.searchParams.get('state'));
     res.writeHead(302, { Location: back.toString() }); return res.end();
   }
-  const mg = u.pathname.match(/^\/graph\/v[\d.]+\/(.+)$/);
+  const mg = u.pathname.match(/^\/graph\/v[\d.]+\/(.*)$/);
   if (mg) {
     const out = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     const path = mg[1];
@@ -567,6 +574,50 @@ const server = http.createServer(async (req, res) => {
     const ce = path.match(/^(cat_m\d+)\/external_event_sources$/);
     if (ce && req.method === 'POST') { const ids = J(P.external_event_sources); if (!Array.isArray(ids)) return out(400, { error: { code: 100, message: 'external_event_sources must be an array' } }); META.sources[ce[1]] = ids.map(String); return out(200, { success: true }); }
     if (ce) return data((META.sources[ce[1]] || []).map((id) => ({ id, name: id === 'px_900' ? 'Pixel Loja (Meta)' : id })));
+    // ---- campanhas, conjuntos, criativos e anúncios (tudo nasce pausado) ----
+    const O = META.objs;
+    const newId = (p) => `${p}_${++META.seq}`;
+    const ps = path.match(/^(cat_m\d+)\/product_sets$/);
+    if (ps && req.method === 'POST') { const flt = J(P.filter); if (!P.name || !flt?.retailer_id) return out(400, { error: { code: 100, message: 'Invalid filter' } }); const id = newId('pset'); O[id] = { type: 'set', catalog: ps[1], filter: flt }; return out(200, { id }); }
+    const ac = path.match(/^(act_\d+)\/(campaigns|adsets|adcreatives|ads)$/);
+    if (ac && req.method === 'POST') {
+      const [, act, kind] = ac;
+      if (kind === 'campaigns') {
+        const po = J(P.promoted_object) || {};
+        if (P.objective !== 'OUTCOME_SALES' || !po.product_catalog_id) return out(400, { error: { code: 100, message: 'Invalid parameter: objective/promoted_object' } });
+        if (P.status !== 'PAUSED') return out(400, { error: { code: 100, message: '(simulador) o Kardume só cria pausado' } });
+        const id = newId('camp'); O[id] = { type: 'campaign', act, name: P.name, status: 'PAUSED', promoted_object: po }; return out(200, { id });
+      }
+      if (kind === 'adsets') {
+        const po = J(P.promoted_object) || {}, tg = J(P.targeting) || {};
+        const pix = act === 'act_1001' ? ['px_900', 'px_901'] : act === 'act_1002' ? ['px_900'] : [];
+        if (!O[P.campaign_id] || !(Number(P.daily_budget) > 0) || !po.product_set_id || !tg.geo_locations) return out(400, { error: { code: 100, message: 'Invalid parameter: adset' } });
+        if (!pix.includes(po.pixel_id)) return out(400, { error: { code: 100, message: 'The pixel is not accessible by this ad account', error_user_msg: 'O pixel não está compartilhado com esta conta de anúncios.' } });
+        const id = newId('aset'); O[id] = { type: 'adset', act, campaign_id: P.campaign_id, name: P.name, status: 'PAUSED', daily_budget: Number(P.daily_budget), promoted_object: po, targeting: tg }; return out(200, { id });
+      }
+      if (kind === 'adcreatives') {
+        const os = J(P.object_story_spec) || {};
+        if (!P.product_set_id || !O[P.product_set_id] || !os.page_id || !os.template_data) return out(400, { error: { code: 100, message: 'Invalid parameter: creative' } });
+        const id = newId('cr'); O[id] = { type: 'creative', act, product_set_id: P.product_set_id, spec: os, url_tags: P.url_tags, dof: J(P.degrees_of_freedom_spec) }; return out(200, { id });
+      }
+      const cr = J(P.creative) || {};
+      if (!O[P.adset_id] || !O[cr.creative_id] || P.status !== 'PAUSED') return out(400, { error: { code: 100, message: 'Invalid parameter: ad' } });
+      const sku = O[O[cr.creative_id].product_set_id].filter.retailer_id.eq;
+      const id = newId('ad'); O[id] = { type: 'ad', act, adset_id: P.adset_id, name: P.name, status: 'PAUSED', creative_id: cr.creative_id, sku, effective_status: 'PENDING_REVIEW' }; return out(200, { id });
+    }
+    const lst = path.match(/^(act_\d+|camp_\d+|aset_\d+)\/(campaigns|adsets|ads)$/);
+    if (lst) {
+      const [, parent, kind] = lst;
+      const type = { campaigns: 'campaign', adsets: 'adset', ads: 'ad' }[kind];
+      return data(Object.entries(O).filter(([, o]) => o.type === type && (o.act === parent || o.campaign_id === parent || o.adset_id === parent)).map(([id, o]) => ({ id, name: o.name })));
+    }
+    if (O[path] && req.method === 'POST') {
+      if (!['ACTIVE', 'PAUSED'].includes(P.status)) return out(400, { error: { code: 100, message: 'Invalid status' } });
+      O[path].status = P.status;
+      if (O[path].type === 'ad' && O[path].effective_status !== 'DISAPPROVED' && O[path].effective_status !== 'PENDING_REVIEW') O[path].effective_status = P.status;
+      return out(200, { success: true });
+    }
+    if (path === '' && P.ids) return out(200, Object.fromEntries(P.ids.split(',').filter((id) => O[id]).map((id) => [id, { id, effective_status: O[id].effective_status, ...(O[id].effective_status === 'DISAPPROVED' ? { ad_review_feedback: { global: { 'Políticas de Publicidade': 'O anúncio promete resultado que o produto não entrega.' } } } : {}) }])));
     if (path === 'B100/client_product_catalogs') return data([]);
     return out(400, { error: { code: 803, message: `(simulador) caminho desconhecido: ${path}` } });
   }

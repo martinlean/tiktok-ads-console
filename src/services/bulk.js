@@ -11,6 +11,7 @@ import { fillName, dayIn, chunk } from '../util.js';
 import { ws } from '../tenant.js';
 import { config } from '../config.js';
 import { resolveAudiences, audienceWarnings } from './targeting.js';
+import { planMetaBatch, checkMetaAccounts, createMetaBatch, processMetaItem, activateMetaBatch, pauseMetaBatch, syncMetaBatchReview } from './meta-bulk.js';
 
 const ownBatch = async (id) => {
   const b = await one('SELECT * FROM batches WHERE workspace_id=$1 AND id=$2', [ws(), id]);
@@ -61,6 +62,7 @@ export async function catalogWait(catalogId, minutes = config.catalogWaitMin) {
 export async function planBatch(input) {
   const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw new Error('modelo não encontrado');
+  if (tpl.platform === 'meta') return planMetaBatch(tpl, input);
   const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [input.advertiser_ids || [], ws()]);
   if (!accounts.length) throw new Error('escolha ao menos uma conta');
   const videos = input.video_ids?.length ? await all('SELECT id, name FROM videos WHERE workspace_id=$2 AND id = ANY($1) ORDER BY id', [input.video_ids, ws()]) : [];
@@ -162,6 +164,7 @@ export async function planBatch(input) {
 export async function createBatch(input) {
   const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw new Error('modelo não encontrado');
+  if (tpl.platform === 'meta') return createMetaBatch(tpl, input);
   const wait = KINDS[tpl.kind]?.catalog ? await catalogWait(tpl.config?.catalog?.catalog_id) : null;
   if (wait) throw Object.assign(new Error(wait.message), { status: 400 });
   const manual = await all('SELECT name FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1) AND connection_id IS NULL', [input.advertiser_ids || [], ws()]);
@@ -294,6 +297,7 @@ async function save(item, patch) {
 
 export async function processItem(item) {
   const batch = await ownBatch(item.batch_id);
+  if (batch.platform === 'meta') { await processMetaItem(item, batch); return finishBatchIfDone(item.batch_id); }
   const cfg = batch.config;
   const kind = batch.kind;
   const P = paths();
@@ -402,7 +406,7 @@ export async function cancelBatch(batchId) {
 
 // Ativa o lote: campanhas, depois conjuntos, depois anúncios. onlyApproved: só anúncios aprovados na revisão.
 export async function activateBatch(batchId, { onlyApproved = false } = {}) {
-  await ownBatch(batchId);
+  if ((await ownBatch(batchId)).platform === 'meta') return activateMetaBatch(batchId, { onlyApproved });
   const items = await all(`SELECT * FROM batch_items WHERE batch_id=$1 AND state='done'`, [batchId]);
   const byAcc = new Map();
   for (const it of items) {
@@ -438,7 +442,7 @@ export async function activateBatch(batchId, { onlyApproved = false } = {}) {
 // Pausa o lote inteiro: desliga as campanhas criadas por ele (para de entregar e de gastar na hora).
 // Conjuntos e anúncios ficam como estão; "Ativar de novo" religa tudo.
 export async function pauseBatch(batchId) {
-  await ownBatch(batchId);
+  if ((await ownBatch(batchId)).platform === 'meta') return pauseMetaBatch(batchId);
   const items = await all(`SELECT advertiser_id, campaign_id FROM batch_items WHERE batch_id=$1 AND campaign_id IS NOT NULL`, [batchId]);
   const byAcc = new Map();
   for (const it of items) { if (!byAcc.has(it.advertiser_id)) byAcc.set(it.advertiser_id, []); byAcc.get(it.advertiser_id).push(it.campaign_id); }
@@ -463,14 +467,15 @@ export async function pauseBatch(batchId) {
 
 // Status de revisão dos anúncios (aprovado, em análise, reprovado + motivo)
 export async function syncReview(limit = 30) {
-  const items = await all(`SELECT i.*, b.kind FROM batch_items i JOIN batches b ON b.id=i.batch_id
+  const items = await all(`SELECT i.*, b.kind, b.platform FROM batch_items i JOIN batches b ON b.id=i.batch_id
     WHERE b.workspace_id = $2 AND i.state='done' AND b.created_at > now() - interval '7 days'
       AND (i.review IS NULL OR (i.review->>'pending')::int > 0
         -- lote ligado: confere de novo depois de ligar e a cada 20 min (o TikTok só revisa o que está ligado)
         OR (b.activated_at IS NOT NULL AND b.paused_at IS NULL
             AND ((i.review->>'at')::timestamptz < b.activated_at OR (i.review->>'at')::timestamptz < now() - interval '20 minutes')))
     ORDER BY (i.review->>'at') NULLS FIRST, i.updated_at LIMIT $1`, [limit, ws()]);
-  for (const it of items) {
+  await syncMetaBatchReview(items.filter((i) => i.platform === 'meta'));
+  for (const it of items.filter((i) => i.platform !== 'meta')) {
     try {
       const token = await tokenForAccount(it.advertiser_id);
       const adIds = it.plan.adgroups.flatMap((g) => g.ads.map((a) => a.ad_id)).filter(Boolean);
@@ -552,6 +557,7 @@ export function etaOf(items, now = Date.now()) {
 export async function checkAccounts(input) {
   const tpl = await one('SELECT * FROM templates WHERE workspace_id=$2 AND id = $1', [input.template_id, ws()]);
   if (!tpl) throw Object.assign(new Error('modelo não encontrado'), { status: 404 });
+  if (tpl.platform === 'meta') return checkMetaAccounts(tpl, input);
   const cfg = tpl.config || {};
   const ids = (input.advertiser_ids || []).map(String).slice(0, 500);
   const accounts = await all('SELECT * FROM accounts WHERE workspace_id=$2 AND advertiser_id = ANY($1)', [ids, ws()]);

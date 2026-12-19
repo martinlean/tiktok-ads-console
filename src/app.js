@@ -14,6 +14,7 @@ import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } f
 import { landingPage } from './lp.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { metaAuthUrl, metaExchangeCode, syncMeta, metaOverview, metaRevoke } from './services/meta.js';
+import { META_KIND, META_CTA, META_DEFAULT_UTM } from './services/meta-bulk.js';
 import { publishToMeta, ensureMetaFeed, setMetaFeedSchedule, metaCatalogPixels, bindMetaPixel, syncMetaReview } from './services/meta-catalog.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './services/creatives.js';
@@ -490,7 +491,7 @@ r.on('GET', '/api/status', async (req, res) => {
     (SELECT count(*) FROM videos WHERE workspace_id=$1)::int AS videos, (SELECT count(*) FROM templates WHERE workspace_id=$1)::int AS templates,
     (SELECT count(*) FROM batch_items i JOIN batches b ON b.id=i.batch_id WHERE b.workspace_id=$1 AND i.state IN ('pending','working'))::int AS queue`, [ws()]);
   send(res, 200, {
-    tiktok: tiktokReady(), meta: metaReady(), simulator: !config.tiktok.apiBase.includes('business-api.tiktok.com'), apiBase: config.tiktok.apiBase,
+    tiktok: tiktokReady(), meta: metaReady(), metaCta: META_CTA, metaDefaultUtm: META_DEFAULT_UTM, simulator: !config.tiktok.apiBase.includes('business-api.tiktok.com'), apiBase: config.tiktok.apiBase,
     cdn: !!config.cdn.password && ws() === 1, telegram: !!config.telegram.token, publicUrl: config.publicUrl, qps: config.tiktok.qps,
     callback: `${config.publicUrl}/tiktok/business/callback`, today: dayIn('America/Sao_Paulo'), kinds: KINDS, kindsOffered: offeredKinds(config.kindsOffered), defaultUtm: DEFAULT_UTM, ...counts,
   });
@@ -787,6 +788,10 @@ r.on('GET', '/api/templates', async (req, res) => send(res, 200, await all(`SELE
   WHERE t.workspace_id=$1 ORDER BY t.updated_at DESC`, [ws()])));
 r.on('POST', '/api/templates', async (req, res) => {
   const b = await readBody(req);
+  if (b.platform === 'meta' || b.kind === META_KIND) {
+    if (!b.name) throw new HttpError(400, 'dê um nome ao modelo');
+    return send(res, 200, await one(`INSERT INTO templates(name, kind, config, workspace_id, platform) VALUES ($1,$2,$3,$4,'meta') RETURNING *`, [b.name, META_KIND, JSON.stringify(b.config || {}), ws()]));
+  }
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
   if (!offeredKinds(config.kindsOffered).includes(b.kind)) throw new HttpError(400, 'o Kardume sobe só anúncio de catálogo: escolha o tipo "Anúncio de catálogo"');
   if (!b.name) throw new HttpError(400, 'dê um nome ao modelo');
@@ -794,8 +799,9 @@ r.on('POST', '/api/templates', async (req, res) => {
 });
 r.on('PUT', '/api/templates/:id', async (req, res, p) => {
   const b = await readBody(req);
+  const cur = await one('SELECT kind, platform FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
+  if (cur?.platform === 'meta') return send(res, 200, await one('UPDATE templates SET name=$2, config=$3, updated_at=now() WHERE workspace_id=$4 AND id=$1 RETURNING *', [p.id, b.name, JSON.stringify(b.config || {}), ws()]));
   if (!KINDS[b.kind]) throw new HttpError(400, 'tipo de modelo inválido');
-  const cur = await one('SELECT kind FROM templates WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
   if (cur && cur.kind !== b.kind && !offeredKinds(config.kindsOffered).includes(b.kind)) throw new HttpError(400, 'o Kardume sobe só anúncio de catálogo: escolha o tipo "Anúncio de catálogo"');
   send(res, 200, await one('UPDATE templates SET name=$2, kind=$3, config=$4, updated_at=now() WHERE workspace_id=$5 AND id=$1 RETURNING *', [p.id, b.name, b.kind, JSON.stringify(b.config || {}), ws()]));
 });
@@ -815,7 +821,7 @@ r.on('POST', '/api/batches/preview', async (req, res) => send(res, 200, await pl
 r.on('POST', '/api/batches/check', async (req, res) => send(res, 200, await checkAccounts(await readBody(req))));
 r.on('POST', '/api/batches', async (req, res) => send(res, 200, await createBatch(await readBody(req))));
 r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
-  SELECT b.id, b.name, b.kind, b.status, b.created_at, b.activated_at, b.paused_at, t.name AS template, b.template_id,
+  SELECT b.id, b.name, b.kind, b.platform, b.status, b.created_at, b.activated_at, b.paused_at, t.name AS template, b.template_id,
     count(DISTINCT i.advertiser_id)::int AS accounts, b.config->'input' AS input,
     count(i.*)::int AS total, count(*) FILTER (WHERE i.state='done')::int AS done, count(*) FILTER (WHERE i.state='error')::int AS errors,
     count(*) FILTER (WHERE i.state IN ('pending','working'))::int AS open,
@@ -827,7 +833,7 @@ r.on('GET', '/api/batches', async (req, res) => send(res, 200, await all(`
 r.on('GET', '/api/batches/:id', async (req, res, p) => {
   const batch = await one('SELECT * FROM batches WHERE workspace_id=$2 AND id=$1', [p.id, ws()]);
   if (!batch) throw new HttpError(404, 'lote não encontrado');
-  const items = await all(`SELECT i.*, a.name AS account, a.bc_id, a.currency, b.name AS bc_name, c.status AS campaign_status FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id LEFT JOIN bcs b ON b.bc_id=a.bc_id
+  const items = await all(`SELECT i.*, COALESCE(a.name, ma.name) AS account, a.bc_id, COALESCE(a.currency, ma.currency) AS currency, b.name AS bc_name, c.status AS campaign_status FROM batch_items i LEFT JOIN accounts a ON a.advertiser_id=i.advertiser_id LEFT JOIN meta_accounts ma ON ma.account_id=i.advertiser_id AND ma.workspace_id=$2 LEFT JOIN bcs b ON b.bc_id=a.bc_id
     LEFT JOIN campaigns c ON c.campaign_id = i.campaign_id AND c.workspace_id = $2 WHERE batch_id=$1 ORDER BY seq`, [p.id, ws()]);
   // quantas campanhas do lote estão ligadas agora no TikTok (lidas a cada 5 min)
   batch.camps_on = items.filter((i) => i.campaign_status === 'ENABLE').length;
