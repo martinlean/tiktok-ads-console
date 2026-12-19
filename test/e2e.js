@@ -678,7 +678,7 @@ try {
       const adsM = objs.filter((o) => o.type === 'ad' && sets.some((x) => x.id === o.adset_id));
       assert.equal(adsM.length, 4); assert.deepEqual([...new Set(adsM.map((a) => a.sku))].sort(), ['N1', 'N3'], 'um anúncio por produto com vídeo');
       const cr0 = st.objs[adsM[0].creative_id];
-      assert.ok(cr0.spec.page_id === 'pg_1' && cr0.spec.instagram_user_id === 'ig_1' && cr0.dof.creative_features_spec.standard_enhancements.enroll_status === 'OPT_OUT' && /utm_medium=paid/.test(cr0.url_tags), 'Página, Instagram, UTMs e sem melhorias automáticas');
+      assert.ok(cr0.spec.page_id === 'pg_1' && cr0.spec.instagram_user_id === 'ig_1' && cr0.dof.creative_features_spec.standard_enhancements.enroll_status === 'OPT_OUT' && /utm_campaign=\{\{campaign\.name\}\}\|\{\{campaign\.id\}\}/.test(cr0.url_tags), 'Página, Instagram, UTMs com IDs e sem melhorias automáticas');
       // a Meta revisa: N3 reprovado com o motivo
       await fetch(`http://localhost:${MOCK}/__metareview`, { method: 'POST', body: JSON.stringify({ reject_sku: 'N3' }) });
       const { syncReview } = await import('../src/services/bulk.js');
@@ -698,6 +698,53 @@ try {
       assert.ok((await http('GET', `/api/batches/${bM.batch.id}`)).batch.paused_at);
       // os lotes do TikTok não mudam: a lista traz a plataforma
       assert.ok((await http('GET', '/api/batches')).some((b) => b.id === bM.batch.id && b.platform === 'meta'));
+      // Meta, etapa 4: gasto e situação no painel, ligar/pausar e orçamento, regra e venda atribuída pela UTM
+      {
+        const { syncMetaSpend, syncMetaAdgroups, syncMetaAds } = await import('../src/services/meta-spend.js');
+        await W(() => syncMetaAdgroups()); await W(() => syncMetaSpend()); await W(() => syncMetaAds());
+        const sdM = (await q(`SELECT * FROM spend_daily WHERE advertiser_id='act_1001'`)).rows;
+        assert.ok(sdM.length === 2 && sdM.every((r) => Number(r.spend) === 12.34 && Number(r.conversions) === 1), 'gasto da Meta por conjunto, com a compra');
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+        const ovM = await http('GET', `/api/overview?level=campaign&from=${today}&to=${today}&plat=meta`);
+        assert.equal(ovM.rows.length, 2); assert.ok(ovM.rows.every((r) => r.account === 'Conta Meta 01' && r.active === false), 'campanhas da Meta com o nome da conta e pausadas');
+        assert.equal(Number(ovM.totals.spend), 24.68);
+        const ovT = await http('GET', `/api/overview?level=campaign&from=${today}&to=${today}&plat=tiktok`);
+        assert.ok(!ovT.rows.some((r) => String(r.advertiser_id).startsWith('act_')), 'TikTok sem as campanhas da Meta');
+        const ovA = await http('GET', `/api/overview?level=account&from=${today}&to=${today}`);
+        assert.ok(ovA.rows.some((r) => r.id === 'act_1001' && r.name === 'Conta Meta 01'), 'Todas: a conta da Meta entra junto, com o nome');
+        assert.equal((await q(`SELECT count(*)::int AS n FROM ad_spend_daily WHERE advertiser_id='act_1001'`)).rows[0].n, 2, 'gasto por anúncio (os 2 ligados)');
+        // ligar uma campanha e mudar o orçamento de um conjunto pela tela
+        const c0 = ovM.rows[0].id;
+        await http('POST', '/api/status-update', { advertiser_id: 'act_1001', level: 'campaign', ids: [c0], status: 'ENABLE' });
+        let stM = await metaState();
+        assert.equal(stM.objs[c0].status, 'ACTIVE');
+        assert.equal((await q('SELECT status FROM campaigns WHERE campaign_id=$1', [c0])).rows[0].status, 'ENABLE');
+        const g0 = sdM[0].adgroup_id;
+        await http('POST', '/api/budget-update', { advertiser_id: 'act_1001', level: 'adgroup', id: g0, budget: '35,50' });
+        stM = await metaState();
+        assert.equal(stM.objs[g0].daily_budget, 3550, 'orçamento em centavos na Meta');
+        await assert.rejects(http('POST', '/api/budget-update', { advertiser_id: 'act_1001', level: 'adgroup', id: g0, budget: '0,50' }), /Meta recusou.*mínimo/);
+        await http('POST', '/api/status-update', { advertiser_id: 'act_1001', level: 'campaign', ids: [c0], status: 'DISABLE' });
+        // venda com as UTMs da Meta (nome|ID): atribuída à campanha, ao conjunto e ao anúncio
+        const { recordSale } = await import('../src/services/sales.js');
+        const adM = adsM.find((a) => a.adset_id === g0);
+        const camp0 = st.objs[g0].campaign_id;
+        await http('PUT', '/api/settings', { meta_events: { enabled: true } });
+        assert.equal((await http('GET', '/api/settings')).meta_events.enabled, true);
+        const sl = await W(() => recordSale('metateste', { code: 'MS1', sale_amount: 79.9, sale_status_enum: 2, customer: { email: 'Cliente@Exemplo.com' }, metadata: { utm_source: 'fb', utm_campaign: `x|${camp0}`, utm_medium: `y|${g0}`, utm_content: `z|${adM.id}` } }, { waitEvent: true }));
+        assert.deepEqual([sl.campaign_id, sl.adgroup_id, sl.ad_id], [camp0, g0, adM.id]);
+        const evM = (await metaState()).events || [];
+        assert.ok(evM.some((e) => e.pixel === 'px_900' && e.event_name === 'Purchase' && e.event_id === 'metateste:MS1' && e.custom_data.value === 79.9 && /^[a-f0-9]{64}$/.test(e.user_data.em[0])), 'venda volta para a Meta pelo pixel do lote, com e-mail cifrado');
+        assert.equal((await q(`SELECT event_status FROM sales WHERE id='metateste:MS1'`)).rows[0].event_status, 'sent');
+        await http('PUT', '/api/settings', { meta_events: { enabled: false } });
+        const ovS = await http('GET', `/api/overview?level=campaign&from=${today}&to=${today}&plat=meta`);
+        assert.equal(ovS.rows.find((r) => r.id === camp0).sales, 1, 'venda da Meta aparece na campanha');
+        await q(`DELETE FROM sales WHERE id='metateste:MS1'`);
+        // regra: conjunto da Meta que gastou sem vender é pausado na Meta
+        const { evaluate } = await import('../src/services/rules.js');
+        const dec = await W(() => evaluate({ enabled: true, min_spend: 5, min_roi: 1 }));
+        assert.ok(dec.decisions.some((d) => d.advertiser_id === 'act_1001' && d.action === 'pause'), JSON.stringify(dec.decisions.filter((d) => d.advertiser_id === 'act_1001')));
+      }
       await http('DELETE', `/api/templates/${tM.id}`);
     }
     ok('Meta: modelo próprio, conferência (pagamento, Página, pixel do catálogo), lote com campanhas de vendas pausadas e 1 anúncio por produto com vídeo, revisão com motivo, ativa só aprovados e pausa');
@@ -1016,7 +1063,7 @@ try {
   // Gestão na tabela: orçamento e ligar/pausar pelo painel
   {
     const groups = (await http('GET', '/api/overview?level=adgroup')).rows;
-    const g = groups.find((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20);
+    const g = groups.find((r) => r.advertiser_id && !String(r.advertiser_id).startsWith('act_') && r.budget_on === 'adgroup' && Number(r.budget) >= 20);
     assert.ok(g, 'conjunto com orçamento lido do TikTok');
     await http('POST', '/api/budget-update', { advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: '75,5' });
     let ms = await mock();
@@ -1068,7 +1115,7 @@ try {
     const soldGroup = (await http('GET', '/api/overview?level=adgroup')).rows.find((r) => r.id === g1.adgroup_id);
     assert.ok(sold, 'anúncio vendido na lista'); assert.ok(sold.sales >= 1 && Number(sold.revenue) >= 297);
     assert.equal(sold.sales, soldGroup.sales, 'conjunto de 1 anúncio: vendas do anúncio = do conjunto'); assert.equal(Number(sold.revenue), Number(soldGroup.revenue));
-    const on = adv.rows.find((r) => r.active === true && r.id !== sold.id);
+    const on = adv.rows.find((r) => r.active === true && r.id !== sold.id && !String(r.advertiser_id).startsWith('act_'));
     assert.ok(on, 'anúncio ligado (lote ativado)');
     await http('POST', '/api/status-update', { advertiser_id: on.advertiser_id, level: 'ad', ids: [on.id], status: 'DISABLE' });
     let ms2 = await mock();
@@ -1091,7 +1138,7 @@ try {
     const pc = await http('GET', `/api/overview?level=adgroup&limit=50&campaign_id=${sold.campaign_id}`);
     assert.ok(pc.total >= 1 && pc.rows.every((r) => r.campaign_id === sold.campaign_id));
     // orçamento em massa: resultado por item
-    const gs = (await http('GET', '/api/overview?level=adgroup')).rows.filter((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20).slice(0, 2);
+    const gs = (await http('GET', '/api/overview?level=adgroup&plat=tiktok')).rows.filter((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20).slice(0, 2);
     assert.equal(gs.length, 2);
     const bb = await http('POST', '/api/budget-update/bulk', { items: [...gs.map((g) => ({ advertiser_id: g.advertiser_id, level: 'adgroup', id: g.id, budget: 60 })), { advertiser_id: gs[0].advertiser_id, level: 'adgroup', id: gs[0].id, budget: 5 }, { advertiser_id: gs[0].advertiser_id, level: 'adgroup', id: '999', budget: 50 }] });
     assert.equal(bb.ok, 2); assert.equal(bb.failed, 2); assert.equal(bb.results.length, 4);
@@ -1308,7 +1355,7 @@ try {
     assert.deepEqual(lp.call({ advertiser_id: 'A', level: 'adgroup', ids: ['1'], status: 'DISABLE' }), ['POST', '/api/status-update', { advertiser_id: 'A', level: 'adgroup', ids: ['1'], status: 'DISABLE' }]);
     assert.deepEqual(ao.call({ advertiser_id: 'A', level: 'adgroup', id: '1', budget: '50' }), ['POST', '/api/budget-update', { advertiser_id: 'A', level: 'adgroup', id: '1', budget: '50' }]);
     assert.ok(lp.annotations.destructiveHint && ao.annotations.destructiveHint, 'continuam marcadas como ações que gastam');
-    const g = (await http('GET', '/api/overview?level=adgroup')).rows.find((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20);
+    const g = (await http('GET', '/api/overview?level=adgroup&plat=tiktok')).rows.find((r) => r.advertiser_id && r.budget_on === 'adgroup' && Number(r.budget) >= 20);
     assert.ok(g);
     const off = await call('ligar_pausar', { advertiser_id: g.advertiser_id, level: 'adgroup', ids: [g.id], status: 'DISABLE' });
     assert.equal(off.isError, false); assert.equal((await mock()).adgroups.find((x) => x.adgroup_id === g.id).operation_status, 'DISABLE');

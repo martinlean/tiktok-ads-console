@@ -282,3 +282,4 @@ ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_synced_at timestamptz
 ALTER TABLE templates ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT 'tiktok';
 ALTER TABLE batches ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT 'tiktok';
 CREATE TABLE IF NOT EXISTS meta_product_sets (workspace_id int NOT NULL, meta_catalog_id text NOT NULL, set_key text NOT NULL, product_set_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, meta_catalog_id, set_key));
+-- contas e portfólios das duas plataformas (migração 19: visões all_accounts e all_bcs)

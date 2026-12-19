@@ -37,7 +37,7 @@ const kHead = (icon, title, help, sub, right = '') => `<div class="k-head"><span
 const kHM = (d) => (d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
 
 const AJ_SECTIONS = [['perfil', 'k-user', 'Perfil'], ['seguranca', 'lock', 'Segurança'], ['claude', 'k-asterisk', 'Conector do Claude'], ['telegram', 'k-send', 'Alertas no Telegram'],
-  ['emails', 'k-mail', 'E-mails de aviso'], ['vendas', 'activity', 'Vendas ao TikTok'], ['aparencia', 'k-contrast', 'Aparência'], ['registro', 'k-list', 'Registro']];
+  ['emails', 'k-mail', 'E-mails de aviso'], ['vendas', 'activity', 'Vendas ao TikTok'], ['vendas-meta', 'activity', 'Vendas à Meta'], ['aparencia', 'k-contrast', 'Aparência'], ['registro', 'k-list', 'Registro']];
 let AJ_IO = null, AJ_GO = null;
 
 ROUTES.ajustes = async (arg) => {
@@ -45,10 +45,10 @@ ROUTES.ajustes = async (arg) => {
   AJ_IO?.disconnect(); AJ_IO = null;
   const sum = await api('GET', '/api/events/summary').catch(() => null);
   const errs = sum?.counts?.error || 0;
-  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('ajustes')}Conta</div><h1>Ajustes</h1><span class="sub">Sua conta, o conector do Claude, os alertas e o envio de vendas ao TikTok.</span></div>
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('ajustes')}Conta</div><h1>Ajustes</h1><span class="sub">Sua conta, o conector do Claude, os alertas e o envio de vendas <span id="ajSubV">ao TikTok</span>.</span></div>
   <div class="aj">
     <nav class="aj-nav" aria-label="Nesta página"><div class="aj-nav-t">Nesta página</div>
-      ${AJ_SECTIONS.map(([k, i, l]) => `<a href="#ajustes${k === 'registro' ? '/registro' : ''}" data-sec="${k}" class="${(reg ? k === 'registro' : k === 'perfil') ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'registro' && errs ? `<b class="aj-badge" title="Erros nas últimas 24 h">${errs > 99 ? '99+' : errs}</b>` : ''}</a>`).join('')}
+      ${AJ_SECTIONS.map(([k, i, l]) => `<a href="#ajustes${k === 'registro' ? '/registro' : ''}" data-sec="${k}"${k === 'vendas-meta' ? ' hidden' : ''} class="${(reg ? k === 'registro' : k === 'perfil') ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'registro' && errs ? `<b class="aj-badge" title="Erros nas últimas 24 h">${errs > 99 ? '99+' : errs}</b>` : ''}</a>`).join('')}
       <div class="aj-state" id="ajState">${ic('check')}<div><b>Tudo salvo</b><span>Alterações no perfil aparecem numa barra até você salvar.</span></div></div>
     </nav>
     <div class="aj-main" id="ajMain">${skel(6)}</div>
@@ -75,6 +75,7 @@ const ajDay = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { day: '2-digi
 
 async function ajConta() {
   const [s, mcp, sess] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/mcp').catch(() => ({ enabled: false })), api('GET', '/api/sessions').catch(() => null)]);
+  if (s.meta_events?.connected) { $('.aj-nav [data-sec="vendas-meta"]')?.removeAttribute('hidden'); $('#ajSubV') && ($('#ajSubV').textContent = 'ao TikTok e à Meta'); }
   const a = ME.access || {};
   const planTxt = a.state === 'internal' ? 'Plano interno' : a.state === 'trial' ? `Teste grátis · ${a.days_left} dia${a.days_left === 1 ? '' : 's'}` : a.state === 'paid' ? `${esc(ME.plan?.name || '')} · até ${new Date(a.until).toLocaleDateString('pt-BR')}` : 'Sem plano ativo';
   const pwBox = (id, ac) => `<div class="k-in"><input type="password" id="${id}" autocomplete="${ac}"><button type="button" class="k-eye" data-eye="${id}" aria-label="Mostrar senha">${ic('eye')}</button></div>`;
@@ -184,6 +185,11 @@ async function ajConta() {
     <div class="k-actions spread"><span class="k-status">${ev.last_sent_at ? `<span class="pill ok"><i></i>Última venda enviada ${ago(ev.last_sent_at)}</span>${tip(`Em ${new Date(ev.last_sent_at).toLocaleString('pt-BR')}. Cada venda aprovada sai sozinha logo que chega pelo webhook.`)}` : ev.enabled ? '<span class="pill"><i></i>Nenhuma venda enviada ainda</span>' : ''}</span><button class="btn primary" id="evsave">${ic('check')}Salvar</button></div>
   </section>
 
+  ${s.meta_events?.connected ? `<section class="card k-card" id="aj-vendas-meta">${kHead('activity', 'Enviar vendas à Meta', 'Venda de campanha da Meta vai ao pixel que o lote usou, pela API de Conversões. E-mail e telefone saem cifrados (SHA-256).', 'Só vendas de campanhas da Meta, pela UTM. A Meta otimiza para quem compra de verdade.', toggle('mevon', s.meta_events.enabled, 'Ligado'))}
+    ${field('Código de teste', `<input id="mevtest" class="mono" value="${esc(s.meta_events.test_event_code || '')}" autocomplete="off" placeholder="opcional">`, 'Só para ver os eventos em Testar eventos, no Gerenciador de Eventos da Meta. Deixe vazio no dia a dia.')}
+    <div class="k-actions"><button class="btn primary" id="mevsave">${ic('check')}Salvar</button></div>
+  </section>` : ''}
+
   <section class="card k-card" id="aj-aparencia">${kHead('k-contrast', 'Aparência', 'Vale só para este aparelho.', 'Escolha o tema do painel.')}
     <div class="k-themes">${thumb('dark', 'Escuro', 'moon')}${thumb('light', 'Claro', 'sun')}</div>
   </section>`;
@@ -261,6 +267,11 @@ async function ajConta() {
     if ($('#evon').checked && (!$('#evpx').value.trim() || (!ev.has_token && !$('#evtk').value.trim()))) throw new Error('para ligar, preencha o código e o token do pixel');
     await api('PUT', '/api/settings', evBody()); toast('Envio de vendas salvo'); AJ_GO = 'vendas'; route();
   });
+  // Vendas à Meta
+  $('#mevsave') && ($('#mevsave').onclick = (e) => run(e.currentTarget, async () => {
+    await api('PUT', '/api/settings', { meta_events: { enabled: $('#mevon').checked, test_event_code: $('#mevtest').value.trim() } });
+    toast($('#mevon').checked ? 'Vendas da Meta: envio ligado' : 'Vendas da Meta: envio desligado'); route();
+  }));
   // Aparência
   $$('[data-theme-pick]').forEach((b) => (b.onclick = () => {
     const t = b.dataset.themePick; try { localStorage.setItem(THEME_KEY, t); } catch {} applyTheme(t);

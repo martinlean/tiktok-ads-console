@@ -2,6 +2,10 @@
 import { q, all, one, logEvent } from '../db.js';
 import { post } from '../tiktok/client.js';
 import { tokenForAccount } from './connections.js';
+import { metaTokenForAccount } from './meta.js';
+import { mpost } from '../meta/client.js';
+// conta da Meta começa com act_: liga, pausa e muda orçamento pela Graph API
+export const isMetaAcc = (adv) => /^act_/.test(String(adv || ''));
 import { chunk } from '../util.js';
 import { ws } from '../tenant.js';
 
@@ -13,7 +17,7 @@ async function namesOf(level, ids, adv) {
     names = (await all(`SELECT DISTINCT ON (id) id, name FROM (SELECT ${col}_id AS id, name FROM ${col === 'campaign' ? 'campaigns' : 'adgroups'} WHERE workspace_id=$1 AND ${col}_id = ANY($2)
       UNION ALL SELECT ${col}_id, ${col}_name FROM spend_daily WHERE workspace_id=$1 AND ${col}_id = ANY($2)) x WHERE name IS NOT NULL ORDER BY id`, [ws(), ids]).catch(() => [])).map((x) => x.name);
   }
-  const acc = (await one('SELECT name FROM accounts WHERE workspace_id=$1 AND advertiser_id=$2', [ws(), String(adv)]).catch(() => null))?.name || `conta ${adv}`;
+  const acc = (await one('SELECT name FROM all_accounts WHERE workspace_id=$1 AND advertiser_id=$2', [ws(), String(adv)]).catch(() => null))?.name || `conta ${adv}`;
   const word = { campaign: ['a campanha', 'campanhas'], adgroup: ['o conjunto', 'conjuntos'], ad: ['o anúncio', 'anúncios'] }[level];
   const what = ids.length === 1 ? `${word[0]} ${names[0] || ids[0]}` : `${ids.length} ${word[1]}${names.length ? ` (${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''})` : ''}`;
   return { what, acc };
@@ -27,6 +31,11 @@ const SMART_LEVELS = { campaign: 'campaign_ids', adgroup: 'adgroup_ids', ad: 'sm
  * (objeto criado no fluxo manual antigo ou à mão), tenta a rota antiga. smart=false força a rota antiga primeiro.
  */
 export async function updateStatus({ advertiserId, level, ids, op, token, smart = true }) {
+  if (isMetaAcc(advertiserId)) {
+    const t = await metaTokenForAccount(advertiserId);
+    for (const id of ids) await mpost(String(id), { status: op === 'ENABLE' ? 'ACTIVE' : 'PAUSED' }, { token: t, retries: 2 });
+    return { ok: true };
+  }
   const smartCall = () => post(`smart_plus/${level}/status/update/`, { advertiser_id: advertiserId, [SMART_LEVELS[level]]: ids, operation_status: op }, { token });
   const legacyCall = () => post(`${level}/status/update/`, { advertiser_id: advertiserId, [LEVELS[level]]: ids, operation_status: op }, { token });
   const [first, second] = smart ? [smartCall, legacyCall] : [legacyCall, smartCall];
@@ -54,6 +63,10 @@ export async function setBudget({ advertiser_id, level, id, budget }) {
     ? await q('SELECT 1 FROM spend_daily WHERE workspace_id=$1 AND advertiser_id=$2 AND campaign_id=$3 UNION SELECT 1 FROM campaigns WHERE workspace_id=$1 AND advertiser_id=$2 AND campaign_id=$3 LIMIT 1', [ws(), adv, oid])
     : await q('SELECT 1 FROM adgroups WHERE workspace_id=$1 AND advertiser_id=$2 AND adgroup_id=$3 UNION SELECT 1 FROM spend_daily WHERE workspace_id=$1 AND advertiser_id=$2 AND adgroup_id=$3 LIMIT 1', [ws(), adv, oid]);
   if (!own.rowCount) throw Object.assign(new Error(`${level === 'campaign' ? 'campanha' : 'conjunto'} não encontrado nas suas contas`), { status: 404 });
+  if (isMetaAcc(adv)) {
+    try { await mpost(oid, { daily_budget: Math.round(value * 100) }, { token: await metaTokenForAccount(adv), retries: 1 }); }
+    catch (e) { if (e.temporary) throw e; throw Object.assign(new Error(`a Meta recusou: ${String(e.message || e).replace(/^Meta -?[\d?]+:\s*/, '')}`), { status: 400 }); }
+  } else {
   const token = await tokenForAccount(adv);
   const calls = level === 'campaign'
     ? [() => post('smart_plus/campaign/update/', { advertiser_id: adv, campaign_id: oid, budget: value }, { token }),
@@ -64,7 +77,9 @@ export async function setBudget({ advertiser_id, level, id, budget }) {
     if (e.temporary) throw e;
     try { await calls[1](); } catch { throw refused(e); }
   }
+  }
   if (level === 'campaign') await q('UPDATE campaigns SET budget=$3, updated_at=now() WHERE workspace_id=$1 AND campaign_id=$2', [ws(), oid, value]);
+  if (level === 'campaign' && isMetaAcc(adv)) await q('UPDATE campaigns SET status=status WHERE campaign_id=$1', [oid]);
   else await q('UPDATE adgroups SET budget=$3, updated_at=now() WHERE workspace_id=$1 AND adgroup_id=$2', [ws(), oid, value]);
   const nm = await namesOf(level, [oid], adv);
   await logEvent('info', 'gestao', `orçamento de ${nm.what.replace(/^(a|o) /, '')} mudou para ${value.toFixed(2).replace('.', ',')} · ${nm.acc}`, 'gestao.orcamento', { what: nm.what, account: nm.acc, value });
@@ -77,13 +92,14 @@ export async function setStatus({ advertiser_id, level, ids, status, smart = tru
   if (!['ENABLE', 'DISABLE'].includes(op)) throw Object.assign(new Error('status precisa ser ENABLE (ligar) ou DISABLE (pausar)'), { status: 400 });
   const list = [...new Set((Array.isArray(ids) ? ids : String(ids || '').split(/[\s,]+/)).map(String).filter(Boolean))];
   if (!advertiser_id || !list.length) throw Object.assign(new Error('informe advertiser_id e ao menos um ID'), { status: 400 });
-  const token = await tokenForAccount(String(advertiser_id));
+  const token = isMetaAcc(advertiser_id) ? null : await tokenForAccount(String(advertiser_id));
   for (const part of chunk(list, 20)) {
     try { await updateStatus({ advertiserId: String(advertiser_id), level, ids: part, op, token, smart: smart !== false }); }
     catch (e) { throw e.temporary ? e : refused(e); }
   }
   if (level === 'adgroup') await q(`UPDATE adgroups SET status=$2, paused_by_rule = CASE WHEN $2='ENABLE' THEN false ELSE paused_by_rule END, updated_at=now() WHERE workspace_id=$3 AND adgroup_id = ANY($1)`, [list, op, ws()]);
   if (level === 'ad') await q('UPDATE ads SET status=$2, updated_at=now() WHERE workspace_id=$3 AND ad_id = ANY($1)', [list, op, ws()]);
+  if (level === 'campaign' && isMetaAcc(advertiser_id)) await q('UPDATE campaigns SET status=$2, updated_at=now() WHERE workspace_id=$3 AND campaign_id = ANY($1)', [list, op, ws()]);
   const nm = await namesOf(level, list, advertiser_id);
   await logEvent('info', 'gestao', `${op === 'ENABLE' ? 'ligou' : 'pausou'} ${nm.what} · ${nm.acc}`, 'gestao.status', { what: nm.what, account: nm.acc, op });
   return { ok: true, level, status: op, count: list.length };

@@ -87,7 +87,7 @@ export async function syncAdgroups() {
 
 // Ligou ou desligou direto no TikTok: o lote acompanha. Todas as campanhas do lote desligadas = lote pausado;
 // alguma ligada = lote ligado.
-async function syncBatchOnOff() {
+export async function syncBatchOnOff() {
   // só vale leitura feita mais de 1 min depois da última ação no console (uma leitura de antes diria o estado velho)
   const rows = await all(`WITH st AS (
       SELECT b.id AS batch_id, bool_or(c.status = 'ENABLE') AS any_on FROM batches b
@@ -102,9 +102,9 @@ async function syncBatchOnOff() {
     FROM st WHERE b.id = st.batch_id
       AND ((st.any_on AND (b.paused_at IS NOT NULL OR b.activated_at IS NULL))
         OR (NOT st.any_on AND b.activated_at IS NOT NULL AND b.paused_at IS NULL))
-    RETURNING b.id, st.any_on`, [ws()]);
+    RETURNING b.id, b.platform, st.any_on`, [ws()]);
   for (const r of rows) {
-    await logEvent('info', 'lotes', `lote #${r.id} ${r.any_on ? 'ligado' : 'pausado'} no TikTok`, r.any_on ? 'lote.ligado_tiktok' : 'lote.pausado_tiktok', { batch_id: r.id });
+    await logEvent('info', 'lotes', `lote #${r.id} ${r.any_on ? 'ligado' : 'pausado'} ${r.platform === 'meta' ? 'na Meta' : 'no TikTok'}`, r.any_on ? 'lote.ligado_tiktok' : 'lote.pausado_tiktok', { batch_id: r.id });
   }
 }
 

@@ -538,7 +538,10 @@ const server = http.createServer(async (req, res) => {
     if (META.token_gone || tok !== 'meta_tok_1') return out(400, { error: { code: 190, message: 'Error validating access token: The session has been invalidated.' } });
     if (P.appsecret_proof !== proof) return out(400, { error: { code: 100, message: 'Invalid appsecret_proof provided in the API argument' } });
     const data = (list) => out(200, { data: list, paging: { cursors: { before: 'a', after: 'b' } } });
+    const J = (v) => { try { return JSON.parse(v); } catch { return v; } };
     if (path === 'me') return out(200, { id: 'su_1', name: 'Kardume', client_business_id: 'B100' });
+    const pe = path.match(/^(px_\d+)\/events$/);
+    if (pe && req.method === 'POST') { const d = J(P.data); if (!Array.isArray(d) || !d[0]?.event_name || !d[0]?.event_time || !d[0]?.action_source) return out(400, { error: { code: 100, message: 'Invalid event data' } }); (META.events ||= []).push({ pixel: pe[1], ...d[0], test_event_code: P.test_event_code || null }); return out(200, { events_received: 1 }); }
     if (path === 'B100') return out(200, { id: 'B100', name: 'Portfólio Loja Teste' });
     if (path === 'me/adaccounts') return data([
       { id: 'act_1001', name: 'Conta Meta 01', account_status: 1, currency: 'BRL', timezone_name: 'America/Sao_Paulo', business: { id: 'B100' }, funding_source_details: { id: 'f1', type: 1 } },
@@ -550,7 +553,6 @@ const server = http.createServer(async (req, res) => {
     if (path === 'act_1002/adspixels') return data([{ id: 'px_900', name: 'Pixel Loja (Meta)', last_fired_time: '2026-12-18T20:00:00+0000' }]);
     if (/^act_\d+\/adspixels$/.test(path)) return data([]);
     // catálogos, feeds agendados, produtos e pixel do catálogo (o simulador lê o feed em /__metatick)
-    const J = (v) => { try { return JSON.parse(v); } catch { return v; } };
     if (path === 'B100/owned_product_catalogs' && req.method === 'POST') {
       if (!P.name) return out(400, { error: { code: 100, message: 'name is required' } });
       const c = { id: `cat_m${100 + META.cats.length}`, name: P.name, vertical: P.vertical, product_count: 0 };
@@ -576,9 +578,9 @@ const server = http.createServer(async (req, res) => {
     if (ce) return data((META.sources[ce[1]] || []).map((id) => ({ id, name: id === 'px_900' ? 'Pixel Loja (Meta)' : id })));
     // ---- campanhas, conjuntos, criativos e anúncios (tudo nasce pausado) ----
     const O = META.objs;
-    const newId = (p) => `${p}_${++META.seq}`;
+    const newId = () => String(120210000000000 + ++META.seq); // IDs da Meta são números longos
     const ps = path.match(/^(cat_m\d+)\/product_sets$/);
-    if (ps && req.method === 'POST') { const flt = J(P.filter); if (!P.name || !flt?.retailer_id) return out(400, { error: { code: 100, message: 'Invalid filter' } }); const id = newId('pset'); O[id] = { type: 'set', catalog: ps[1], filter: flt }; return out(200, { id }); }
+    if (ps && req.method === 'POST') { const flt = J(P.filter); if (!P.name || !flt?.retailer_id) return out(400, { error: { code: 100, message: 'Invalid filter' } }); const id = newId(); O[id] = { type: 'set', catalog: ps[1], filter: flt }; return out(200, { id }); }
     const ac = path.match(/^(act_\d+)\/(campaigns|adsets|adcreatives|ads)$/);
     if (ac && req.method === 'POST') {
       const [, act, kind] = ac;
@@ -586,32 +588,48 @@ const server = http.createServer(async (req, res) => {
         const po = J(P.promoted_object) || {};
         if (P.objective !== 'OUTCOME_SALES' || !po.product_catalog_id) return out(400, { error: { code: 100, message: 'Invalid parameter: objective/promoted_object' } });
         if (P.status !== 'PAUSED') return out(400, { error: { code: 100, message: '(simulador) o Kardume só cria pausado' } });
-        const id = newId('camp'); O[id] = { type: 'campaign', act, name: P.name, status: 'PAUSED', promoted_object: po }; return out(200, { id });
+        const id = newId(); O[id] = { type: 'campaign', act, name: P.name, status: 'PAUSED', promoted_object: po }; return out(200, { id });
       }
       if (kind === 'adsets') {
         const po = J(P.promoted_object) || {}, tg = J(P.targeting) || {};
         const pix = act === 'act_1001' ? ['px_900', 'px_901'] : act === 'act_1002' ? ['px_900'] : [];
         if (!O[P.campaign_id] || !(Number(P.daily_budget) > 0) || !po.product_set_id || !tg.geo_locations) return out(400, { error: { code: 100, message: 'Invalid parameter: adset' } });
         if (!pix.includes(po.pixel_id)) return out(400, { error: { code: 100, message: 'The pixel is not accessible by this ad account', error_user_msg: 'O pixel não está compartilhado com esta conta de anúncios.' } });
-        const id = newId('aset'); O[id] = { type: 'adset', act, campaign_id: P.campaign_id, name: P.name, status: 'PAUSED', daily_budget: Number(P.daily_budget), promoted_object: po, targeting: tg }; return out(200, { id });
+        const id = newId(); O[id] = { type: 'adset', act, campaign_id: P.campaign_id, name: P.name, status: 'PAUSED', daily_budget: Number(P.daily_budget), promoted_object: po, targeting: tg }; return out(200, { id });
       }
       if (kind === 'adcreatives') {
         const os = J(P.object_story_spec) || {};
         if (!P.product_set_id || !O[P.product_set_id] || !os.page_id || !os.template_data) return out(400, { error: { code: 100, message: 'Invalid parameter: creative' } });
-        const id = newId('cr'); O[id] = { type: 'creative', act, product_set_id: P.product_set_id, spec: os, url_tags: P.url_tags, dof: J(P.degrees_of_freedom_spec) }; return out(200, { id });
+        const id = newId(); O[id] = { type: 'creative', act, product_set_id: P.product_set_id, spec: os, url_tags: P.url_tags, dof: J(P.degrees_of_freedom_spec) }; return out(200, { id });
       }
       const cr = J(P.creative) || {};
       if (!O[P.adset_id] || !O[cr.creative_id] || P.status !== 'PAUSED') return out(400, { error: { code: 100, message: 'Invalid parameter: ad' } });
       const sku = O[O[cr.creative_id].product_set_id].filter.retailer_id.eq;
-      const id = newId('ad'); O[id] = { type: 'ad', act, adset_id: P.adset_id, name: P.name, status: 'PAUSED', creative_id: cr.creative_id, sku, effective_status: 'PENDING_REVIEW' }; return out(200, { id });
+      const id = newId(); O[id] = { type: 'ad', act, adset_id: P.adset_id, name: P.name, status: 'PAUSED', creative_id: cr.creative_id, sku, effective_status: 'PENDING_REVIEW' }; return out(200, { id });
     }
-    const lst = path.match(/^(act_\d+|camp_\d+|aset_\d+)\/(campaigns|adsets|ads)$/);
+    const lst = path.match(/^(act_\d+|\d{6,})\/(campaigns|adsets|ads)$/);
     if (lst) {
       const [, parent, kind] = lst;
       const type = { campaigns: 'campaign', adsets: 'adset', ads: 'ad' }[kind];
-      return data(Object.entries(O).filter(([, o]) => o.type === type && (o.act === parent || o.campaign_id === parent || o.adset_id === parent)).map(([id, o]) => ({ id, name: o.name })));
+      const campOf = (o) => (o.type === 'ad' ? O[o.adset_id]?.campaign_id : o.campaign_id);
+      return data(Object.entries(O).filter(([, o]) => o.type === type && (o.act === parent || o.campaign_id === parent || o.adset_id === parent))
+        .map(([id, o]) => ({ id, name: o.name, status: o.status, effective_status: o.type === 'ad' ? o.effective_status : o.status, ...(o.daily_budget ? { daily_budget: String(o.daily_budget) } : {}),
+          ...(o.type !== 'campaign' ? { campaign_id: campOf(o) } : {}), ...(o.type === 'ad' ? { adset_id: o.adset_id } : {}) })));
+    }
+    // Insights: conjunto (ou anúncio) ligado gasta R$ 12,34 hoje com 1 compra; pausado não gasta
+    const ins = path.match(/^(act_\d+)\/insights$/);
+    if (ins) {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const level = P.level === 'ad' ? 'ad' : 'adset';
+      const rows = Object.entries(O).filter(([, o]) => o.type === level && o.act === ins[1]).map(([id, o]) => {
+        const set = level === 'ad' ? O[o.adset_id] : o, on = set.status === 'ACTIVE' && (level === 'adset' || o.status === 'ACTIVE');
+        return { ...(level === 'ad' ? { ad_id: id, ad_name: o.name } : {}), adset_id: level === 'ad' ? o.adset_id : id, adset_name: set.name, campaign_id: set.campaign_id, campaign_name: O[set.campaign_id]?.name,
+          spend: on ? '12.34' : '0', impressions: on ? '1000' : '0', clicks: on ? '20' : '0', actions: on ? [{ action_type: 'offsite_conversion.fb_pixel_purchase', value: '1' }] : [], date_start: today, date_stop: today };
+      }).filter((r) => Number(r.spend) > 0);
+      return data(rows);
     }
     if (O[path] && req.method === 'POST') {
+      if (P.daily_budget !== undefined) { if (!(Number(P.daily_budget) >= 100)) return out(400, { error: { code: 100, message: 'Invalid daily_budget', error_user_msg: 'O orçamento diário mínimo é R$ 1,00.' } }); O[path].daily_budget = Number(P.daily_budget); return out(200, { success: true }); }
       if (!['ACTIVE', 'PAUSED'].includes(P.status)) return out(400, { error: { code: 100, message: 'Invalid status' } });
       O[path].status = P.status;
       if (O[path].type === 'ad' && O[path].effective_status !== 'DISAPPROVED' && O[path].effective_status !== 'PENDING_REVIEW') O[path].effective_status = P.status;

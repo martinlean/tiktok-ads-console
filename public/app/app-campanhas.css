@@ -160,3 +160,7 @@ th.cp-ck, td.cp-ck { width:36px; padding-right:0 !important; }
   .cp-foot { flex-wrap:wrap; }
   .cp-size span { display:none; }
 }
+
+/* plataforma da linha */
+.cp-tag { display:inline-grid; place-items:center; width:18px; height:18px; margin-right:7px; border-radius:5px; font:700 10.5px var(--sans); vertical-align:1px; background:var(--panel2); border:1px solid var(--line2); color:var(--soft); }
+.cp-tag.m { color:var(--accent-ink); background:var(--accent-soft); border-color:transparent; }

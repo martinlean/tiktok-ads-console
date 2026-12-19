@@ -10,6 +10,8 @@ import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { syncAllMeta } from './src/services/meta.js';
 import { syncMetaCatalogs } from './src/services/meta-catalog.js';
+import { syncMetaSpend, syncMetaAdgroups, syncMetaAds } from './src/services/meta-spend.js';
+import { syncBatchOnOff } from './src/services/spend.js';
 import { checkAlerts } from './src/services/alerts.js';
 import { checkLifecycle, checkActivity, catalogoAnalisado } from './src/services/emails.js';
 import { autoReview, syncStoreFeeds, syncTikTokFeeds } from './src/services/catalog.js';
@@ -65,6 +67,10 @@ const timers = [
   every(10 * 60e3, 'conexoes-meta', perWorkspace('conexoes-meta', () => syncAllMeta())),
   every(60e3, 'gasto', perWorkspace('gasto', () => syncSpend())),
   every(5 * 60e3, 'conjuntos', perWorkspace('conjuntos', () => syncAdgroups())),
+  // Meta: gasto a cada 5 min (limite de chamadas da Meta é por conta), situação a cada 5 min, anúncios a cada 10 min
+  every(5 * 60e3, 'gasto-meta', perWorkspace('gasto-meta', () => syncMetaSpend())),
+  every(5 * 60e3, 'conjuntos-meta', perWorkspace('conjuntos-meta', () => syncMetaAdgroups().then(() => syncBatchOnOff()))),
+  every(10 * 60e3, 'anuncios-meta', perWorkspace('anuncios-meta', () => syncMetaAds({ days: new Date().getMinutes() < 10 ? 2 : 1 }))),
   // gasto e status por anúncio: a cada 5 min; na virada da hora relê ontem também (fecha o dia)
   every(5 * 60e3, 'anuncios', perWorkspace('anuncios', () => syncAds({ days: new Date().getMinutes() < 5 ? 2 : 1 }))),
   // uma vez por conta: gasto por anúncio dos últimos 30 dias (poucas contas por rodada, em pedaços)

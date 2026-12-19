@@ -350,6 +350,19 @@ CREATE TABLE IF NOT EXISTS meta_product_sets (
   PRIMARY KEY (workspace_id, meta_catalog_id, set_key)
 );`,
   },
+  {
+    // painel, campanhas e regras das duas plataformas: contas e portfólios juntos (conta da Meta começa com act_)
+    v: 19,
+    sql: `CREATE OR REPLACE VIEW all_accounts AS
+  SELECT workspace_id, advertiser_id, name, currency, timezone, bc_id, enabled, status, connection_id, 'tiktok'::text AS platform FROM accounts
+  UNION ALL
+  SELECT workspace_id, account_id, name, currency, timezone, business_id, enabled,
+    CASE WHEN status = 1 AND has_payment IS NOT FALSE THEN 'STATUS_ENABLE' ELSE 'META_' || COALESCE(status::text, '?') END, connection_id, 'meta'::text FROM meta_accounts;
+CREATE OR REPLACE VIEW all_bcs AS
+  SELECT workspace_id, bc_id, name FROM bcs
+  UNION ALL
+  SELECT DISTINCT ON (workspace_id, business_id) workspace_id, business_id, business_name FROM meta_connections WHERE business_id IS NOT NULL AND NOT revoked;`,
+  },
 ];
 
 let done = null;

@@ -510,8 +510,14 @@ r.on('GET', '/api/overview', async (req, res) => {
   const bc = u.searchParams.get('bc') || null, acc = u.searchParams.get('acc') || null;
   let adv = null;
   if (bc || acc) {
-    adv = (await all(`SELECT advertiser_id FROM accounts WHERE workspace_id=$1 AND ($2::text IS NULL OR COALESCE(bc_id,'')=$2) AND ($3::text IS NULL OR advertiser_id=$3)`,
+    adv = (await all(`SELECT advertiser_id FROM all_accounts WHERE workspace_id=$1 AND ($2::text IS NULL OR COALESCE(bc_id,'')=$2) AND ($3::text IS NULL OR advertiser_id=$3)`,
       [ws(), bc === 'manual' ? '' : bc, acc])).map((x) => x.advertiser_id);
+  }
+  // plataforma: tiktok | meta | all (padrão). Só uma plataforma = só as contas dela (as da Meta começam com act_)
+  const plat = ['tiktok', 'meta'].includes(u.searchParams.get('plat')) ? u.searchParams.get('plat') : null;
+  if (plat) {
+    const mine = (await all('SELECT advertiser_id FROM all_accounts WHERE workspace_id=$1 AND platform=$2', [ws(), plat])).map((x) => x.advertiser_id);
+    adv = adv ? adv.filter((x) => mine.includes(x)) : mine;
   }
   const key = { bc: "COALESCE(a.bc_id,'')", account: 'sd.advertiser_id', campaign: 'sd.campaign_id', adgroup: 'sd.adgroup_id' }[level];
   const nameOf = { bc: "COALESCE(max(b.name), '')", account: 'max(a.name)', campaign: 'max(sd.campaign_name)', adgroup: 'max(sd.adgroup_name)' }[level];
@@ -523,10 +529,10 @@ r.on('GET', '/api/overview', async (req, res) => {
              max(a.name) AS account, max(a.currency) AS currency, sum(sd.spend) AS spend, sum(sd.impressions) AS impressions, sum(sd.clicks) AS clicks,
              max(sd.read_at) AS read_at, bool_or(g.status = 'ENABLE') AS active, bool_or(g.paused_by_rule) AS paused_by_rule,
              count(DISTINCT sd.advertiser_id)::int AS accounts, max(sd.advertiser_id) AS advertiser_id, max(sd.campaign_id) AS campaign_id
-      FROM spend_daily sd LEFT JOIN accounts a ON a.advertiser_id = sd.advertiser_id LEFT JOIN adgroups g ON g.adgroup_id = sd.adgroup_id
-        LEFT JOIN bcs b ON b.bc_id = a.bc_id
+      FROM spend_daily sd LEFT JOIN all_accounts a ON a.advertiser_id = sd.advertiser_id LEFT JOIN adgroups g ON g.adgroup_id = sd.adgroup_id
+        LEFT JOIN all_bcs b ON b.bc_id = a.bc_id AND b.workspace_id = a.workspace_id
       WHERE sd.workspace_id = $3 AND sd.day BETWEEN $1 AND $2 AND ($4::text[] IS NULL OR sd.advertiser_id = ANY($4)) GROUP BY 1),
-    camp AS (SELECT DISTINCT sd.campaign_id, sd.advertiser_id, a.bc_id FROM spend_daily sd LEFT JOIN accounts a ON a.advertiser_id = sd.advertiser_id
+    camp AS (SELECT DISTINCT sd.campaign_id, sd.advertiser_id, a.bc_id FROM spend_daily sd LEFT JOIN all_accounts a ON a.advertiser_id = sd.advertiser_id
       WHERE sd.workspace_id = $3 AND sd.campaign_id IS NOT NULL),
     sl AS (
       SELECT ${saleKey} AS id, count(*) FILTER (WHERE s.status='approved') AS sales, COALESCE(sum(s.amount) FILTER (WHERE s.status='approved'), 0) AS revenue,
@@ -590,7 +596,7 @@ async function adRows(P, today, limit) {
              COALESCE(sum(sd.impressions) FILTER (WHERE sd.day BETWEEN $1 AND $2), 0) AS impressions, COALESCE(sum(sd.clicks) FILTER (WHERE sd.day BETWEEN $1 AND $2), 0) AS clicks, max(sd.read_at) AS read_at, count(DISTINCT sd.advertiser_id)::int AS accounts,
              max(sd.advertiser_id) AS advertiser_id, max(sd.campaign_id) AS campaign_id, max(sd.adgroup_id) AS adgroup_id,
              max(sd.campaign_name) AS campaign_name, max(sd.adgroup_name) AS adgroup_name, COALESCE(sum(sd.spend) FILTER (WHERE sd.day = $5::date), 0) AS spend_today
-      FROM ad_spend_daily sd LEFT JOIN accounts a ON a.workspace_id = sd.workspace_id AND a.advertiser_id = sd.advertiser_id
+      FROM ad_spend_daily sd LEFT JOIN all_accounts a ON a.workspace_id = sd.workspace_id AND a.advertiser_id = sd.advertiser_id
       WHERE sd.workspace_id = $3 AND sd.day BETWEEN LEAST($1::date, $5::date) AND GREATEST($2::date, $5::date) AND ($4::text[] IS NULL OR sd.advertiser_id = ANY($4))
       GROUP BY 1 HAVING bool_or(sd.day BETWEEN $1 AND $2)),
     sl AS (
@@ -698,6 +704,8 @@ r.on('GET', '/api/connections', async (req, res) => {
     connections: await all('SELECT id, label, created_at, revoked, last_ok_at, last_error FROM connections WHERE workspace_id=$1 ORDER BY id', [ws()]),
     bcs: await all('SELECT bc_id, name, connection_id, removed FROM bcs WHERE workspace_id=$1 ORDER BY name', [ws()]),
     accounts: await all('SELECT * FROM accounts WHERE workspace_id=$1 ORDER BY name', [ws()]),
+    meta_accounts: await all(`SELECT account_id AS advertiser_id, name, business_id AS bc_id, currency, enabled FROM meta_accounts WHERE workspace_id=$1 ORDER BY name`, [ws()]),
+    meta_bcs: await all(`SELECT DISTINCT ON (business_id) business_id AS bc_id, business_name AS name FROM meta_connections WHERE workspace_id=$1 AND NOT revoked AND business_id IS NOT NULL ORDER BY business_id, id DESC`, [ws()]),
     // limite do plano (contas em uso) e avisos da última leitura (contas que entraram fora de uso, ligadas a outro espaço)
     plan: { name: plan.name, accounts_limit: plan.accounts >= 1e9 ? null : plan.accounts, accounts_in_use: (await usage()).accounts },
     notices: await all(`SELECT at, message FROM events_log WHERE workspace_id=$1 AND source='conexoes' AND level='warn' AND at > now() - interval '1 day'
@@ -1052,10 +1060,14 @@ function salesScope(u, args) {
   if (bc || acc) {
     args.push(bc === 'manual' ? '' : bc, acc);
     const i = args.length - 1;
-    w.push(`COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id) IN (SELECT advertiser_id FROM accounts WHERE workspace_id=$1
+    w.push(`COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id) IN (SELECT advertiser_id FROM all_accounts WHERE workspace_id=$1
       AND ($${i}::text IS NULL OR COALESCE(bc_id,'')=$${i}) AND ($${i + 1}::text IS NULL OR advertiser_id=$${i + 1}))`);
   }
   if (u.get('q')) add(`%${u.get('q').replace(/[%_\\]/g, '\\$&')}%`, '(s.id ILIKE ? OR s.raw::text ILIKE $X OR c.name ILIKE $X OR g.name ILIKE $X OR n.campaign_name ILIKE $X)'.replace(/\$X/g, () => `$${args.length + 1}`));
+  // plataforma: só vendas de campanhas dela (conta da Meta começa com act_)
+  const plat = u.get('plat');
+  if (plat === 'meta') w.push(`COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id) LIKE 'act\\_%'`);
+  if (plat === 'tiktok') w.push(`COALESCE(c.advertiser_id, g.advertiser_id, n.advertiser_id) NOT LIKE 'act\\_%'`);
   return w;
 }
 const SALES_FROM = `FROM sales s
@@ -1236,6 +1248,7 @@ r.on('GET', '/api/settings', async (req, res) => {
     email_test: await getSetting('email_test', null),
     telegram_bot: await botInfo(),
     events: { enabled: !!ev.enabled, pixel_code: ev.pixel_code || '', test_event_code: ev.test_event_code || '', has_token: !!ev.token_enc, token_tail: tokenTail(ev.token_enc), last_sent_at: lastSent?.at || null },
+    meta_events: { ...(await getSetting('meta_events', { enabled: false, test_event_code: '' })), connected: !!(await one('SELECT 1 FROM meta_connections WHERE workspace_id=$1 AND NOT revoked LIMIT 1', [ws()])) },
     emails: { on: mailReady(), prefs: await emailPrefs(ws()), labels: AVISOS, freq: AVISO_FREQ, previews: avisoPreviews() },
   });
 });
@@ -1243,6 +1256,7 @@ r.on('PUT', '/api/settings', async (req, res) => {
   const b = await readBody(req);
   if (b.emails) await setSetting('emails', Object.fromEntries(Object.keys(AVISOS).map((k) => [k, b.emails[k] !== false])));
   if (b.telegram) await setSetting('telegram', { enabled: b.telegram.enabled !== false, chat_id: String(b.telegram.chat_id || '') });
+  if (b.meta_events) await setSetting('meta_events', { enabled: !!b.meta_events.enabled, test_event_code: String(b.meta_events.test_event_code || '').trim().slice(0, 40) });
   if (b.events) {
     const cur = await getSetting('events', {});
     await setSetting('events', {

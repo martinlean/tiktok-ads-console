@@ -20,7 +20,7 @@ const PN_ICONS = {
 const pnIc = (n, cls = '') => (PN_ICONS[n] ? `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${PN_ICONS[n]}</svg>` : ic(n, cls));
 
 /* ---------- Período e filtro (um só para Painel, Campanhas e Vendas) ---------- */
-const PN = { from: null, to: null, bc: '', acc: '', cmp: true };
+const PN = { from: null, to: null, bc: '', acc: '', cmp: true, plat: 'all' };
 const pnInit = () => { if (!PN.from) { PN.to = today(); PN.from = PN.to; } return PN; };
 const PN_MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 function pnRange(from, to, year = true) {
@@ -70,22 +70,26 @@ function pnBindPeriod(onChange) {
 }
 // Filtro de BC e conta em pílulas (com contagem). Some só quando não há conta.
 function pnScopeHtml(conns) {
-  const accs = conns.accounts || [];
-  if (!accs.length) return '';
-  const bcs = (conns.bcs || []).filter((b) => !b.removed && accs.some((a) => a.bc_id === b.bc_id));
+  const metaAccs = conns.meta_accounts || [];
+  // plataforma: Todas (as duas somadas), TikTok ou Meta; o filtro de BC e conta mostra só as da plataforma escolhida
+  const accs = PN.plat === 'meta' ? metaAccs : PN.plat === 'tiktok' ? (conns.accounts || []) : [...(conns.accounts || []), ...metaAccs];
+  const platPill = metaAccs.length ? `<span class="pn-plat">${seg('pnPlat', [['all', 'Todas'], ['tiktok', 'TikTok'], ['meta', 'Meta']], PN.plat)}</span>` : '';
+  if (!accs.length) return platPill;
+  const bcs = [...(conns.bcs || []), ...(conns.meta_bcs || [])].filter((b) => !b.removed && accs.some((a) => a.bc_id === b.bc_id));
   const manual = accs.some((a) => !a.bc_id);
   const inBc = accs.filter((a) => !PN.bc || (PN.bc === 'manual' ? !a.bc_id : a.bc_id === PN.bc));
   const nBc = bcs.length + (manual ? 1 : 0);
-  return `<label class="pn-pill${PN.bc ? ' on' : ''}">${ic('shield')}<span>BC</span><select id="pnBc" aria-label="Business Center"><option value="">Todos (${nBc})</option>${bcs.map((b) => `<option value="${esc(b.bc_id)}" ${PN.bc === b.bc_id ? 'selected' : ''}>${esc(b.name || b.bc_id)}</option>`).join('')}${manual ? `<option value="manual" ${PN.bc === 'manual' ? 'selected' : ''}>Contas sem BC</option>` : ''}</select>${pnIc('caret')}</label>
+  return `${platPill}<label class="pn-pill${PN.bc ? ' on' : ''}">${ic('shield')}<span>${PN.plat === 'meta' ? 'Portfólio' : 'BC'}</span><select id="pnBc" aria-label="Business Center"><option value="">Todos (${nBc})</option>${bcs.map((b) => `<option value="${esc(b.bc_id)}" ${PN.bc === b.bc_id ? 'selected' : ''}>${esc(b.name || b.bc_id)}</option>`).join('')}${manual ? `<option value="manual" ${PN.bc === 'manual' ? 'selected' : ''}>Contas sem BC</option>` : ''}</select>${pnIc('caret')}</label>
     <label class="pn-pill${PN.acc ? ' on' : ''}">${ic('wallet')}<span>Conta</span><select id="pnAcc" aria-label="Conta de anúncio"><option value="">Todas (${inBc.length})</option>${inBc.map((a) => `<option value="${esc(a.advertiser_id)}" ${PN.acc === a.advertiser_id ? 'selected' : ''}>${esc(a.name || a.advertiser_id)}</option>`).join('')}</select>${pnIc('caret')}</label>
     ${PN.bc || PN.acc ? `<button type="button" class="btn sm ghost" id="pnClear">${ic('x')}Limpar</button>${tip('Com BC ou conta escolhidos, as vendas sem atribuição ficam de fora: elas não pertencem a nenhuma conta.')}` : ''}`;
 }
 function pnBindScope(onChange) {
+  $('#pnPlat') && $('#pnPlat').addEventListener('change', () => { PN.plat = segValue($('#pnPlat')); PN.bc = ''; PN.acc = ''; onChange(); });
   $('#pnBc') && ($('#pnBc').onchange = (e) => { PN.bc = e.target.value; PN.acc = ''; onChange(); });
   $('#pnAcc') && ($('#pnAcc').onchange = (e) => { PN.acc = e.target.value; onChange(); });
   $('#pnClear') && ($('#pnClear').onclick = () => { PN.bc = ''; PN.acc = ''; onChange(); });
 }
-const pnScopeQs = () => `${PN.bc ? `&bc=${encodeURIComponent(PN.bc)}` : ''}${PN.acc ? `&acc=${encodeURIComponent(PN.acc)}` : ''}`;
+const pnScopeQs = () => `${PN.plat && PN.plat !== 'all' ? `&plat=${PN.plat}` : ''}${PN.bc ? `&bc=${encodeURIComponent(PN.bc)}` : ''}${PN.acc ? `&acc=${encodeURIComponent(PN.acc)}` : ''}`;
 
 // Planilha CSV (separador ;, para abrir no Excel em português)
 function pnCsv(filename, head, rows) {
@@ -145,7 +149,7 @@ ROUTES.painel = async () => {
   const vsTxt = `vs. ${pnRange(p.from || PN.from, p.to || PN.to, false)}`;
 
   view().innerHTML = `<div class="head pn-head"><div class="eyebrow">${ic('sparkles')}${pnHello()}${ME?.user?.name ? `, ${esc(ME.user.name.split(' ')[0])}` : ''}</div><h1>Painel</h1>
-    <span class="sub">Gasto do TikTok e vendas do gateway, lado a lado${tip('O gasto vem do TikTok (lido a cada minuto). As vendas chegam pelo webhook do gateway e são ligadas à campanha pelas UTMs do link.')}<span class="pn-sep"></span>${pnLive(t.last_read, 'gasto lido')}</span>
+    <span class="sub">Gasto ${PN.plat === 'meta' ? 'da Meta' : PN.plat === 'tiktok' ? 'do TikTok' : 'dos anúncios'} e vendas do gateway, lado a lado${tip('O gasto vem do TikTok (lido a cada minuto) e da Meta (a cada 5 minutos). As vendas chegam pelo webhook do gateway e são ligadas à campanha pelas UTMs do link.')}<span class="pn-sep"></span>${pnLive(t.last_read, 'gasto lido')}</span>
     <div class="push">${pnPeriodHtml({ compare: true })}</div></div>
   <div class="pn-bar">${pnScopeHtml(conns)}
     <label class="pn-pill pn-cmp"><span>Comparar com período anterior</span><input type="checkbox" id="pnCmp" ${cmp ? 'checked' : ''} role="switch"></label>

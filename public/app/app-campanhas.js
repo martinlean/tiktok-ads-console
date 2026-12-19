@@ -1,3 +1,5 @@
+// letra da plataforma antes do nome (só em "Todas"): T = TikTok, M = Meta (conta act_)
+const cpPlatTag = (r) => (/^act_/.test(String(r.advertiser_id)) ? '<span class="cp-tag m" title="Meta">M</span>' : '<span class="cp-tag" title="TikTok">T</span>');
 // Kardume: tela "campanhas" (tabela de gestão: níveis BC/Conta/Campanha/Conjunto/Anúncio, busca, filtros, seleção em massa,
 // orçamento num popover e colunas de ROI e lucro). Busca, filtro, ordem e página vêm prontos do servidor (/api/overview com limit).
 // Usa o período e o filtro comuns de app-painel.js (PN). Colunas e tamanho da página ficam salvos por usuário (/api/prefs/campanhas).
@@ -196,7 +198,7 @@ function cpRow(r, st, { manage, hasBud, showAcc, meta, extra }) {
   return `<tr class="${manage && r.active === false ? 'off' : ''}${sel ? ' sel' : ''}">
     ${manage ? `<td class="cp-ck"><label class="cp-box"><input type="checkbox" data-sel="${esc(id)}" ${sel ? 'checked' : ''} aria-label="Selecionar ${esc(r.name || id)}"><i></i></label></td>
       <td class="tg-c">${canTg ? `${cpTgl(r, id)}` : ''}</td>` : ''}
-    <td class="cp-name" title="ID ${esc(id)}"><b>${esc(r.name || (st.level === 'bc' ? 'BC' : 'Sem nome'))}</b>${cpSub(r, st, showAcc)}</td>
+    <td class="cp-name" title="ID ${esc(id)}"><b>${PN.plat === 'all' && r.advertiser_id ? cpPlatTag(r) : ''}${esc(r.name || (st.level === 'bc' ? 'BC' : 'Sem nome'))}</b>${cpSub(r, st, showAcc)}</td>
     ${manage ? `<td>${cpStatus(r)}</td>${hasBud ? `<td class="cp-budc">${cpBudget(r, st.level)}</td>` : ''}` : ''}${st.level === 'bc' ? `<td class="n">${num(r.accounts)}</td>` : ''}
     <td class="n dim">${money(r.spend, r.currency)}</td><td class="n dim">${num(r.sales)}${r.refunds ? ` <small class="faint" title="${num(r.refunds)} venda${r.refunds > 1 ? 's' : ''} reembolsada${r.refunds > 1 ? 's' : ''} no período, fora da receita">· ${num(r.refunds)} reemb.</small>` : ''}</td><td class="n dim">${money(r.revenue)}</td>
     <td class="n"><span class="roi ${r.roi === null ? '' : r.roi >= meta ? 'ok' : 'err'}">${r.roi === null ? '—' : `${num(r.roi, 2)}×`}</span></td>

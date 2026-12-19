@@ -14,7 +14,8 @@ const pad = (n) => String(n).padStart(2, '0');
 const fail = (msg, status = 400) => Object.assign(new Error(msg), { status });
 export const META_KIND = 'meta_catalog';
 export const META_CTA = ['SHOP_NOW', 'BUY_NOW', 'LEARN_MORE', 'ORDER_NOW', 'GET_OFFER', 'SIGN_UP'];
-export const META_DEFAULT_UTM = 'utm_source={{site_source_name}}&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}';
+// atribuição: o ID no fim de cada UTM (como no TikTok): campanha, conjunto e anúncio
+export const META_DEFAULT_UTM = 'utm_source={{site_source_name}}&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.name}}|{{adset.id}}&utm_content={{ad.name}}|{{ad.id}}';
 
 async function catOf(cfg) {
   const cat = await one('SELECT * FROM catalogs WHERE workspace_id=$1 AND catalog_id=$2', [ws(), String(cfg?.catalog?.catalog_id || '')]);

@@ -6,6 +6,8 @@ import { decrypt, sha256 } from '../crypto.js';
 import { post } from '../tiktok/client.js';
 import { idFromUtm } from '../util.js';
 import { ws } from '../tenant.js';
+import { metaTokenForAccount } from './meta.js';
+import { mpost } from '../meta/client.js';
 
 const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 
@@ -107,6 +109,10 @@ export async function recordSale(gateway, body, opts) {
 // Events API: manda a venda ao TikTok (event_id = ID da venda; o TikTok conta só uma vez com o pixel)
 // Venda de teste só vai ao TikTok com o código de teste de eventos (aparece em "Testar eventos" e não conta).
 async function sendEvent(s) {
+  // venda de campanha da Meta (conta act_): vai à Meta pela API de Conversões, não ao TikTok
+  const metaAcc = s.campaign_id ? (await one(`SELECT advertiser_id FROM campaigns WHERE workspace_id=$1 AND campaign_id=$2 AND advertiser_id LIKE 'act\\_%'
+    UNION SELECT advertiser_id FROM spend_daily WHERE workspace_id=$1 AND campaign_id=$2 AND advertiser_id LIKE 'act\\_%' LIMIT 1`, [ws(), s.campaign_id]))?.advertiser_id : null;
+  if (metaAcc) return sendMetaEvent(s, metaAcc);
   const ev = await getSetting('events', { enabled: false });
   if (!ev.enabled || !ev.pixel_code || !ev.token_enc) return;
   if (s.is_test && !ev.test_event_code) {
@@ -122,6 +128,27 @@ async function sendEvent(s) {
       properties: { currency: s.currency, value: s.amount },
     }],
   }, { token: decrypt(ev.token_enc), retries: 2 });
+  await q(`UPDATE sales SET event_sent = true, event_status='sent', event_error=NULL, event_at=now() WHERE workspace_id=$1 AND id=$2`, [ws(), s.id]);
+}
+
+// API de Conversões da Meta: a venda vai ao pixel que o lote usou na conta (event_id = ID da venda: a Meta conta uma vez)
+// Desligada até a pessoa ligar em Ajustes. E-mail e telefone saem cifrados (SHA-256). Venda de teste só com o código de teste.
+async function sendMetaEvent(s, account) {
+  const ev = await getSetting('meta_events', { enabled: false });
+  if (!ev.enabled) return;
+  if (s.is_test && !ev.test_event_code) {
+    await q(`UPDATE sales SET event_status='skipped', event_error='venda de teste', event_at=now() WHERE workspace_id=$1 AND id=$2`, [ws(), s.id]);
+    return;
+  }
+  const b = await one(`SELECT b.config->'pixel'->'by_account'->>i.advertiser_id AS pixel FROM batch_items i JOIN batches b ON b.id = i.batch_id
+    WHERE b.workspace_id=$1 AND i.campaign_id=$2 LIMIT 1`, [ws(), s.campaign_id]);
+  const pixel = b?.pixel || (await one(`SELECT pixel_id FROM meta_pixels WHERE workspace_id=$1 ORDER BY last_fired_at DESC NULLS LAST LIMIT 1`, [ws()]))?.pixel_id;
+  if (!pixel) throw new Error('venda da Meta sem pixel para enviar');
+  const user = { ...(s.email ? { em: [sha256(String(s.email).trim().toLowerCase())] } : {}), ...(s.phone ? { ph: [sha256(String(s.phone).replace(/\D/g, ''))] } : {}) };
+  await mpost(`${pixel}/events`, {
+    data: [{ event_name: 'Purchase', event_time: Math.floor(new Date(s.sold_at).getTime() / 1000), event_id: s.id, action_source: 'website', user_data: user, custom_data: { currency: s.currency, value: s.amount } }],
+    ...(ev.test_event_code ? { test_event_code: ev.test_event_code } : {}),
+  }, { token: await metaTokenForAccount(account), retries: 2 });
   await q(`UPDATE sales SET event_sent = true, event_status='sent', event_error=NULL, event_at=now() WHERE workspace_id=$1 AND id=$2`, [ws(), s.id]);
 }
 

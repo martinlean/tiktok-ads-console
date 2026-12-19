@@ -29,7 +29,7 @@ export async function evaluate(override = {}) {
     WITH today AS (
       SELECT a.advertiser_id, a.name AS account, a.currency, a.timezone, a.connection_id,
              (now() AT TIME ZONE COALESCE(a.timezone, 'America/Sao_Paulo'))::date AS day
-      FROM accounts a WHERE a.workspace_id = $1 AND a.enabled)
+      FROM all_accounts a WHERE a.workspace_id = $1 AND a.enabled)
     SELECT g.adgroup_id, g.name, g.status, g.paused_by_rule, t.advertiser_id, t.account, t.currency, t.connection_id,
            sd.spend, sd.read_at, sd.day,
            extract(epoch FROM now() - sd.read_at) / 60 AS age_min,
@@ -81,7 +81,7 @@ export async function runRules() {
     let ok = null, error = null;
     if (s.mode === 'act') {
       try {
-        const token = await tokenOf(d.connection_id);
+        const token = /^act_/.test(d.advertiser_id) ? null : await tokenOf(d.connection_id); // Meta: o updateStatus pega o acesso da conta
         await updateStatus({ advertiserId: d.advertiser_id, level: 'adgroup', ids: [d.adgroup_id], op: d.action === 'pause' ? 'DISABLE' : 'ENABLE', token });
         // Só marca depois do code 0
         await q('UPDATE adgroups SET status=$2, paused_by_rule=$3, updated_at=now() WHERE workspace_id=$4 AND adgroup_id=$1', [d.adgroup_id, d.action === 'pause' ? 'DISABLE' : 'ENABLE', d.action === 'pause', ws()]);
