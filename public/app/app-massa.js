@@ -10,7 +10,11 @@ function massaByBc(accounts, bcs) {
   return [...map.values()].sort((x, y) => (x.bc_id === '') - (y.bc_id === '') || x.name.localeCompare(y.name));
 }
 const accOk = (a) => a.status === 'STATUS_ENABLE' || (a.status === 'MANUAL');
-const accState = (a) => (a.status === 'STATUS_ENABLE' ? ['ok', 'ativa'] : a.status === 'MANUAL' ? ['off', 'só planilha'] : a.status === 'STATUS_LIMIT' ? ['err', 'suspensa'] : ['warn', String(a.status || '?').replace('STATUS_', '').toLowerCase()]);
+// conta da Meta: situação em palavras vem do servidor (sem pagamento, desativada...)
+const msMetaAcc = (a) => ({ advertiser_id: a.account_id, name: a.name, status: a.usable ? 'STATUS_ENABLE' : 'META_OFF', meta_label: a.status_label, currency: a.currency, bc_id: a.business_id || '', balance: null, connection_id: a.connection_id, enabled: a.enabled });
+// tipo do modelo em palavras (TikTok ou Meta)
+const msKind = (t) => (t?.platform === 'meta' ? `Meta · catálogo ${t.config?.mode === 'manual' ? 'manual' : 'Advantage+'}` : tplKindShort(t.kind));
+const accState = (a) => a.meta_label && a.status !== 'STATUS_ENABLE' ? ['warn', a.meta_label] : (a.status === 'STATUS_ENABLE' ? ['ok', 'ativa'] : a.status === 'MANUAL' ? ['off', 'só planilha'] : a.status === 'STATUS_LIMIT' ? ['err', 'suspensa'] : ['warn', String(a.status || '?').replace('STATUS_', '').toLowerCase()]);
 const fmtSize = (b) => (!b ? '' : b >= 1e9 ? `${num(b / 1e9, 1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const fmtDur = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
 const batchState = (b) => (b.status === 'running' ? 'run' : b.status === 'canceled' ? 'cancel' : b.activated_at && !b.paused_at ? 'active' : b.paused_at ? 'wait' : b.errors ? 'err' : b.status === 'error' ? 'err' : 'wait');
@@ -30,8 +34,15 @@ function massaCount(w, tpl, nAcc, nVid) {
 
 ROUTES.massa = async () => {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
-  const [tpls, conns, videos, batches] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/connections'), api('GET', '/api/videos'), api('GET', '/api/batches')]);
-  const w = ROUTES.massa.w ||= MASSA_NEW();
+  const meta = PLAT() === 'meta';
+  const [tplsAll, conns0, videos, batchesAll, md] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/connections'), api('GET', '/api/videos'), api('GET', '/api/batches'), meta ? api('GET', '/api/meta') : null]);
+  // só o que é da plataforma escolhida no menu
+  const tpls = tplsAll.filter((t) => (t.platform || 'tiktok') === PLAT());
+  const batches = batchesAll.filter((b) => (b.platform || 'tiktok') === PLAT());
+  const conns = meta ? { accounts: md.accounts.map(msMetaAcc), bcs: md.connections.map((c) => ({ bc_id: c.business_id || '', name: c.business_name || 'Portfólio' })), plan: null } : conns0;
+  const BCW = meta ? ['portfólio', 'portfólios'] : ['BC', 'BCs'];
+  if (ROUTES.massa.w && ROUTES.massa.w.plat !== PLAT()) ROUTES.massa.w = null; // trocou de plataforma: assistente do zero
+  const w = ROUTES.massa.w ||= { ...MASSA_NEW(), plat: PLAT() };
   if (qs.get('modelo')) { w.template_id = qs.get('modelo'); if (w.step === 1) w.step = 2; history.replaceState(null, '', '#massa'); }
   // "Usar em lote" (Criativos) abre #massa?videos=id1,id2: já chegam marcados, na ordem do link
   if (qs.get('videos')) { w.video_ids = [...new Set(qs.get('videos').split(',').map(Number).filter((n) => n > 0))]; history.replaceState(null, '', '#massa'); if (w.step > 1 && w.advertiser_ids.length) w.step = 3; }
@@ -44,17 +55,17 @@ ROUTES.massa = async () => {
   w.advertiser_ids = w.advertiser_ids.filter((id) => accIds.has(id));
   const bcCount = new Set(accounts.filter((a) => w.advertiser_ids.includes(a.advertiser_id)).map((a) => a.bc_id || '')).size;
   const C = massaCount(w, tpl, w.advertiser_ids.length, w.video_ids.length);
-  const gen = !!tpl && tplKind(tpl.kind).generated; // anúncio de catálogo: o vídeo de cada produto
+  const gen = !!tpl && (tpl.platform === 'meta' || tplKind(tpl.kind).generated); // anúncio de catálogo: o vídeo de cada produto
   const steps = [
     ['Modelo', tpl ? `${esc(tpl.name)} · ${money(tpl.config?.budget?.amount)}/dia` : `Escolha 1 de ${tpls.length} modelo${tpls.length === 1 ? '' : 's'}`],
-    ['Contas', w.advertiser_ids.length ? `${w.advertiser_ids.length} conta${w.advertiser_ids.length === 1 ? '' : 's'} · ${bcCount} BC${bcCount === 1 ? '' : 's'}` : 'Ainda não escolhido'],
+    ['Contas', w.advertiser_ids.length ? `${w.advertiser_ids.length} conta${w.advertiser_ids.length === 1 ? '' : 's'} · ${bcCount} ${BCW[bcCount === 1 ? 0 : 1]}` : 'Ainda não escolhido'],
     gen ? ['Quantidade', w.advertiser_ids.length ? `${num(C.campaigns)} campanha${C.campaigns === 1 ? '' : 's'} de catálogo · 1 anúncio por produto` : 'Ainda não escolhido']
       : ['Vídeos e quantidade', w.video_ids.length ? `${w.video_ids.length} vídeo${w.video_ids.length === 1 ? '' : 's'} · ${num(C.ads)} anúncio${C.ads === 1 ? '' : 's'}` : 'Ainda não escolhido'],
     ['Revisão', w.step === 4 ? 'Confira e crie' : 'Custo, nomes e avisos'],
   ];
   const canGo = (n) => n === 1 || (n === 2 && tpl) || (n === 3 && tpl && w.advertiser_ids.length) || (n === 4 && tpl && w.advertiser_ids.length && (gen || w.video_ids.length));
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('massa')}Anúncios</div><h1>Subir em massa</h1>
-    <span class="ms-paused">${pill('ok', 'Tudo nasce pausado')}${tip('Campanhas, conjuntos e anúncios são criados pausados. Nada gasta até você clicar em Ativar na página do lote, depois da revisão do TikTok.')}</span>
+    <span class="ms-paused">${pill('ok', 'Tudo nasce pausado')}${tip(`Campanhas, conjuntos e anúncios são criados pausados. Nada gasta até você clicar em Ativar na página do lote, depois da revisão ${PW('do')}.`)}</span>
     ${w.step === 1 ? '<span class="sub">Um modelo, várias contas, todos os vídeos. Em 4 passos.</span>' : ''}
     <div class="push">${w.step === 1 ? `<a class="btn" href="#modelos">${ic('modelos')}Gerenciar modelos</a>` : `<button class="btn" id="quit">${ic('x')}Sair do assistente</button>`}</div></div>
   <nav class="ms-steps" aria-label="Passos">${steps.map(([l, s], i) => { const n = i + 1, st = w.step === n ? 'on' : w.step > n ? 'done' : ''; return `<button type="button" class="${st}" data-step="${n}"${canGo(n) && n !== w.step ? '' : ' disabled'}${st === 'on' ? ' aria-current="step"' : ''}><span class="ms-n">${st === 'done' ? ic('tick') : n}</span><span class="ms-t"><b>${l}</b><small>${s}</small></span></button>${n < 4 ? `<i class="ms-arrow">${ic('chevron')}</i>` : ''}`; }).join('')}</nav>
@@ -70,7 +81,8 @@ ROUTES.massa = async () => {
   /* ---------- Passo 1: modelo ---------- */
   if (w.step === 1) {
     if (!tpls.length) {
-      wiz.innerHTML = `<div class="card ms-first"><span class="ms-first-ico">${ic('modelos', 'lg')}</span><h2>Primeiro, um modelo</h2><p class="muted">O modelo guarda orçamento, público, textos e link. Depois você só escolhe as contas e os vídeos.</p>
+      wiz.innerHTML = meta && !md.connections.length ? `<div class="card ms-first"><span class="ms-first-ico">${ic('conexoes', 'lg')}</span><h2>Conecte a Meta primeiro</h2><p class="muted">Para subir na Meta, o Kardume precisa do portfólio com as contas, a Página e o pixel.</p><a class="btn primary" href="#conexoes">${ic('link')}Ir para Conexões</a></div>`
+        : `<div class="card ms-first"><span class="ms-first-ico">${ic('modelos', 'lg')}</span><h2>Primeiro, um modelo${meta ? ' da Meta' : ''}</h2><p class="muted">O modelo guarda orçamento, público, textos e link. Depois você só escolhe as contas e os vídeos.</p>
         <ul class="ms-ticks"><li>${ic('tick')}Pontos de partida prontos: site ou catálogo</li><li>${ic('tick')}Use em quantos lotes quiser</li></ul><a class="btn primary" href="#modelos/novo">${ic('plus')}Criar modelo</a></div>`;
     } else {
       const st = ROUTES.massa.st1 ||= { q: '', f: 'all' };
@@ -83,14 +95,14 @@ ROUTES.massa = async () => {
         const q = fold(st.q);
         const rows = tpls.filter((t) => (st.f === 'all' || (st.f === 'cat') === tplKind(t.kind).catalog) && (!q || fold(`${t.name} ${t.config?.product}`).includes(q)));
         $('#tgrid').innerHTML = rows.map((t) => { const c = t.config || {}, k = tplKind(t.kind), on = String(t.id) === String(w.template_id);
-          return `<button type="button" role="radio" aria-checked="${on}" class="opt-card ms-tpl${on ? ' on' : ''}" data-tpl="${t.id}"><span class="ms-tpl-k"><span class="tpl-ico sm">${ic(k.catalog ? 'catalogos' : 'globe')}</span>${esc(tplKindShort(t.kind))}</span><span class="radio"></span>
+          return `<button type="button" role="radio" aria-checked="${on}" class="opt-card ms-tpl${on ? ' on' : ''}" data-tpl="${t.id}"><span class="ms-tpl-k"><span class="tpl-ico sm">${ic(k.catalog || t.platform === 'meta' ? 'catalogos' : 'globe')}</span>${esc(msKind(t))}</span><span class="radio"></span>
             <b class="ms-tpl-n">${esc(t.name)}</b><span class="ms-tpl-b"><span class="mono">${money(c.budget?.amount)}</span><small>/dia ${tplBudgetLabel(t.kind, c)}</small></span>
-            <span class="ms-tpl-chips"><span>${esc((c.targeting?.location_ids?.length ? c.targeting.location_ids : ['3469034']).map((id) => tplCountry(id)?.[1] || id).join(', '))}</span><span>${esc(tplAgeText(c.targeting?.age_groups))}</span><span>${esc(tplEvent(c.optimization_event))}</span></span>
+            <span class="ms-tpl-chips">${t.platform === 'meta' ? `<span>${esc(mtAudience(c))}</span><span>${esc(c.page_name || 'Página')}</span>` : `<span>${esc((c.targeting?.location_ids?.length ? c.targeting.location_ids : ['3469034']).map((id) => tplCountry(id)?.[1] || id).join(', '))}</span><span>${esc(tplAgeText(c.targeting?.age_groups))}</span><span>${esc(tplEvent(c.optimization_event))}</span>`}</span>
             <span class="ms-tpl-name"><small>Nome das campanhas</small><code class="mono">${esc(tplNames(c, { lote: (batches[0]?.id || 0) + 1 }).campaign)}</code></span>
             <span class="ms-tpl-f"><span>${t.uses ? `Usado em ${t.uses} lote${t.uses === 1 ? '' : 's'}` : 'Nunca usado'}</span><span>editado ${new Date(t.updated_at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}</span></span></button>`; }).join('')
           + `<a class="tpl-new ms-new" href="#modelos/novo"><span>${ic('plus')}</span><b>Novo modelo</b><small>Leva uns 3 minutos</small></a>`;
         const t = tpls.find((x) => String(x.id) === String(w.template_id));
-        $('#f1').innerHTML = foot(t ? `<span class="ms-sel">Selecionado <b>${esc(t.name)}</b><span class="mono">${money(t.config?.budget?.amount)}/dia ${tplBudgetLabel(t.kind, t.config)}</span><span>${esc(tplKindShort(t.kind))}</span></span>` : '<span class="ms-sel muted">Nenhum modelo escolhido</span>', false, 'Continuar para contas', t ? '' : 'Escolha um modelo');
+        $('#f1').innerHTML = foot(t ? `<span class="ms-sel">Selecionado <b>${esc(t.name)}</b><span class="mono">${money(t.config?.budget?.amount)}/dia ${t.platform === 'meta' ? 'por conjunto' : tplBudgetLabel(t.kind, t.config)}</span><span>${esc(msKind(t))}</span></span>` : '<span class="ms-sel muted">Nenhum modelo escolhido</span>', false, 'Continuar para contas', t ? '' : 'Escolha um modelo');
         $('#next').onclick = () => go(2);
       };
       drawGrid();
@@ -112,7 +124,7 @@ ROUTES.massa = async () => {
     const lowBal = (a) => a.balance != null && Number(a.balance) < perAccDay && perAccDay > 0;
     const problem = (a) => !selectable(a) || lowBal(a) || a.status === 'MANUAL';
     const nActive = accounts.filter(selectable).length;
-    wiz.innerHTML = `<div class="ms-2col"><div class="card ms-card"><div class="ms-ch"><div><h2>Em quais contas?${tip('Cada conta marcada recebe as campanhas deste lote. Conta suspensa não pode receber campanhas.')}</h2><p class="muted small">${accounts.length} conta${accounts.length === 1 ? '' : 's'} em ${groups.length} Business Center${groups.length === 1 ? '' : 's'}. Só contas ativas podem receber campanhas.</p></div></div>
+    wiz.innerHTML = `<div class="ms-2col"><div class="card ms-card"><div class="ms-ch"><div><h2>Em quais contas?${tip('Cada conta marcada recebe as campanhas deste lote. Conta suspensa não pode receber campanhas.')}</h2><p class="muted small">${accounts.length} conta${accounts.length === 1 ? '' : 's'} em ${groups.length} ${meta ? (groups.length === 1 ? 'portfólio' : 'portfólios') : `Business Center${groups.length === 1 ? '' : 's'}`}. Só contas ativas${meta ? ' e com forma de pagamento' : ''} podem receber campanhas.</p></div></div>
         ${accounts.length ? `<div class="ms-tools"><label class="tpl-search ms-q">${ic('search')}<input id="aq" type="search" placeholder="Buscar conta ou ID" value="${esc(st.q)}" aria-label="Buscar conta"></label><span id="af"></span></div>
         <div class="row ms-acts"><button class="btn sm" id="all">${ic('tick')}Marcar todas as ativas</button><button class="btn sm ghost" id="none">Limpar</button></div>
         <div id="bcs"></div>` : emptyState('users', 'Nenhuma conta em uso', 'Escolha as contas que o Kardume pode usar em Conexões.', `<a class="btn primary" href="#conexoes">${ic('conexoes')}Ir para Conexões</a>`)}
@@ -130,10 +142,10 @@ ROUTES.massa = async () => {
         const avail = g.accounts.filter(selectable), on = avail.filter((a) => sel.has(a.advertiser_id)).length;
         const tri = on === 0 ? 'none' : on === avail.length ? 'all' : 'some', closed = st.closed[g.bc_id];
         return `<div class="ms-bc${closed ? ' closed' : ''}" data-bcg="${esc(g.bc_id)}"><div class="ms-bc-h"><button type="button" class="ms-tri ${tri}" data-bctog aria-label="${tri === 'all' ? 'Desmarcar' : 'Marcar'} ${esc(g.name)}"></button><div class="ms-bc-t"><b>${esc(g.name)}</b><small class="mono">${on} de ${avail.length} marcada${avail.length === 1 ? '' : 's'}</small></div>
-          <span class="ms-mini"><i style="width:${avail.length ? (100 * on) / avail.length : 0}%"></i></span><button type="button" class="btn sm ghost" data-bctog>${tri === 'all' ? 'Desmarcar este BC' : 'Marcar este BC'}</button><button type="button" class="btn icon ghost sm ms-col" data-bccol aria-label="${closed ? 'Abrir' : 'Recolher'} grupo">${ic('down')}</button></div>
+          <span class="ms-mini"><i style="width:${avail.length ? (100 * on) / avail.length : 0}%"></i></span><button type="button" class="btn sm ghost" data-bctog>${tri === 'all' ? `Desmarcar este ${BCW[0]}` : `Marcar este ${BCW[0]}`}</button><button type="button" class="btn icon ghost sm ms-col" data-bccol aria-label="${closed ? 'Abrir' : 'Recolher'} grupo">${ic('down')}</button></div>
           <div class="ms-accs">${list.map((a) => { const [k, l] = accState(a), on2 = sel.has(a.advertiser_id), dis = !selectable(a);
             return `<button type="button" class="ms-acc${on2 ? ' on' : ''}${dis ? ' off' : ''}" data-acc="${esc(a.advertiser_id)}"${dis ? ' aria-disabled="true"' : ''} aria-pressed="${on2}"><span class="tpl-ck"></span><span class="ms-acc-t"><b>${esc(a.name)}<em class="ms-st ${k}"><i></i>${l}</em></b><small class="mono">${esc(a.advertiser_id)} · ${esc(a.currency || '—')}</small></span>
-              <span class="ms-bal">${a.balance != null ? `<small>Saldo</small><span class="mono${lowBal(a) ? ' err-t' : ''}">${money(a.balance, a.currency)}</span>` : ''}${dis ? tip(a.status === 'STATUS_LIMIT' ? 'Conta suspensa pelo TikTok: fica de fora deste lote. Resolva no Gerenciador do TikTok e clique em Sincronizar em Conexões.' : 'Esta conta não está ativa no TikTok e fica de fora deste lote.') : ''}</span></button>`; }).join('')}</div></div>`;
+              <span class="ms-bal">${a.meta_label && dis ? tip(`${a.meta_label}: fica de fora deste lote. Resolva no Gerenciador de Anúncios da Meta e clique em Atualizar em Conexões.`) : ''}${a.balance != null ? `<small>Saldo</small><span class="mono${lowBal(a) ? ' err-t' : ''}">${money(a.balance, a.currency)}</span>` : ''}${dis && !a.meta_label ? tip(a.status === 'STATUS_LIMIT' ? `Conta suspensa ${PW('pelo')}: fica de fora deste lote. Resolva no Gerenciador ${PW('do')} e clique em Sincronizar em Conexões.` : `Esta conta não está ativa ${PW('no')} e fica de fora deste lote.`) : ''}</span></button>`; }).join('')}</div></div>`;
       }).join('') || `<div class="tpl-none">${ic('search')}<div><b>Nenhuma conta encontrada</b><small>Tente outro nome ou ID</small></div></div>`;
       // painel lateral
       const chosen = accounts.filter((a) => sel.has(a.advertiser_id));
@@ -142,7 +154,7 @@ ROUTES.massa = async () => {
       const warn = [
         ...accounts.filter((a) => a.status === 'STATUS_LIMIT').slice(0, 3).map((a) => [ic('alert'), `<b>${esc(a.name)}</b> está suspensa e fica de fora.`]),
         ...chosen.filter(lowBal).slice(0, 3).map((a) => [ic('wallet'), `<b>${esc(a.name)}</b> tem ${money(a.balance, a.currency)} de saldo: menos de 1 dia de orçamento.`]),
-        ...chosen.filter((a) => a.status === 'MANUAL' || !a.connection_id).slice(0, 3).map((a) => [ic('file'), `<b>${esc(a.name)}</b> foi adicionada à mão: só entra na planilha, não no TikTok.`]),
+        ...chosen.filter((a) => a.status === 'MANUAL' || !a.connection_id).slice(0, 3).map((a) => [ic('file'), `<b>${esc(a.name)}</b> foi adicionada à mão: só entra na planilha, não ${PW('no')}.`]),
         ...(chosen.length && curr.length === 1 ? [[ic('tick'), `Todas em <b>${esc(curr[0])}</b>: o orçamento soma numa moeda só.`]] : curr.length > 1 ? [[ic('coins'), `Moedas diferentes (${esc(curr.join(', '))}): o custo aparece separado por moeda.`]] : []),
       ];
       $('#sel2').innerHTML = `<div class="card"><div class="ms-sel-h"><h2>Seleção</h2>${chosen.length ? `<span class="pill">${bcCountOf(chosen)} BC${bcCountOf(chosen) === 1 ? '' : 's'} · ${esc(curr.join(', '))}</span>` : ''}</div>
@@ -151,7 +163,7 @@ ROUTES.massa = async () => {
         ${chosen.length ? `<p class="faint small ms-lbl">Contas marcadas</p><div class="ms-chips">${chosen.slice(0, 24).map((a) => `<span class="mono" title="${esc(a.name)}">${esc(a.name.length > 12 ? `${a.name.slice(0, 11)}…` : a.name)}</span>`).join('')}${chosen.length > 24 ? `<span class="mono">+${chosen.length - 24}</span>` : ''}</div>` : ''}</div>
         ${lim.accounts_limit ? `<div class="card"><h2 class="ms-h3">Limite do plano ${esc(lim.name || '')}${tip('O limite vale para as contas em uso no Kardume (ligadas em Conexões), não para cada lote.')}</h2><div class="ms-lim"><span class="mono">${lim.accounts_in_use} / ${lim.accounts_limit} contas em uso</span><span class="faint small">${Math.max(0, lim.accounts_limit - lim.accounts_in_use)} livres</span></div><div class="ms-mini wide"><i style="width:${Math.min(100, (100 * lim.accounts_in_use) / lim.accounts_limit)}%"></i></div><a class="ms-link" href="#conexoes">Usar mais contas em Conexões${ic('arrow')}</a></div>` : ''}
         ${warn.length ? `<div class="card"><h2 class="ms-h3">Atenção</h2><ul class="ms-warn">${warn.map(([i, t]) => `<li>${i}<span>${t}</span></li>`).join('')}</ul></div>` : ''}`;
-      if ($('#f2')) { $('#f2').innerHTML = foot(`<span class="ms-sel">${chosen.length ? `<b>${chosen.length} conta${chosen.length === 1 ? '' : 's'}</b><span>${bcCountOf(chosen)} BC${bcCountOf(chosen) === 1 ? '' : 's'}</span>` : '<span class="muted">Nenhuma conta marcada</span>'}</span>`, true, 'Continuar para vídeos', chosen.length ? '' : 'Marque ao menos uma conta'); bindBack(); $('#next').onclick = () => { order(); go(3); }; }
+      if ($('#f2')) { $('#f2').innerHTML = foot(`<span class="ms-sel">${chosen.length ? `<b>${chosen.length} conta${chosen.length === 1 ? '' : 's'}</b><span>${bcCountOf(chosen)} BC${bcCountOf(chosen) === 1 ? '' : 's'}</span>` : '<span class="muted">Nenhuma conta marcada</span>'}</span>`, true, gen ? 'Continuar para quantidade' : 'Continuar para vídeos', chosen.length ? '' : 'Marque ao menos uma conta'); bindBack(); $('#next').onclick = () => { order(); go(3); }; }
     };
     const bcCountOf = (list) => new Set(list.map((a) => a.bc_id || '')).size;
     draw();
@@ -300,17 +312,18 @@ ROUTES.massa = async () => {
   const moneyCur = (d) => cur.map((c) => money(t.dailyBudget[c] * d, c === '?' ? 'BRL' : c)).join(' + ');
   const daily = cur.map((c) => money(t.dailyBudget[c], c === '?' ? 'BRL' : c)).join(' + ');
   const byAcc = new Map(); for (const i of p.items) { if (!byAcc.has(i.account)) byAcc.set(i.account, []); byAcc.get(i.account).push(i); }
-  const locked = !STATUS.tiktok;
+  const locked = meta ? !STATUS.meta : !STATUS.tiktok;
   const pieces = parseName(tpl.config?.naming?.campaign || TPL_NAMING.campaign);
   const today = new Date(), pv = { produto: tplSlug(w.product || tpl.config?.product || 'produto') || 'produto', data: tplPad(today.getDate()) + tplPad(today.getMonth() + 1), lote: 'nº', conta: tplSlug(first?.account || ''), conta_id: first?.advertiser_id || '', n: '01', c: '01' };
-  wiz.innerHTML = `<div class="card ms-ready"><div class="ms-ch"><div><h2>Pronto para criar <span class="ms-paused">${pill('ok', 'Tudo nasce pausado')}${tip('Campanhas, conjuntos e anúncios são criados pausados. Nada gasta até você clicar em Ativar na página do lote, depois da revisão do TikTok.')}</span></h2><p class="muted small">Confira o custo, os nomes e os avisos. Você ainda pode voltar e mudar.</p></div>
-      <div class="push ms-tplname"><small class="faint">Modelo</small><b>${esc(tpl.name)}</b><small class="muted">${esc(tplKindShort(tpl.kind))}</small></div></div>
-    <div class="ms-flowbig">${[[t.videos, gen ? 'vídeos de produto' : 'vídeos'], [t.accounts, `conta${t.accounts === 1 ? '' : 's'} em ${bcN} BC${bcN === 1 ? '' : 's'}`], [t.campaigns, 'campanhas'], [t.adgroups, 'conjuntos'], [t.ads, 'anúncios']].map(([n, l], i, a) => `<div class="${i === a.length - 1 ? 'on' : ''}"><b class="mono">${num(n)}</b><span>${l}</span></div>${i < a.length - 1 ? ic('arrow') : ''}`).join('')}</div></div>
+  wiz.innerHTML = `<div class="card ms-ready"><div class="ms-ch"><div><h2>Pronto para criar <span class="ms-paused">${pill('ok', 'Tudo nasce pausado')}${tip(`Campanhas, conjuntos e anúncios são criados pausados. Nada gasta até você clicar em Ativar na página do lote, depois da revisão ${PW('do')}.`)}</span></h2><p class="muted small">Confira o custo, os nomes e os avisos. Você ainda pode voltar e mudar.</p></div>
+      <div class="push ms-tplname"><small class="faint">Modelo</small><b>${esc(tpl.name)}</b><small class="muted">${esc(msKind(tpl))}</small></div></div>
+    <div class="ms-flowbig">${[[t.videos, gen ? 'vídeos de produto' : 'vídeos'], [t.accounts, `conta${t.accounts === 1 ? '' : 's'} em ${bcN} ${BCW[bcN === 1 ? 0 : 1]}`], [t.campaigns, 'campanhas'], [t.adgroups, 'conjuntos'], [t.ads, 'anúncios']].map(([n, l], i, a) => `<div class="${i === a.length - 1 ? 'on' : ''}"><b class="mono">${num(n)}</b><span>${l}</span></div>${i < a.length - 1 ? ic('arrow') : ''}`).join('')}</div></div>
   ${cw ? `<div class="ms-block info">${ic('clock')}<div><b>Catálogo novo: espere ${esc(String(cw.minutes_left))} min para subir</b><span>${esc(cw.message)} Subir campanha para um catálogo com menos de ${cw.wait_min} min aumenta o risco de bloqueio.</span></div><button class="btn" id="cwAgain">${ic('refresh')}Conferir de novo</button></div>` : ''}
   ${clash ? `<div class="ms-block">${ic('error')}<div><b>Nomes repetidos: o lote não pode ser criado assim</b><span>${esc(p.warnings.find((x) => /nome\(s\) já usados/.test(x)) || p.warnings.at(-1) || '')}</span></div><button class="btn" id="fixProd">${ic('pencil')}Trocar o produto no nome</button></div>` : ''}
-  ${locked ? `<div class="ms-block info">${ic('lock')}<div><b>App do TikTok em aprovação</b><span>Enquanto isso, baixe a planilha do plano para criar as campanhas à mão no Gerenciador.</span></div><button class="btn primary" id="plancsv2">${ic('download')}Baixar planilha</button></div>` : ''}
+  ${locked ? (meta ? `<div class="ms-block info">${ic('lock')}<div><b>O app da Meta ainda não foi configurado</b><span>Sem o app, o Kardume não cria campanhas na Meta. Veja o que falta em Conexões → Meta.</span></div><a class="btn" href="#conexoes">${ic('conexoes')}Abrir Conexões</a></div>`
+    : `<div class="ms-block info">${ic('lock')}<div><b>App ${PW('do')} em aprovação</b><span>Enquanto isso, baixe a planilha do plano para criar as campanhas à mão no Gerenciador.</span></div><button class="btn primary" id="plancsv2">${ic('download')}Baixar planilha</button></div>`) : ''}
   <div class="ms-2col r"><div class="ms-colm">
-    <div class="card"><div class="ms-ch"><h2>Custo por dia${tip('O máximo que o lote pode gastar por dia depois de ativado, se o TikTok gastar o orçamento inteiro.')}</h2><span class="pill">${one ? `Tudo em ${esc(one)}` : 'Moedas diferentes'}</span></div>
+    <div class="card"><div class="ms-ch"><h2>Custo por dia${tip(`O máximo que o lote pode gastar por dia depois de ativado, se ${PW('o')} gastar o orçamento inteiro.`)}</h2><span class="pill">${one ? `Tudo em ${esc(one)}` : 'Moedas diferentes'}</span></div>
       <div class="ms-cost"><b class="mono">${daily}</b><em>/dia</em></div>
       <div class="ms-cost-s"><span class="muted small">${money(perCamp, one || 'BRL')} por campanha × ${num(t.campaigns)} campanhas · orçamento ${cbo ? 'na campanha' : `em cada conjunto (${w.adgroups_per_campaign} por campanha)`}</span><a class="ms-link" href="#modelos/${tpl.id}">Mudar orçamento no modelo${ic('arrow')}</a></div>
       <p class="faint small ms-lbl">Se tudo for ativado e gastar o orçamento inteiro${tip('Projeção simples: o valor diário vezes o número de dias. O Smart+ pode variar um pouco por dia mantendo a média.')}</p>
@@ -325,17 +338,17 @@ ROUTES.massa = async () => {
   </div><aside class="ms-colm">
     <div class="card ms-pxcard" id="msPx" hidden></div>
     <div class="card"><div class="ms-ch"><h2>Avisos</h2>${warns.some((x) => x[1] !== 'ok') ? `<span class="pill warn">${warns.filter((x) => x[1] !== 'ok').length} para olhar</span>` : pill('ok', 'Tudo certo')}</div><ul class="ms-warn">${warns.map(([i, k, x]) => `<li class="${k}">${ic(i)}<span>${x}</span></li>`).join('')}</ul><div id="msCheck"></div></div>
-    <div class="card"><h2>Depois que você criar</h2><ol class="ms-next"><li>${ic('clock')}<div><b>Sobe em fila</b><span>O Kardume cria tudo no TikTok aos poucos. Pode fechar a página.</span></div></li><li>${ic('eye')}<div><b>O TikTok revisa</b><span>Os anúncios entram em análise. Reprovados aparecem com o motivo.</span></div></li><li>${ic('play')}<div><b>Você ativa</b><span>Na página do lote: tudo ou só os aprovados. Aí começa a gastar.</span></div></li></ol></div>
-    <div class="card"><h2>Planilha do plano${tip('Uma linha por anúncio, no formato para criar à mão no Gerenciador do TikTok ou conferir antes.')}</h2><div class="ms-sheet">${ic('file')}<div><code class="mono">plano-${esc(tplSlug(w.name || tpl.name).toLowerCase() || 'campanhas')}.csv</code><small class="faint">${num(t.ads)} linhas</small></div><button class="btn sm" id="plancsv">${ic('download')}Baixar</button></div></div>
+    <div class="card"><h2>Depois que você criar</h2><ol class="ms-next"><li>${ic('clock')}<div><b>Sobe em fila</b><span>O Kardume cria tudo ${PW('no')} aos poucos. Pode fechar a página.</span></div></li><li>${ic('eye')}<div><b>${PW('O')} revisa</b><span>Os anúncios entram em análise. Reprovados aparecem com o motivo.</span></div></li><li>${ic('play')}<div><b>Você ativa</b><span>Na página do lote: tudo ou só os aprovados. Aí começa a gastar.</span></div></li></ol></div>
+${meta ? '' : `    <div class="card"><h2>Planilha do plano${tip(`Uma linha por anúncio, no formato para criar à mão no Gerenciador ${PW('do')} ou conferir antes.`)}</h2><div class="ms-sheet">${ic('file')}<div><code class="mono">plano-${esc(tplSlug(w.name || tpl.name).toLowerCase() || 'campanhas')}.csv</code><small class="faint">${num(t.ads)} linhas</small></div><button class="btn sm" id="plancsv">${ic('download')}Baixar</button></div></div>`}
   </aside></div>
   <div class="ms-foot sticky"><span class="ms-sel"><b>${num(t.ads)} anúncios em ${t.accounts} conta${t.accounts === 1 ? '' : 's'}</b><span class="mono">${daily}/dia quando você ativar</span></span><div class="push"><button class="btn" id="back">${ic('back')}Voltar</button>
-    ${locked ? `<span class="ms-lock">${ic('lock')}Criar no TikTok${tip('O app do TikTok ainda está em aprovação. Use a planilha para criar à mão.')}</span>` : `<span class="faint small" id="nextWhy" hidden>Conferindo o pixel das contas…</span><button class="btn primary" id="next" disabled>${ic('play')}Criar ${num(t.campaigns)} campanha${t.campaigns === 1 ? '' : 's'} pausada${t.campaigns === 1 ? '' : 's'}</button>`}</div></div>`;
+    ${locked ? `<span class="ms-lock">${ic('lock')}Criar ${PW('no')}${tip(`O app ${PW('do')} ainda está em aprovação. Use a planilha para criar à mão.`)}</span>` : `<span class="faint small" id="nextWhy" hidden>Conferindo o pixel das contas…</span><button class="btn primary" id="next" disabled>${ic('play')}Criar ${num(t.campaigns)} campanha${t.campaigns === 1 ? '' : 's'} pausada${t.campaigns === 1 ? '' : 's'}</button>`}</div></div>`;
   bindBack();
   massaCheck(w, tpl, locked, stop);
   if ($('#cwAgain')) $('#cwAgain').onclick = () => route();
   $$('[data-copy]').forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
   const dl = (e) => run(e.currentTarget, () => download('POST', '/api/batches/plan.csv', w, `plano-${(w.name || tpl.name || 'campanhas').replace(/[^\w-]+/g, '_')}.csv`));
-  $('#plancsv').onclick = dl; $('#plancsv2') && ($('#plancsv2').onclick = dl);
+  $('#plancsv') && ($('#plancsv').onclick = dl); $('#plancsv2') && ($('#plancsv2').onclick = dl);
   const prodS = () => { $('#prodS').textContent = tplSlug($('#prod').value) || ''; $('#prodS').hidden = !tplSlug($('#prod').value); };
   prodS();
   $('#prod').oninput = () => { prodS(); clearTimeout(ROUTES.massa.pt); ROUTES.massa.pt = setTimeout(() => { w.product = $('#prod').value.trim(); route(); }, 700); };
@@ -363,18 +376,19 @@ function massaCatPx(w, r, cp, tpl, sync) {
   const catLink = `#catalogos/${encodeURIComponent(cp.catalog_id)}`;
   w.cat_px_missing = !cp.bound.length && !cp.error;
   if (cp.error) {
-    box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo</h2></div><p class="small err-t">${ic('alert')}Não deu para ler os pixels do catálogo no TikTok (${esc(cp.error)}).</p><button class="btn sm" id="cpAgain">${ic('refresh')}Tentar de novo</button>`;
+    box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo</h2></div><p class="small err-t">${ic('alert')}Não deu para ler os pixels do catálogo ${PW('no')} (${esc(cp.error)}).</p><button class="btn sm" id="cpAgain">${ic('refresh')}Tentar de novo</button>`;
     $('#cpAgain').onclick = () => { ROUTES.massa.ck = null; massaCheck(w, tpl, false, null); };
     return;
   }
   if (!cp.bound.length) {
-    box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo${tip('O TikTok mede as compras do anúncio de catálogo pelo pixel vinculado ao catálogo. Vinculado uma vez, todo lote deste catálogo já sai com ele.')}</h2>${pill('warn', 'falta')}</div>
+    box.innerHTML = `<div class="ms-ch"><h2>Pixel do catálogo${tip(`${PW('O')} mede as compras do anúncio de catálogo pelo pixel vinculado ao catálogo. Vinculado uma vez, todo lote deste catálogo já sai com ele.`)}</h2>${pill('warn', 'falta')}</div>
       <p class="small muted">O catálogo <b>${esc(cp.catalog || '')}</b> ainda não tem pixel. Vincule um e ele passa a valer para todos os lotes deste catálogo.</p>
-      ${cp.options?.length ? `<div class="ms-px"><label class="ms-px-row"><span><b>Pixel</b><small class="faint">dos pixels das contas do lote</small></span><select id="cpPick">${cp.options.map((p) => `<option value="${esc(p.code)}">${esc(p.name || 'Pixel sem nome')} · ${p.accounts} de ${r.accounts.length} conta${r.accounts.length === 1 ? '' : 's'}</option>`).join('')}</select></label></div>
+      ${cp.options?.length ? `<div class="ms-px"><label class="ms-px-row"><span><b>Pixel</b><small class="faint">dos pixels das contas do lote</small></span><select id="cpPick">${cp.options.map((p) => `<option value="${esc(p.code)}">${esc(p.name || 'Pixel sem nome')}${p.accounts != null ? ` · ${p.accounts} de ${r.accounts.length} conta${r.accounts.length === 1 ? '' : 's'}` : ''}</option>`).join('')}</select></label></div>
         <div class="row"><button class="btn primary sm" id="cpBind">${ic('link')}Vincular ao catálogo</button><a class="btn sm ghost" href="${catLink}">Abrir o catálogo</a></div>`
-      : `<p class="small warn-t">${ic('alert')}As contas do lote não têm pixel. Crie um pixel no TikTok e libere nas contas.</p>`}`;
+      : `<p class="small warn-t">${ic('alert')}As contas do lote não têm pixel. Crie um pixel ${PW('no')} e libere nas contas.</p>`}`;
     $('#cpBind') && ($('#cpBind').onclick = (e) => run(e.currentTarget, async () => {
-      await api('POST', `/api/catalogs/${encodeURIComponent(cp.catalog_id)}/pixels`, { pixel_code: $('#cpPick').value });
+      if (cp.platform === 'meta') await api('POST', `/api/catalogs/${encodeURIComponent(cp.catalog_id)}/meta/pixels`, { pixel_id: $('#cpPick').value });
+      else await api('POST', `/api/catalogs/${encodeURIComponent(cp.catalog_id)}/pixels`, { pixel_code: $('#cpPick').value });
       toast('Pixel vinculado ao catálogo');
       ROUTES.massa.ck = null; w.pixel_code = $('#cpPick').value;
       await massaCheck(w, tpl, false, null);
@@ -389,7 +403,7 @@ function massaCatPx(w, r, cp, tpl, sync) {
     ${cp.bound.length === 1 ? `<div class="ms-cpx">${ic('check')}<div><b>${esc(chosen.name || 'Pixel sem nome')}</b><small class="faint mono">${esc(chosen.code)}</small></div></div>`
       : `<div class="ms-px"><label class="ms-px-row"><span><b>Pixel do lote</b><small class="faint">${cp.bound.length} vinculados ao catálogo</small></span><select id="cpSel">${cp.bound.map((p) => `<option value="${esc(p.code)}"${p.code === chosen.code ? ' selected' : ''}>${esc(p.name || 'Pixel sem nome')} · ${esc(p.code.slice(-6))}</option>`).join('')}</select></label></div>`}
     ${missing.length ? `<p class="small warn-t">${ic('alert')}${missing.length === 1 ? `A conta <b>${esc(missing[0].name)}</b> não tem` : `${missing.length} contas não têm`} este pixel liberado: escolha outro ou tire ${missing.length === 1 ? 'a conta' : 'as contas'} do lote.</p>` : ''}
-    ${noEvent.length ? `<p class="small warn-t">${ic('alert')}Este pixel não tem o evento “${esc(tplEvent(noEvent[0].event))}” que o modelo usa: o TikTok recusa o conjunto.</p>` : ''}
+    ${noEvent.length ? `<p class="small warn-t">${ic('alert')}Este pixel não tem o evento “${esc(tplEvent(noEvent[0].event))}” que o modelo usa: ${PW('o')} recusa o conjunto.</p>` : ''}
     <a class="small" href="${catLink}">Ver os pixels do catálogo</a>`;
   $('#cpSel') && ($('#cpSel').onchange = (e) => { w.pixel_code = e.target.value; cp.fill(); massaCatPx(w, r, cp, tpl, sync); sync(); });
 }
@@ -442,7 +456,7 @@ async function massaCheck(w, tpl, locked, clash) {
     const evWarn = (adv) => {
       const a = withPx.find((x) => x.advertiser_id === adv), p = a?.pixels.find((x) => x.id === String(w.pixels[adv]));
       const box = $(`#msPx [data-evw="${CSS.escape(adv)}"]`); if (!box) return;
-      box.textContent = p?.has_event === false ? `Este pixel não tem o evento “${tplEvent(a.event)}” que o modelo usa: o TikTok recusa o conjunto. Escolha outro pixel, crie o evento no Gerenciador de eventos ou troque o evento no modelo.` : '';
+      box.textContent = p?.has_event === false ? `Este pixel não tem o evento “${tplEvent(a.event)}” que o modelo usa: ${PW('o')} recusa o conjunto. Escolha outro pixel, crie o evento no Gerenciador de eventos ou troque o evento no modelo.` : '';
       box.hidden = !box.textContent;
     };
     withPx.forEach((a) => evWarn(a.advertiser_id));
@@ -474,7 +488,7 @@ function drawLotes(batches) {
   const cnt = { all: batches.length, run: 0, wait: 0, err: 0, active: 0 };
   for (const b of batches) { const s = batchState(b); if (cnt[s] != null) cnt[s]++; }
   const created = batches.reduce((s, b) => s + b.done, 0), planned = batches.reduce((s, b) => s + b.total, 0);
-  box.innerHTML = `<div class="ms-lh"><div><h2>Lotes${tip('Cada subida vira um lote, com o progresso e a revisão do TikTok de cada campanha. A lista atualiza sozinha enquanto um lote está subindo.')}</h2></div>
+  box.innerHTML = `<div class="ms-lh"><div><h2>Lotes${tip(`Cada subida vira um lote, com o progresso e a revisão ${PW('do')} de cada campanha. A lista atualiza sozinha enquanto um lote está subindo.`)}</h2></div>
     <div class="ms-tot"><div><small>Lotes</small><b class="mono">${batches.length}</b></div><div><small>Campanhas criadas</small><b class="mono">${num(created)} <span class="faint">/ ${num(planned)}</span></b></div><div><small>Esperando ativação</small><b class="mono ok-t">${cnt.wait}</b></div><div><small>Com erros</small><b class="mono${cnt.err ? ' err-t' : ''}">${cnt.err}</b></div></div></div>
   <div class="card ms-lots"><div class="ms-tools">${seg('lf', [['all', `Todos <span class="n">${cnt.all}</span>`], ['run', `Subindo <span class="n">${cnt.run}</span>`], ['wait', `Esperando ativação <span class="n">${cnt.wait}</span>`], ['err', `Com erros <span class="n">${cnt.err}</span>`], ['active', `Ativados <span class="n">${cnt.active}</span>`]], st.f)}
     <div class="push"><label class="tpl-search ms-q">${ic('search')}<input id="lq" type="search" placeholder="Buscar lote ou modelo" value="${esc(st.q)}" aria-label="Buscar lote"></label></div></div><div id="ltab"></div></div>`;

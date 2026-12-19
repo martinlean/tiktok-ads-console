@@ -1668,7 +1668,7 @@ try {
       const vm = await import('node:vm');
       const escH = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const ctx = vm.createContext({ ROUTES: {}, ICONS: {}, esc: escH, ago: () => 'agora', num: (n) => String(n), money: (n) => `R$ ${n}`, ic: (n) => `<i data-ic="${n}"></i>`, tip: () => '', pill: (k, t) => t,
-        emptyState: (i, t, d) => `<div class="empty">${t} ${d}</div>`, ME: { user: { is_admin: false } }, today: () => '2026-12-16', console });
+        emptyState: (i, t, d) => `<div class="empty">${t} ${d}</div>`, ME: { user: { is_admin: false } }, today: () => '2026-12-16', console, PCTX: null, PNAME: () => 'TikTok', PW: (k) => ({ do: 'do TikTok', no: 'no TikTok', o: 'o TikTok', O: 'O TikTok', pelo: 'pelo TikTok', ao: 'ao TikTok' })[k] });
       for (const f of ['/app/app-painel.js', '/app/app-campanhas.js', '/app/app-lote.js', '/app/app-ajustes.js']) vm.runInContext(await (await raw('GET', f)).text(), ctx, { filename: f });
       const act = (evs) => vm.runInContext('pnActivity', ctx)(evs);
       const h1 = act([{ source: 'lotes', level: 'info', code: 'lote.criado', meta: { batch_id: 7, campaigns: 3, accounts: 1 }, message: 'texto que não deve aparecer', at: new Date().toISOString() },

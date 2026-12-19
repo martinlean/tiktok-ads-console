@@ -61,6 +61,15 @@ const NAV = [
   ['Conta', [['conexoes', 'conexoes', 'Conexões'], ['assinatura', 'wallet', 'Assinatura'], ['ajustes', 'ajustes', 'Ajustes']]],
 ];
 let ME = null;
+// Plataforma escolhida no topo do menu (TikTok ou Meta): filtra modelos, contas e lotes. Lembrada neste navegador.
+const PLAT = () => { try { return localStorage.getItem('kd-plat') === 'meta' ? 'meta' : 'tiktok'; } catch { return 'tiktok'; } };
+const PLAT_NAME = () => (PLAT() === 'meta' ? 'a Meta' : 'o TikTok');
+const setPlat = (p) => { try { localStorage.setItem('kd-plat', p === 'meta' ? 'meta' : 'tiktok'); } catch { /* sem armazenamento */ } $$('[data-plat]').forEach((b) => { const on = b.dataset.plat === PLAT(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
+// Plataforma da tela aberta (ex.: um lote da Meta) vale mais que a do menu; route() zera a cada troca de tela
+let PCTX = null;
+const PNAME = () => ((PCTX ?? PLAT()) === 'meta' ? 'Meta' : 'TikTok');
+const PW = (k) => ({ do: ['do TikTok', 'da Meta'], no: ['no TikTok', 'na Meta'], o: ['o TikTok', 'a Meta'], O: ['O TikTok', 'A Meta'], pelo: ['pelo TikTok', 'pela Meta'], ao: ['ao TikTok', 'à Meta'] })[k][PNAME() === 'Meta' ? 1 : 0];
+const platSwitch = () => `<div class="platsw" role="group" aria-label="Plataforma">${[['tiktok', 'TikTok'], ['meta', 'Meta']].map(([k, l]) => `<button type="button" data-plat="${k}" class="${PLAT() === k ? 'on' : ''}" aria-pressed="${PLAT() === k}">${l}</button>`).join('')}</div>`;
 const navGroups = () => (ME?.user?.is_admin ? [...NAV, ['Administração', [['admin', 'shield', 'Clientes e planos']]]] : NAV);
 const BRAND = `<div class="brand"><span class="logo"></span><div>Kardume<small>Escala no TikTok Ads</small></div></div>`;
 
@@ -75,16 +84,17 @@ function shell() {
   const tabs = MOBILE_TABS().map(navItem).filter(Boolean);
   const who = esc(initials(ME?.user?.name || ME?.user?.email || '?'));
   document.body.innerHTML = `<div class="topbar">${BRAND}<button class="btn icon ghost" id="mSearch" aria-label="Buscar">${ic('search', 'lg')}</button><button class="avatar sm" id="mWho" aria-label="Conta e mais opções">${who}</button></div>
-  <div class="shell"><aside>${BRAND}<button class="searchbtn" id="palBtn">${ic('search')}<span>Buscar</span><kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
+  <div class="shell"><aside>${BRAND}${platSwitch()}<button class="searchbtn" id="palBtn">${ic('search')}<span>Buscar</span><kbd>${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
   ${navGroups().map(([g, items]) => `<div class="navgroup">${g}</div>${items.map(([k, i, l]) => `<a class="nav" href="#${k}" data-nav="${k}">${ic(i)}${l}</a>`).join('')}`).join('')}
   <div class="foot"><a class="plancard" href="#assinatura" id="planInfo"></a><div class="envcard" id="envInfo"></div>
   <div class="who"><span class="avatar sm">${who}</span><div><b>${esc(ME?.user?.name || '')}</b><small>${esc(ME?.user?.email || '')}</small></div><a href="#" class="logout" id="themeBtn" data-theme-btn title="Trocar tema" aria-label="Trocar entre tema claro e escuro">${ic(getTheme() === 'light' ? 'moon' : 'sun')}</a><a href="#" class="logout" id="logout" data-logout title="Sair" aria-label="Sair">${ic('logout')}</a></div></div></aside>
   <main id="view"></main></div>
   <nav class="tabbar" aria-label="Navegação principal">${tabs.map(([k, i, l]) => `<a href="#${k}" data-nav="${k}" class="${k === 'massa' ? 'hot' : ''}"><span>${ic(i)}</span>${TAB_LABEL[k] || l}</a>`).join('')}<button type="button" id="moreBtn" data-nav="__mais" aria-haspopup="dialog"><span>${ic('more')}</span>Mais</button></nav>
-  <div class="sheet" id="more" role="dialog" aria-modal="true" aria-label="Mais opções" hidden><div class="sheet-grab"></div>
+  <div class="sheet" id="more" role="dialog" aria-modal="true" aria-label="Mais opções" hidden><div class="sheet-grab"></div>${platSwitch()}
     ${navGroups().map(([g, items]) => { const rest = items.filter(([k]) => !MOBILE_TABS().includes(k)); return rest.length ? `<div class="navgroup">${g}</div><div class="sheet-grid">${rest.map(([k, i, l]) => `<a href="#${k}" data-nav="${k}">${ic(i)}<span>${l}</span></a>`).join('')}</div>` : ''; }).join('')}
     <div class="sheet-foot"><span class="dot ok" id="moreDot"></span><div><b>${esc(ME?.workspace?.name || '')}</b><small id="moreEnv"></small></div><button class="btn icon ghost" data-theme-btn aria-label="Trocar tema">${ic(getTheme() === 'light' ? 'moon' : 'sun')}</button><button class="btn icon ghost" data-logout aria-label="Sair">${ic('logout')}</button></div>
   </div><div class="scrim" id="scrim"></div><div id="progress"></div>`;
+  $$('[data-plat]').forEach((b) => (b.onclick = () => { if (b.dataset.plat === PLAT()) return; setPlat(b.dataset.plat); toast(b.dataset.plat === 'meta' ? 'Mostrando a Meta (Facebook e Instagram)' : 'Mostrando o TikTok'); route(); }));
   $$('[data-theme-btn]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); const t = getTheme() === 'light' ? 'dark' : 'light'; try { localStorage.setItem(THEME_KEY, t); } catch {} applyTheme(t); $$('[data-theme-btn]').forEach((x) => (x.innerHTML = ic(t === 'light' ? 'moon' : 'sun'))); }));
   $$('[data-logout]').forEach((b) => (b.onclick = async (e) => { e.preventDefault(); await api('POST', '/api/logout'); location.reload(); }));
   const sheet = (open) => { $('#more').hidden = !open; document.body.classList.toggle('nav-open', open); $('#moreBtn').classList.toggle('on', open); if (open) $('#moreEnv').textContent = $('#envInfo')?.innerText.replace(/\n+/g, ' · ') || ''; };
@@ -215,6 +225,7 @@ function wrapTables(root = document) {
 new MutationObserver(() => wrapTables()).observe(document.documentElement, { childList: true, subtree: true });
 async function route() {
   ROUTE_GEN++;
+  PCTX = null;
   const [name, arg] = (location.hash.slice(1) || 'painel').split(/[/?]/);
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'lote' && a.dataset.nav === 'massa')));
   document.body.classList.remove('nav-open'); if ($('#more')) { $('#more').hidden = true; $('#moreBtn').classList.toggle('on', !MOBILE_TABS().includes(name === 'lote' ? 'massa' : name)); }

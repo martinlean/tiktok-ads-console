@@ -695,7 +695,7 @@ async function catalogPage(id) {
           $('.spin', mbox)?.parentElement.remove();
           if (!md.connections.length) {
             mbox.insertAdjacentHTML('beforeend', `<p class="small muted">Conecte o portfólio da Meta para publicar este catálogo no Facebook e no Instagram.</p><div class="ct-pbf"><a class="btn" href="#conexoes" data-mgo>${ic('link')}Conectar a Meta</a></div>`);
-            $('[data-mgo]', mbox).onclick = () => { try { localStorage.setItem('kd-cx-plat', 'meta'); } catch { /* sem armazenamento */ } };
+            $('[data-mgo]', mbox).onclick = () => setPlat('meta');
             return;
           }
           mbox.insertAdjacentHTML('beforeend', `<p class="small muted">O Kardume cadastra na Meta o link de feed deste catálogo; a Meta lê os ${num(cat.valid)} produtos válidos e relê de hora em hora.</p>

@@ -31,12 +31,12 @@ function cxError(msg) {
 const cxNum = (a) => { const m = String(a.name || '').match(/(\d{1,3})\s*$/) || String(a.name || '').match(/^(\d{1,3})\b/); return m ? m[1].padStart(2, '0') : (a.name || '?').trim().slice(0, 2).toUpperCase(); };
 
 // Plataforma escolhida na tela de Conexões (lembrada neste navegador)
-const cxPlat = () => { try { return localStorage.getItem('kd-cx-plat') === 'meta' ? 'meta' : 'tiktok'; } catch { return 'tiktok'; } };
+const cxPlat = () => PLAT();
 const cxTabs = (p) => `<div class="cx-plat">${seg('cxPlat', [['tiktok', 'TikTok'], ['meta', 'Meta · Facebook e Instagram']], p)}</div>`;
-const cxBindTabs = () => $('#cxPlat')?.addEventListener('change', () => { try { localStorage.setItem('kd-cx-plat', segValue($('#cxPlat'))); } catch { /* sem armazenamento */ } route(); });
+const cxBindTabs = () => $('#cxPlat')?.addEventListener('change', () => { setPlat(segValue($('#cxPlat'))); route(); });
 
 ROUTES.conexoes = async (arg) => {
-  if (/^meta=/.test(arg || '')) { try { localStorage.setItem('kd-cx-plat', 'meta'); } catch { /* sem armazenamento */ } }
+  if (/^meta=/.test(arg || '')) setPlat('meta');
   if (cxPlat() === 'meta') return cxMeta(arg);
   const d = await api('GET', '/api/connections');
   const st = ROUTES.conexoes.st ||= { q: '', f: 'all', open: {}, more: {} };

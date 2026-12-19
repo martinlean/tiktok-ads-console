@@ -56,9 +56,12 @@ ROUTES.modelos = async (arg) => {
     const [list, cats, batches] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs'), api('GET', '/api/batches').catch(() => []), tplRegions().catch(() => [])]);
     const t = arg === 'novo' ? null : list.find((x) => String(x.id) === arg);
     if (arg !== 'novo' && !t) { view().innerHTML = `<div class="card">${emptyState('modelos', 'Modelo não encontrado', 'Ele pode ter sido excluído.', `<a class="btn" href="#modelos">${ic('back')}Voltar para Modelos</a>`)}</div>`; return; }
+    if (t ? t.platform === 'meta' : PLAT() === 'meta') return editMetaTemplate(t, { cats, nextLote: (batches[0]?.id || 0) + 1 });
     return editTemplate(t, { cats, nextLote: (batches[0]?.id || 0) + 1 });
   }
-  const [list, cats] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs').catch(() => ({ catalogs: [] })), tplRegions().catch(() => [])]);
+  const [all0, cats] = await Promise.all([api('GET', '/api/templates'), api('GET', '/api/catalogs').catch(() => ({ catalogs: [] })), tplRegions().catch(() => [])]);
+  // só os modelos da plataforma escolhida no menu
+  const list = all0.filter((t) => (t.platform || 'tiktok') === PLAT());
   const st = ROUTES.modelos.st ||= { q: '', f: 'all', sort: 'used', vw: localStorage.getItem(TPL_VIEW) || 'cards' };
   const catName = (id) => cats.catalogs.find((k) => k.catalog_id === id);
   const head = `<div class="head"><div class="eyebrow">${ic('modelos')}Anúncios</div><h1>Modelos</h1>${list.length ? `<span class="tpl-count mono">${list.length} modelo${list.length === 1 ? '' : 's'}</span>` : ''}${tip('Um modelo guarda tipo de campanha, orçamento, público, textos e link. Em Subir em massa você só escolhe as contas e os vídeos.')}
@@ -66,14 +69,14 @@ ROUTES.modelos = async (arg) => {
   if (!list.length) {
     view().innerHTML = `${head}<div class="card tpl-empty">
       <div class="tpl-ill" aria-hidden="true"><i></i><i></i><i><b></b><s></s><u></u></i><em>${ic('plus')}</em></div>
-      <h2>Crie seu primeiro modelo</h2><p class="muted">Configure uma vez. Use em quantas contas quiser.</p>
+      <h2>Crie seu primeiro modelo${PLAT() === 'meta' ? ' para a Meta' : ''}</h2><p class="muted">Configure uma vez. Use em quantas contas quiser.</p>
       <a class="btn primary" href="#modelos/novo">${ic('plus')}Criar modelo</a></div>`;
     return;
   }
   const n = { all: list.length, site: list.filter((t) => !tplKind(t.kind).catalog).length, cat: list.filter((t) => tplKind(t.kind).catalog).length };
   view().innerHTML = `${head}
   <div class="tpl-bar"><label class="tpl-search">${ic('search')}<input id="tq" type="search" placeholder="Buscar modelo, produto ou link" value="${esc(st.q)}" aria-label="Buscar modelo"></label>
-    ${seg('tf', [['all', `Todos <span class="n">${n.all}</span>`], ['site', `Site <span class="n">${n.site}</span>`], ['cat', `Catálogo <span class="n">${n.cat}</span>`]], st.f)}
+    ${PLAT() === 'meta' ? '' : seg('tf', [['all', `Todos <span class="n">${n.all}</span>`], ['site', `Site <span class="n">${n.site}</span>`], ['cat', `Catálogo <span class="n">${n.cat}</span>`]], st.f)}
     <div class="push"><label class="tpl-sort">${ic('sort')}<select id="ts" aria-label="Ordenar"><option value="used">Usados por último</option><option value="edited">Editados por último</option><option value="name">Nome (A–Z)</option></select></label>
     ${seg('tv', [['cards', ic('grid')], ['table', ic('list')]], st.vw)}</div></div>
   <div id="tlist"></div>`;
@@ -82,7 +85,7 @@ ROUTES.modelos = async (arg) => {
   const menu = (t) => kebab([{ act: 'use', label: 'Usar em Subir em massa', icon: 'massa' }, { act: 'edit', label: 'Editar', icon: 'pencil' }, { act: 'dup', label: 'Duplicar', icon: 'copy' }, 'sep', { act: 'del', label: 'Excluir', icon: 'trash', danger: true }], { id: t.id });
   const usage = (t) => (t.uses ? `<span class="tpl-use"><i class="dot ok"></i><span>Usado em ${t.uses} lote${t.uses === 1 ? '' : 's'}<small>último ${ago(t.last_used)}</small></span></span>` : '<span class="tpl-use"><i class="dot"></i><span>Nunca usado<small>sem lotes ainda</small></span></span>');
   const dest = (t) => { const c = t.config || {}; if (tplKind(t.kind).catalog) { const k = catName(c.catalog?.catalog_id); return ['Catálogo', k ? `${k.name} · ${num(k.products)} produtos` : 'não escolhido']; } return ['Destino', tplHost(c.ad?.landing_page_url) || '—']; };
-  const card = (t) => { const c = t.config || {}, k = tplKind(t.kind), [dl, dv] = dest(t);
+  const card = (t) => { if (t.platform === 'meta') return metaCard(t); const c = t.config || {}, k = tplKind(t.kind), [dl, dv] = dest(t);
     return `<article class="tpl-card" data-id="${t.id}"><div class="tpl-top"><span class="tpl-ico">${ic(k.catalog ? 'catalogos' : 'globe')}</span><span class="tpl-badge">${k.catalog ? 'Catálogo' : 'Site'}</span><span class="tpl-badge${k.manual ? '' : ' smart'}">${k.manual ? 'Manual' : 'Smart+'}</span>${menu(t)}</div>
       <a class="tpl-name" href="#modelos/${t.id}"><b>${esc(t.name)}</b><span class="mono">${esc(tplSlug(c.product) || 'sem produto')}</span></a>
       <dl class="tpl-dl"><div><dt>Orçamento ${tplBudgetLabel(t.kind, c)}</dt><dd><span class="mono">${money(c.budget?.amount)}</span><small>/dia</small></dd></div><div><dt>Busca</dt><dd>${esc(tplEvent(c.optimization_event))}</dd></div>
@@ -90,7 +93,7 @@ ROUTES.modelos = async (arg) => {
       <div class="tpl-foot">${usage(t)}<a class="btn sm" href="#modelos/${t.id}">${ic('pencil')}Editar</a><a class="btn sm primary" href="#massa?modelo=${t.id}">${ic('massa')}Usar</a></div></article>`; };
   const draw = () => {
     const q = fold(st.q);
-    let rows = list.filter((t) => (st.f === 'all' || (st.f === 'cat') === tplKind(t.kind).catalog) && (!q || fold(`${t.name} ${t.config?.product} ${t.config?.ad?.landing_page_url}`).includes(q)));
+    let rows = list.filter((t) => (st.f === 'all' || PLAT() === 'meta' || (st.f === 'cat') === tplKind(t.kind).catalog) && (!q || fold(`${t.name} ${t.config?.product} ${t.config?.ad?.landing_page_url}`).includes(q)));
     rows = rows.sort(st.sort === 'name' ? (a, b) => a.name.localeCompare(b.name, 'pt-BR') : st.sort === 'edited' ? (a, b) => new Date(b.updated_at) - new Date(a.updated_at) : (a, b) => new Date(b.last_used || 0) - new Date(a.last_used || 0) || new Date(b.updated_at) - new Date(a.updated_at));
     const box = $('#tlist');
     if (!rows.length) { box.innerHTML = `<div class="tpl-none">${ic('search')}<div><b>Nenhum modelo com “${esc(st.q)}”</b><small>Tente o nome do produto ou o link</small></div><button class="btn" id="tclr">Limpar busca</button></div>`; $('#tclr').onclick = () => { st.q = ''; st.f = 'all'; route(); }; return; }
@@ -102,11 +105,11 @@ ROUTES.modelos = async (arg) => {
   };
   draw();
   $('#tq').oninput = (e) => { st.q = e.target.value; draw(); };
-  $('#tf').onchange = () => { st.f = segValue($('#tf')); draw(); };
+  $('#tf') && ($('#tf').onchange = () => { st.f = segValue($('#tf')); draw(); });
   $('#ts').onchange = (e) => { st.sort = e.target.value; draw(); };
   $('#tv').onchange = () => { st.vw = segValue($('#tv')); localStorage.setItem(TPL_VIEW, st.vw); draw(); };
   const dup = async (t) => {
-    const r = await api('POST', '/api/templates', { name: `${t.name} (cópia)`, kind: t.kind, config: t.config });
+    const r = await api('POST', '/api/templates', { name: `${t.name} (cópia)`, kind: t.kind, platform: t.platform, config: t.config });
     await route(); toastAction(`Modelo duplicado · ${r.name}`, 'Editar', () => { location.hash = `#modelos/${r.id}`; });
   };
   $('#tlist').addEventListener('click', async (e) => {
@@ -127,6 +130,86 @@ ROUTES.modelos = async (arg) => {
     }
   });
 };
+
+/* ---------- Meta: cartão e formulário do modelo ---------- */
+const MT_EVENTS = [['PURCHASE', 'Compra'], ['INITIATED_CHECKOUT', 'Início de finalização da compra'], ['ADD_TO_CART', 'Adicionar ao carrinho']];
+const MT_CTA = { SHOP_NOW: 'Comprar agora', BUY_NOW: 'Comprar', LEARN_MORE: 'Saiba mais', ORDER_NOW: 'Peça agora', GET_OFFER: 'Obter oferta', SIGN_UP: 'Cadastre-se' };
+const mtAudience = (c) => (c.mode === 'manual' ? `${(c.targeting?.countries || ['BR']).join(', ')} · ${c.targeting?.age_min || 18}–${c.targeting?.age_max || 65} anos${c.targeting?.placements === 'feeds_reels' ? ' · Feed e Reels' : ''}` : 'Advantage+ (a Meta escolhe)');
+function metaCard(t) {
+  const c = t.config || {};
+  return `<article class="tpl-card" data-id="${t.id}"><div class="tpl-top"><span class="tpl-ico">${ic('catalogos')}</span><span class="tpl-badge">Meta · Catálogo</span><span class="tpl-badge${c.mode === 'manual' ? '' : ' smart'}">${c.mode === 'manual' ? 'Manual' : 'Advantage+'}</span>${kebab([{ act: 'use', label: 'Usar em Subir em massa', icon: 'massa' }, { act: 'edit', label: 'Editar', icon: 'pencil' }, { act: 'dup', label: 'Duplicar', icon: 'copy' }, 'sep', { act: 'del', label: 'Excluir', icon: 'trash', danger: true }], { id: t.id })}</div>
+    <a class="tpl-name" href="#modelos/${t.id}"><b>${esc(t.name)}</b><span class="mono">${esc(tplSlug(c.product) || 'sem produto')}</span></a>
+    <dl class="tpl-dl"><div><dt>Orçamento por conjunto</dt><dd><span class="mono">${money(c.budget?.amount)}</span><small>/dia</small></dd></div><div><dt>Otimiza para</dt><dd>${esc((MT_EVENTS.find((e) => e[0] === (c.optimization_event || 'PURCHASE')) || [, 'Compra'])[1])}</dd></div>
+      <div><dt>Público</dt><dd>${esc(mtAudience(c))}</dd></div><div><dt>Página</dt><dd>${esc(c.page_name || '—')}</dd></div></dl>
+    <div class="tpl-foot">${t.uses ? `<span class="tpl-use"><i class="dot ok"></i><span>Usado em ${t.uses} lote${t.uses === 1 ? '' : 's'}<small>último ${ago(t.last_used)}</small></span></span>` : '<span class="tpl-use"><i class="dot"></i><span>Nunca usado<small>sem lotes ainda</small></span></span>'}<a class="btn sm" href="#modelos/${t.id}">${ic('pencil')}Editar</a><a class="btn sm primary" href="#massa?modelo=${t.id}">${ic('massa')}Usar</a></div></article>`;
+}
+
+async function editMetaTemplate(t, { cats, nextLote }) {
+  const md = await api('GET', '/api/meta').catch(() => ({ pages: [], connections: [] }));
+  const c = JSON.parse(JSON.stringify(t?.config || { mode: 'advantage', budget: { amount: 20 }, optimization_event: 'PURCHASE', ad: { text: '', call_to_action: 'SHOP_NOW', utm: STATUS.metaDefaultUtm }, targeting: { countries: ['BR'], age_min: 18, age_max: 65, placements: 'automatic' } }));
+  c.targeting ||= {}; c.ad ||= {}; c.budget ||= {};
+  const metaCats = (cats.catalogs || []).filter((k) => k.meta_catalog_id);
+  const noConn = !md.connections?.length;
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('modelos')}Modelos · Meta</div><h1>${t ? 'Editar modelo' : 'Novo modelo'}</h1>
+    <div class="push"><a class="btn ghost" href="#modelos">Cancelar</a><button class="btn primary" id="mtSave">${ic('check')}Salvar modelo</button></div></div>
+  ${noConn ? `<div class="card mt-note">${ic('alert')}<span>Conecte o portfólio da Meta em <a href="#conexoes">Conexões</a> para escolher a Página e as contas.</span></div>` : ''}
+  <div class="mt-grid">
+    <section class="card mt-box"><h2>Campanha</h2>
+      ${field('Nome do modelo', `<input id="mtName" maxlength="80" value="${esc(t?.name || '')}" placeholder="Ex.: Loja · catálogo">`)}
+      ${field('Tipo', seg('mtMode', [['advantage', 'Catálogo · Advantage+'], ['manual', 'Catálogo · manual']], c.mode || 'advantage'), 'Advantage+: a Meta acha o público. Manual: você define país, idade e posicionamentos.')}
+      ${field('Catálogo', metaCats.length ? `<select id="mtCat">${metaCats.map((k) => `<option value="${esc(k.catalog_id)}"${k.catalog_id === c.catalog?.catalog_id ? ' selected' : ''}>${esc(k.name)} · ${num(k.valid ?? k.products ?? 0)} produtos</option>`).join('')}</select>` : '<p class="small warn-t mt-inl">Nenhum catálogo publicado na Meta ainda. Publique em Catálogos → Publicar → Feed na Meta.</p>', 'Um anúncio por produto do catálogo, com o vídeo do próprio produto.')}
+      <div class="mt-two">${field('Orçamento por conjunto', `<div class="mt-money"><span>R$</span><input id="mtBudget" inputmode="decimal" value="${esc(String(c.budget.amount ?? 20).replace('.', ','))}"><span class="faint">/dia</span></div>`)}
+        ${field('Otimizar para', `<select id="mtEvent">${MT_EVENTS.map(([k, l]) => `<option value="${k}"${k === (c.optimization_event || 'PURCHASE') ? ' selected' : ''}>${l}</option>`).join('')}</select>`, 'Evento do pixel ligado ao catálogo.')}</div>
+      ${field('Produto (para os nomes)', `<input id="mtProd" maxlength="24" value="${esc(c.product || '')}" placeholder="ex.: kitverao">`)}
+      <div class="mt-name"><span class="faint small">Nome das campanhas</span><code class="mono" id="mtNamePrev"></code></div>
+    </section>
+    <section class="card mt-box"><h2>Quem aparece no anúncio</h2>
+      ${field('Página do Facebook', md.pages?.length ? `<select id="mtPage">${md.pages.map((p) => `<option value="${esc(p.page_id)}"${p.page_id === c.page_id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : '<p class="small faint mt-inl">Nenhuma Página liberada na conexão.</p>', 'A Meta não deixa criar identidade: o anúncio sai em nome de uma Página do portfólio.')}
+      <div class="mt-ig" id="mtIg"></div>
+      ${field('Texto do anúncio', `<textarea id="mtText" rows="3" maxlength="2000" placeholder="Ex.: Confira o kit com frete grátis">${esc(c.ad.text || '')}</textarea>`)}
+      ${field('Botão', `<select id="mtCta">${(STATUS.metaCta || Object.keys(MT_CTA)).map((k) => `<option value="${k}"${k === (c.ad.call_to_action || 'SHOP_NOW') ? ' selected' : ''}>${MT_CTA[k] || k}</option>`).join('')}</select>`)}
+      <label class="mt-check"><input type="checkbox" checked disabled><span>Só o vídeo do produto, sem melhorias automáticas da Meta</span></label>
+      ${field('UTMs do link', `<input id="mtUtm" class="mono" value="${esc(c.ad.utm ?? STATUS.metaDefaultUtm)}">`, 'Vão no fim do link de cada produto, para as vendas voltarem para a campanha certa.')}
+    </section>
+  </div>
+  <section class="card mt-box" id="mtAud"><h2>Público</h2><div id="mtAudBody"></div></section>`;
+  const audBody = () => {
+    const manual = segValue($('#mtMode')) === 'manual';
+    $('#mtAudBody').innerHTML = manual ? `<div class="mt-three">
+        ${field('Países', `<input id="mtCountries" class="mono" value="${esc((c.targeting.countries || ['BR']).join(', '))}" placeholder="BR, PT">`, 'Siglas de 2 letras, separadas por vírgula.')}
+        ${field('Idade', `<div class="mt-age"><input id="mtAgeMin" inputmode="numeric" value="${esc(c.targeting.age_min ?? 18)}" aria-label="Idade mínima"><span>a</span><input id="mtAgeMax" inputmode="numeric" value="${esc(c.targeting.age_max ?? 65)}" aria-label="Idade máxima"></div>`)}
+        ${field('Posicionamentos', seg('mtPlace', [['automatic', 'Automático'], ['feeds_reels', 'Feed e Reels']], c.targeting.placements || 'automatic'))}</div>`
+      : `<p class="muted mt-adv">${ic('sparkles')}No Advantage+ a Meta escolhe o público e os posicionamentos sozinha, dentro do Brasil. Troque para "manual" para definir país, idade e posicionamentos.</p>`;
+  };
+  const ig = () => { const p = (md.pages || []).find((x) => x.page_id === $('#mtPage')?.value); $('#mtIg').innerHTML = p ? (p.instagram_username ? `<span class="pill ok"><i></i>Instagram @${esc(p.instagram_username)}</span>` : '<span class="pill"><i></i>sem Instagram ligado: sai só no Facebook</span>') : ''; };
+  const namePrev = () => { $('#mtNamePrev').textContent = tplFill('{produto}_{data}_L{lote}_{conta}_{n}', { produto: tplSlug($('#mtProd').value) || 'produto', data: new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }).replace('/', ''), lote: nextLote, conta: 'ContaMeta01', n: '01' }); };
+  audBody(); ig(); namePrev();
+  $('#mtMode').addEventListener('change', audBody);
+  $('#mtPage') && ($('#mtPage').onchange = ig);
+  $('#mtProd').oninput = namePrev;
+  $('#mtSave').onclick = (e) => run(e.currentTarget, async () => {
+    const name = $('#mtName').value.trim();
+    if (!name) throw new Error('dê um nome ao modelo');
+    if (!$('#mtCat')) throw new Error('publique um catálogo na Meta antes');
+    if (!$('#mtPage')) throw new Error('libere uma Página na conexão com a Meta');
+    const amount = Number(String($('#mtBudget').value).replace(/\./g, '').replace(',', '.'));
+    if (!(amount > 0)) throw new Error('informe o orçamento por dia');
+    const manual = segValue($('#mtMode')) === 'manual';
+    const page = (md.pages || []).find((x) => x.page_id === $('#mtPage').value);
+    const cfg = { ...c, mode: manual ? 'manual' : 'advantage', catalog: { catalog_id: $('#mtCat').value }, page_id: page.page_id, page_name: page.name, budget: { amount },
+      optimization_event: $('#mtEvent').value, product: $('#mtProd').value.trim(), ad: { text: $('#mtText').value.trim(), call_to_action: $('#mtCta').value, utm: $('#mtUtm').value.trim() } };
+    if (manual) {
+      const countries = $('#mtCountries').value.toUpperCase().split(/[\s,;]+/).filter((x) => /^[A-Z]{2}$/.test(x));
+      const amin = Number($('#mtAgeMin').value), amax = Number($('#mtAgeMax').value);
+      if (!countries.length) throw new Error('informe ao menos um país (ex.: BR)');
+      if (!(amin >= 13 && amax <= 65 && amin <= amax)) throw new Error('idade de 13 a 65 anos');
+      cfg.targeting = { countries, age_min: amin, age_max: amax, placements: segValue($('#mtPlace')) };
+    } else cfg.targeting = { countries: ['BR'], age_min: 18, age_max: 65, placements: 'automatic' };
+    const r = t ? await api('PUT', `/api/templates/${t.id}`, { name, config: cfg }) : await api('POST', '/api/templates', { name, platform: 'meta', config: cfg });
+    toastAction(t ? 'Modelo salvo' : 'Modelo criado', 'Usar em Subir em massa', () => { location.hash = `#massa?modelo=${r.id}`; });
+    location.hash = '#modelos';
+  });
+}
 
 /* ---------- Novo / editar ---------- */
 const NAME_VARS = {

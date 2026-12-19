@@ -381,3 +381,24 @@ input.tok-end { border-color:transparent !important; } input.tok-end:focus { bor
   .tpl-prev-r .muted { width:auto; }
   .tpl-prev-i { display:none; }
 }
+
+/* modelo da Meta */
+.mt-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+.mt-box { display:flex; flex-direction:column; gap:14px; }
+.mt-box h2 { margin:0 0 2px; }
+.mt-box .fld { margin:0; }
+.mt-two, .mt-three { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.mt-three { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.mt-money, .mt-age { display:flex; align-items:center; gap:8px; }
+.mt-money input { flex:1; min-width:0; }
+.mt-age input { width:72px; }
+.mt-name { display:flex; flex-direction:column; gap:4px; padding:10px 12px; border:1px dashed var(--line2); border-radius:var(--r-sm); }
+.mt-name code { overflow-wrap:anywhere; }
+.mt-check { display:flex !important; flex-direction:row !important; align-items:center; gap:10px; font-size:13.5px; color:var(--soft); text-align:left; }
+.mt-check input { width:auto !important; margin:0; flex:none; }
+.mt-ig:empty { display:none; }
+.mt-note { display:flex; align-items:center; gap:10px; margin-bottom:16px; background:var(--warn-soft); border-color:transparent; }
+.mt-inl { margin:0; }
+.mt-adv { display:flex; gap:8px; align-items:flex-start; margin:0; }
+.mt-adv .i { flex:none; margin-top:3px; color:var(--accent-ink); }
+@media (max-width:860px) { .mt-grid, .mt-two, .mt-three { grid-template-columns:minmax(0,1fr); } }
