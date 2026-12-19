@@ -312,6 +312,30 @@ try {
   assert.equal((await mock()).products.find((x) => x.catalog_id === pushed.catalog_id && x.sku_id === 'X9').video_info?.video_url, vurl, 'vídeo do produto vai ao TikTok pelo feed');
   assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/feed`, {})).created, false);
   assert.equal((await mock()).feeds.filter((x) => x.catalog_id === pushed.catalog_id).length, 1);
+  // Frequência do feed: diário às 6h (mesmo feed, agenda nova), parado (feed apagado no TikTok, não volta sozinho) e de volta de hora em hora
+  {
+    const fid0 = (await http('GET', `/api/catalogs/${pushed.catalog_id}`)).tiktok_feed_id;
+    let cf = await http('PUT', `/api/catalogs/${pushed.catalog_id}/feed`, { every: 'DAILY', hour: 6 });
+    assert.deepEqual([cf.tiktok_feed_every, cf.tiktok_feed_hour, cf.tiktok_feed_id], ['DAILY', 6, fid0]);
+    let tf = (await mock()).feeds.find((x) => x.catalog_id === pushed.catalog_id);
+    assert.deepEqual([tf.schedule_param.interval_type, tf.schedule_param.hour, tf.schedule_param.source.uri], ['DAILY', 6, cf.feed_url]);
+    await assert.rejects(http('PUT', `/api/catalogs/${pushed.catalog_id}/feed`, { every: 'DAILY', hour: 24 }), /400/);
+    await assert.rejects(http('PUT', `/api/catalogs/${pushed.catalog_id}/feed`, { every: 'WEEKLY' }), /400/);
+    cf = await http('PUT', `/api/catalogs/${pushed.catalog_id}/feed`, { every: 'OFF' });
+    assert.deepEqual([cf.tiktok_feed_every, cf.tiktok_feed_id], ['OFF', null]);
+    assert.ok(!(await mock()).feeds.some((x) => x.catalog_id === pushed.catalog_id), 'parado: feed apagado no TikTok');
+    assert.ok((await mock()).products.some((x) => x.catalog_id === pushed.catalog_id), 'os produtos ficam lá');
+    const { syncTikTokFeeds } = await import('../src/services/catalog.js');
+    await q(`UPDATE catalogs SET tiktok_feed_checked_at=NULL WHERE catalog_id=$1`, [pushed.catalog_id]);
+    await W(() => syncTikTokFeeds());
+    await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { price: 69.9 });
+    assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).feed.off, true);
+    assert.ok(!(await mock()).feeds.some((x) => x.catalog_id === pushed.catalog_id), 'parado não volta sozinho');
+    cf = await http('PUT', `/api/catalogs/${pushed.catalog_id}/feed`, { every: 'HOURLY' });
+    assert.ok(cf.tiktok_feed_id && cf.tiktok_feed_id !== fid0 && cf.tiktok_feed_every === 'HOURLY', 'ligar de novo cadastra outro feed');
+    tf = (await mock()).feeds.find((x) => x.catalog_id === pushed.catalog_id);
+    assert.equal(tf.schedule_param.interval_type, 'HOURLY');
+  }
   ok(`catálogo local ligado ao BC (${pushed.catalog_id}) por feed: o TikTok lê só os válidos, mudança chega na próxima leitura, nada enviado pela API`);
   const catCfg = { ...base, catalog: { catalog_id, bc_id: bc, product_set_id } };
   const tCat = await http('POST', '/api/templates', { name: 'Catálogo manual', kind: 'catalog_manual', config: catCfg });

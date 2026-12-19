@@ -18,7 +18,7 @@ import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './service
 import { planBatch, createBatch, activateBatch, pauseBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
 import {
   syncCatalogs, createCatalog, listCatalogs, getCatalog, updateCatalog, deleteCatalog, rotateFeedToken, importProducts, importFromUrl, listProducts,
-  upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, ensureTikTokFeed, readStoreFeed, catalogPixels, bindPixel, createProductSet, syncProductReview,
+  upsertProduct, deleteProducts, exportCsv, catalogByFeedToken, pushCatalog, ensureTikTokFeed, setFeedSchedule, readStoreFeed, catalogPixels, bindPixel, createProductSet, syncProductReview,
   renameProductSet, deleteProductSet, compareSkus,
 } from './services/catalog.js';
 import { catalogIssues } from './services/catalog-issues.js';
@@ -899,6 +899,7 @@ r.on('POST', '/api/catalogs/:id/pixels', async (req, res, p) => send(res, 200, a
 r.on('POST', '/api/catalogs/:id/store-feed/read', async (req, res, p) => send(res, 200, await readStoreFeed(p.id)));
 r.on('POST', '/api/catalogs/:id/review', async (req, res, p) => send(res, 200, await syncProductReview(p.id)));
 r.on('POST', '/api/catalogs/:id/feed', async (req, res, p) => send(res, 200, await ensureTikTokFeed(p.id)));
+r.on('PUT', '/api/catalogs/:id/feed', async (req, res, p) => send(res, 200, await setFeedSchedule(p.id, await readBody(req))));
 r.on('POST', '/api/catalogs/:id/sets', async (req, res, p) => send(res, 200, { product_set_id: await createProductSet(p.id, await readBody(req)) }));
 r.on('PATCH', '/api/catalogs/:id/sets/:set', async (req, res, p) => send(res, 200, await renameProductSet(p.id, p.set, await readBody(req))));
 r.on('DELETE', '/api/catalogs/:id/sets/:set', async (req, res, p) => send(res, 200, await deleteProductSet(p.id, p.set)));

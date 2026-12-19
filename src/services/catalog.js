@@ -421,10 +421,46 @@ export async function createFeed(catalogId, { name, url } = {}) {
   const token = await bcToken(cat.bc_id);
   const body = (tz) => ({
     bc_id: cat.bc_id, catalog_id: cat.catalog_id, feed_name: name || `Kardume · ${cat.name}`.slice(0, 100), update_mode: 'OVERWRITE',
-    schedule_param: { source: { uri: url || feedUrl(cat) }, interval_type: 'HOURLY', interval_count: 1, minute: 0, ...(tz ? { timezone: 'America/Sao_Paulo' } : {}) },
+    schedule_param: scheduleParam(cat, url, tz),
   });
   try { return await post('catalog/feed/create/', body(true), { token, noRetryOnNetwork: true }); }
   catch (e) { if (e instanceof TikTokError && /time.?zone/i.test(e.message)) return post('catalog/feed/create/', body(false), { token, noRetryOnNetwork: true }); throw e; }
+}
+
+// Agenda do feed no TikTok: de hora em hora ou uma vez por dia na hora escolhida (horário de Brasília)
+function scheduleParam(cat, url, tz = true) {
+  const daily = cat.tiktok_feed_every === 'DAILY';
+  return { source: { uri: url || feedUrl(cat) }, interval_type: daily ? 'DAILY' : 'HOURLY', interval_count: 1, minute: 0,
+    ...(daily ? { hour: Math.min(23, Math.max(0, Number(cat.tiktok_feed_hour) || 0)) } : {}), ...(tz ? { timezone: 'America/Sao_Paulo' } : {}) };
+}
+
+/**
+ * Muda a frequência com que o TikTok relê o feed: every = HOURLY, DAILY (hour 0–23, Brasília) ou OFF.
+ * OFF apaga o feed no TikTok (ele para de buscar o link; os produtos ficam como na última leitura). Voltar a ligar cadastra de novo.
+ */
+export async function setFeedSchedule(catalogId, { every, hour } = {}) {
+  const cat = await getCatalog(catalogId);
+  if (!cat.bc_id || cat.source !== 'tiktok') throw Object.assign(new Error('ligue o catálogo ao TikTok primeiro'), { status: 400 });
+  every = String(every || '').toUpperCase();
+  if (!['HOURLY', 'DAILY', 'OFF'].includes(every)) throw Object.assign(new Error('frequência: HOURLY, DAILY ou OFF'), { status: 400 });
+  const h = hour === undefined || hour === null || hour === '' ? cat.tiktok_feed_hour : Number(hour);
+  if (!Number.isInteger(h) || h < 0 || h > 23) throw Object.assign(new Error('hora de 0 a 23'), { status: 400 });
+  const token = await bcToken(cat.bc_id);
+  const label = every === 'OFF' ? 'parado' : every === 'DAILY' ? `uma vez por dia às ${String(h).padStart(2, '0')}h` : 'de hora em hora';
+  if (every === 'OFF') {
+    if (cat.tiktok_feed_id) await post('catalog/feed/delete/', { bc_id: cat.bc_id, catalog_id: cat.catalog_id, feed_id: cat.tiktok_feed_id }, { token, noRetryOnNetwork: true });
+    await q(`UPDATE catalogs SET feed_mode=true, tiktok_feed_every='OFF', tiktok_feed_hour=$2, tiktok_feed_id=NULL, tiktok_feed_status=$3, tiktok_feed_checked_at=now() WHERE catalog_id=$1`,
+      [cat.catalog_id, h, JSON.stringify({ off: true, at: new Date().toISOString() })]);
+  } else {
+    await q('UPDATE catalogs SET feed_mode=true, tiktok_feed_every=$2, tiktok_feed_hour=$3 WHERE catalog_id=$1', [cat.catalog_id, every, h]);
+    if (cat.tiktok_feed_id) {
+      const r = await post('catalog/feed/update/', { bc_id: cat.bc_id, catalog_id: cat.catalog_id, feed_id: cat.tiktok_feed_id, update_mode: 'OVERWRITE',
+        schedule_param: scheduleParam({ ...cat, tiktok_feed_every: every, tiktok_feed_hour: h }) }, { token, noRetryOnNetwork: true });
+      await q('UPDATE catalogs SET tiktok_feed_status=$2, tiktok_feed_checked_at=now() WHERE catalog_id=$1', [cat.catalog_id, JSON.stringify({ ...feedInfo(r), at: new Date().toISOString() })]);
+    } else await ensureTikTokFeed(cat.catalog_id); // estava parado (ou nunca cadastrado): cadastra com a frequência nova
+  }
+  await logEvent('info', 'catalogo', `${cat.name}: o TikTok relê o feed ${label}`, 'catalogo.feed_frequencia', { catalog_id: cat.catalog_id, catalog: cat.name, every, hour: every === 'DAILY' ? h : null });
+  return getCatalog(cat.catalog_id);
 }
 
 const feedInfo = (r) => { const d = r?.feed_data || r || {}; return { status: d.status ?? null, next_update_time: d.next_update_time ?? null, number_of_products: d.number_of_products ?? null }; };
@@ -435,6 +471,7 @@ export async function ensureTikTokFeed(catalogId) {
   if (!cat.bc_id || cat.source !== 'tiktok') throw Object.assign(new Error('ligue o catálogo ao TikTok primeiro'), { status: 400 });
   if (!cat.feed_mode) await q('UPDATE catalogs SET feed_mode=true WHERE catalog_id=$1', [cat.catalog_id]);
   if (cat.tiktok_feed_id) return { feed_id: cat.tiktok_feed_id, created: false };
+  if (cat.tiktok_feed_every === 'OFF') return { off: true }; // parado de propósito: só volta quando a pessoa escolher a frequência
   if (!cat.valid) {
     await q('UPDATE catalogs SET tiktok_feed_status=$2 WHERE catalog_id=$1', [cat.catalog_id, JSON.stringify({ waiting: true, at: new Date().toISOString() })]);
     return { waiting: true };
@@ -458,7 +495,7 @@ const tryEnsureFeed = (catalogId) => ensureTikTokFeed(catalogId).catch(() => nul
 
 // Worker: cadastra o feed que faltou e atualiza a situação do feed no TikTok (a cada 30 min por catálogo)
 export async function syncTikTokFeeds({ max = 10 } = {}) {
-  const cats = await all(`SELECT catalog_id, bc_id, tiktok_feed_id FROM catalogs WHERE workspace_id=$1 AND feed_mode AND source='tiktok' AND bc_id IS NOT NULL
+  const cats = await all(`SELECT catalog_id, bc_id, tiktok_feed_id FROM catalogs WHERE workspace_id=$1 AND feed_mode AND source='tiktok' AND bc_id IS NOT NULL AND tiktok_feed_every <> 'OFF'
       AND (tiktok_feed_checked_at IS NULL OR tiktok_feed_checked_at < now() - interval '30 minutes')
       AND (tiktok_feed_id IS NOT NULL OR EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = catalogs.catalog_id AND p.valid))
     ORDER BY tiktok_feed_checked_at NULLS FIRST LIMIT $2`, [ws(), max]);

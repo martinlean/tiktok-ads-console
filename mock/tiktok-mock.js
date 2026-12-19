@@ -240,6 +240,24 @@ const routes = {
     (S.feeds ||= []).push(f);
     return [0, 'OK', { feed_data: { feed_id: f.feed_id, feed_name: f.feed_name, status: f.status, next_update_time: f.next_update_time, number_of_products: 0 } }];
   },
+  'catalog/feed/update/': (p) => {
+    const miss = need(p, ['bc_id', 'catalog_id', 'feed_id', 'update_mode']);
+    if (miss.length) return [40002, `missing ${miss.join(', ')}`];
+    const f = (S.feeds || []).find((x) => String(x.feed_id) === String(p.feed_id) && x.catalog_id === p.catalog_id);
+    if (!f) return [40002, 'feed not found'];
+    const sp = p.schedule_param || {};
+    if (sp.interval_type && !['HOURLY', 'DAILY', 'MONTHLY'].includes(sp.interval_type)) return [40002, 'invalid schedule_param'];
+    if (sp.interval_type === 'DAILY' && !(sp.hour >= 0 && sp.hour <= 23)) return [40002, 'hour is required for DAILY'];
+    Object.assign(f, { update_mode: p.update_mode, schedule_param: { ...f.schedule_param, ...sp }, next_update_time: sp.interval_type === 'DAILY' ? `amanhã ${sp.hour}h` : 'em 1 h' });
+    return [0, 'OK', { feed_data: { feed_id: f.feed_id, status: f.status, next_update_time: f.next_update_time, number_of_products: f.number_of_products } }];
+  },
+  'catalog/feed/delete/': (p) => {
+    const miss = need(p, ['bc_id', 'catalog_id', 'feed_id']);
+    if (miss.length) return [40002, `missing ${miss.join(', ')}`];
+    const n = (S.feeds || []).length;
+    S.feeds = (S.feeds || []).filter((x) => String(x.feed_id) !== String(p.feed_id));
+    return S.feeds.length < n ? [0, 'OK', {}] : [40002, 'feed not found'];
+  },
   'catalog/feed/get/': (p) => [0, 'OK', { feed_list: (S.feeds || []).filter((f) => f.catalog_id === p.catalog_id && (!p.feed_id || String(f.feed_id) === String(p.feed_id))) }],
   'event/track/': (p) => { S.events.push(p); return [0, 'OK', {}]; },
 };

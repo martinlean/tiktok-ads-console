@@ -487,3 +487,11 @@ dialog.ct-gpdlg { width:min(560px,96vw); }
 .ct-feedok small { color:var(--muted); font-size:12px; }
 .ct-feedok .i { color:var(--accent); flex:none; }
 .ct-tkfeed p .i { vertical-align:-2px; margin-right:4px; }
+
+.ct-feedok.off { border-color:var(--line); background:var(--panel2); }
+.ct-feedok.off .i { color:var(--muted); }
+.ct-fsched { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding-top:4px; }
+.ct-fsched .ct-lbl { width:100%; }
+.ct-fsh { display:flex; flex-direction:row; align-items:center; gap:8px; margin:0; }
+.ct-fsh[hidden] { display:none; }
+.ct-fsh select { width:auto; }

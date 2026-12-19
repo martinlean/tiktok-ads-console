@@ -254,6 +254,12 @@ ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_id text;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_status jsonb;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_checked_at timestamptz;`,
   },
+  {
+    // frequência do feed no TikTok: HOURLY, DAILY (na hora tiktok_feed_hour, horário de Brasília) ou OFF (feed apagado no TikTok)
+    v: 15,
+    sql: `ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_every text NOT NULL DEFAULT 'HOURLY';
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_hour int NOT NULL DEFAULT 3;`,
+  },
 ];
 
 let done = null;

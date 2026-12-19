@@ -266,7 +266,9 @@ async function catalogPage(id) {
   const changes = Math.max(0, cat.valid - cat.sent);
   // Catálogo no TikTok por feed: o TikTok relê o link do Kardume de hora em hora (nada é enviado pela API)
   const fm = !local && cat.feed_mode, fid = !local && cat.tiktok_feed_id, fst = cat.tiktok_feed_status || {};
-  const feedHint = fid ? 'O TikTok relê este link de hora em hora: o que mudar aqui chega lá sozinho.' : 'Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados e escolha de hora em hora.';
+  const fEvery = cat.tiktok_feed_every || 'HOURLY', fOff = fm && fEvery === 'OFF';
+  const fLabel = fEvery === 'DAILY' ? `uma vez por dia às ${String(cat.tiktok_feed_hour ?? 3).padStart(2, '0')}h` : 'de hora em hora';
+  const feedHint = fid ? `O TikTok relê este link ${fLabel}: o que mudar aqui chega lá sozinho.` : 'Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados e escolha de hora em hora.';
   const sets = cat.sets || [];
   const cnt = iss.counts || { total: cat.products, with_image: 0, with_brand: 0 };
   const P = (n) => (cat.products ? Math.round((n / cat.products) * 100) : 0);
@@ -299,7 +301,8 @@ async function catalogPage(id) {
         <div class="ct-big"><b>${num(rs?.approved || 0)}</b><span>disponíveis para anúncio</span></div>
         ${ctStack([[rs?.approved || 0, 'ok'], [rs?.processing || 0, 'mid'], [rs?.rejected || 0, 'err'], [(rs?.not_sent || 0) + (rs?.not_found || 0), 'off']], cat.products)}
         <div class="ct-filters">${[['approved', 'ok', 'disponíveis'], ['processing', 'mid', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_sent', 'off', fm ? 'esperando leitura' : 'não enviados']].map(([k, c, l]) => `<button data-rv="${k}" class="${st.review === k ? 'on' : ''}"><i class="${c}"></i><b>${num(rs?.[k] || (k === 'not_sent' && !rs ? cat.products - cat.sent : 0))}</b>${l}</button>`).join('')}</div></section>`}
-    <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : fid ? `<div class="ct-feedok">${ic('refresh')}<div><b>Feed no TikTok · de hora em hora</b><small>${changes ? `${ctPlural(changes, 'mudança entra', 'mudanças entram')} na próxima leitura` : 'tudo em dia no TikTok'}</small></div></div>`
+    <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : fOff ? `<div class="ct-feedok off">${ic('pause')}<div><b>Feed no TikTok · parado</b><small>o TikTok não relê o link; ligue na aba Publicar</small></div></div>`
+      : fid ? `<div class="ct-feedok">${ic('refresh')}<div><b>Feed no TikTok · ${fLabel}</b><small>${changes ? `${ctPlural(changes, 'mudança entra', 'mudanças entram')} na próxima leitura` : 'tudo em dia no TikTok'}</small></div></div>`
       : `<button class="btn primary ct-send" id="feedTop" ${STATUS.tiktok ? '' : 'disabled'}>${ic('link')}${fm ? 'Cadastrar o feed no TikTok' : 'Passar para feed'}</button>`}
       <span class="ct-lbl">Link do feed${tip(feedHint)}</span>
       <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
@@ -401,13 +404,17 @@ async function catalogPage(id) {
       : `<p class="small muted">${STATUS.tiktok ? 'Conecte um login do TikTok com Business Center em Conexões.' : 'Disponível quando o app do TikTok estiver configurado. Até lá, use o link de feed ou a planilha.'}</p>`}</section>` : ''}
     ${!local && STATUS.tiktok ? `<section class="ct-box ct-pxbox" id="ctPx"><p class="small faint"><span class="spin"></span>Lendo os pixels do catálogo no TikTok…</p></section>` : ''}
     <div class="ct-pub">${!local ? `<section class="ct-box ct-tkfeed"><div class="ct-pbh"><span class="ct-pi">${ic('refresh')}</span><b>Feed no TikTok</b>${tip('O catálogo no TikTok é configurado pelo link de feed do Kardume: o TikTok relê de hora em hora e o catálogo lá fica igual ao feed (quem sai do feed sai de lá). Nada é enviado produto a produto.')}</div>
-        ${fid ? `${pill('ok', 'cadastrado · de hora em hora')}
+        ${fOff ? `${pill('', 'parado')}<p class="small muted">O TikTok não relê o link agora. Os produtos lá ficam como estavam na última leitura; o que mudar aqui só chega quando você ligar de novo.</p>`
+        : fid ? `${pill('ok', `cadastrado · ${fLabel}`)}
           <div class="ct-pring">${ctRing([[cat.sent, 'ok']], Math.max(1, cat.valid), `${cat.valid ? Math.round((cat.sent / cat.valid) * 100) : 0}%`, 72)}<span><b class="mono">${num(cat.sent)}</b> de <b class="mono">${num(cat.valid)}</b> válidos já lidos pelo TikTok<small>${changes ? `${ctPlural(changes, 'mudança entra', 'mudanças entram')} na próxima leitura` : 'tudo em dia'}${fst.next_update_time ? ` · próxima leitura ${esc(String(fst.next_update_time))}` : ''}</small></span></div>`
         : fst.error ? `${pill('err', 'não cadastrado')}<p class="small err-t">${ic('alert')}O TikTok recusou o cadastro do feed: ${esc(fst.error)}</p>`
         : fm ? `${pill('', 'aguardando')}<p class="small muted">${cat.valid ? 'O feed está sendo cadastrado no TikTok.' : 'O feed é cadastrado no TikTok assim que o catálogo tiver o primeiro produto válido.'}</p>`
         : `${pill('warn', 'recebia pela API')}<p class="small muted">Este catálogo recebeu os produtos pela API. Passe para feed: o TikTok passa a reler o link do Kardume de hora em hora e o catálogo lá fica igual ao feed.</p>`}
         <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
-        ${!fid && STATUS.tiktok && (fst.error || !fm || cat.valid) ? `<div class="ct-pbf"><button class="btn primary" id="feedApi">${ic('link')}${fm ? 'Cadastrar o feed no TikTok' : 'Passar para feed'}</button></div>` : ''}
+        ${fm && STATUS.tiktok && (fid || fOff) ? `<div class="ct-fsched"><span class="ct-lbl">O TikTok relê</span>${seg('fsEvery', [['HOURLY', 'De hora em hora'], ['DAILY', 'Uma vez por dia'], ['OFF', 'Parado']], fEvery)}
+          <label class="ct-fsh" ${fEvery === 'DAILY' ? '' : 'hidden'}><span class="small">às</span><select id="fsHour" aria-label="Hora da leitura">${Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === Number(cat.tiktok_feed_hour ?? 3) ? ' selected' : ''}>${String(h).padStart(2, '0')}h</option>`).join('')}</select><span class="small faint">horário de Brasília</span></label>
+          <button class="btn sm" id="fsSave" disabled>${ic('check')}Salvar</button></div>` : ''}
+        ${!fid && !fOff && STATUS.tiktok && (fst.error || !fm || cat.valid) ? `<div class="ct-pbf"><button class="btn primary" id="feedApi">${ic('link')}${fm ? 'Cadastrar o feed no TikTok' : 'Passar para feed'}</button></div>` : ''}
         ${ctFeedReads(fr)}</section>` : ''}
       ${local ? `<section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('link')}</span><b>Pelo link de feed</b>${tip('O TikTok relê o link sozinho todo dia: o que você mudar aqui chega lá no dia seguinte. Só produtos válidos entram.')}</div>
         <span class="pill"><i></i>cadastro à mão</span>
@@ -659,6 +666,17 @@ async function catalogPage(id) {
       api('GET', `/api/catalogs/${enc}/pixels`).then(paintPx).catch((e) => { const box = $('#ctPx'); if (box) box.innerHTML = `<p class="small err-t">Não deu para ler os pixels do catálogo: ${esc(e.message)}</p>`; });
     }
     $('#feedApi') && ($('#feedApi').onclick = (e) => doFeed(e.currentTarget));
+    // frequência do feed no TikTok
+    if ($('#fsEvery')) {
+      const cur = () => [segValue($('#fsEvery')), Number($('#fsHour').value)];
+      const dirty = () => { const [ev, h] = cur(); $('.ct-fsh').hidden = ev !== 'DAILY'; $('#fsSave').disabled = ev === fEvery && (ev !== 'DAILY' || h === Number(cat.tiktok_feed_hour ?? 3)); };
+      $('#fsEvery').addEventListener('change', dirty); $('#fsHour').onchange = dirty;
+      $('#fsSave').onclick = async (e) => {
+        const b = e.currentTarget, [ev, h] = cur();
+        if (ev === 'OFF' && !(await confirmBox('Parar o feed no TikTok?', 'O TikTok para de reler o link. Os produtos lá ficam como estão agora; o que você mudar aqui só chega quando ligar de novo.', 'Parar o feed', true))) return;
+        run(b, async () => { await api('PUT', `/api/catalogs/${enc}/feed`, { every: ev, hour: h }); toast(ev === 'OFF' ? 'Feed parado no TikTok' : ev === 'DAILY' ? `O TikTok relê uma vez por dia às ${String(h).padStart(2, '0')}h` : 'O TikTok relê de hora em hora', 6000); again(); });
+      };
+    }
   }
 
   /* ---- Configurações ---- */
