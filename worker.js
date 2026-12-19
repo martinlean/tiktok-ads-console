@@ -9,6 +9,7 @@ import { syncSpend, syncAdgroups, syncAds, backfillAds } from './src/services/sp
 import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { syncAllMeta } from './src/services/meta.js';
+import { syncMetaCatalogs } from './src/services/meta-catalog.js';
 import { checkAlerts } from './src/services/alerts.js';
 import { checkLifecycle, checkActivity, catalogoAnalisado } from './src/services/emails.js';
 import { autoReview, syncStoreFeeds, syncTikTokFeeds } from './src/services/catalog.js';
@@ -89,6 +90,8 @@ const timers = [
     return r.length;
   })),
   // feed no TikTok: cadastra o que faltou e acompanha a situação (o TikTok relê o link de hora em hora)
+  // catálogos na Meta: feed que faltou, situação do feed e aprovação dos produtos
+  every(5 * 60e3, 'meta-catalogo', perWorkspace('meta-catalogo', () => syncMetaCatalogs().then((r) => r.reviewed.length))),
   every(10 * 60e3, 'feed-tiktok', perWorkspace('feed-tiktok', () => syncTikTokFeeds())),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
   every(30 * 60e3, 'emails', () => checkLifecycle()), // avisos de teste/plano acabando (uma vez por ciclo)

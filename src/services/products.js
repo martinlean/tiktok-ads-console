@@ -211,6 +211,24 @@ export function productsCsv(products, currency = 'BRL') {
   return toCsv(headers, rows);
 }
 
+// Feed no formato da Meta (Facebook e Instagram): mesmos produtos, nomes de coluna da Meta e o vídeo em video[0].url
+const META_COLS = [['id', 'sku_id'], ['title', 'title'], ['description', 'description'], ['availability', 'availability'], ['condition', 'condition'],
+  ['price', 'price'], ['sale_price', 'sale_price'], ['link', 'link'], ['image_link', 'image_link'], ['additional_image_link', 'additional_image_link'],
+  ['brand', 'brand'], ['google_product_category', 'google_product_category'], ['product_type', 'product_type'], ['item_group_id', 'item_group_id'],
+  ['gtin', 'gtin'], ['mpn', 'mpn'], ['color', 'color'], ['size', 'size'], ['gender', 'gender'], ['age_group', 'age_group'], ['material', 'material'], ['pattern', 'pattern'],
+  ['custom_label_0', 'custom_label_0'], ['custom_label_1', 'custom_label_1'], ['custom_label_2', 'custom_label_2'], ['custom_label_3', 'custom_label_3'], ['custom_label_4', 'custom_label_4'],
+  ['video[0].url', 'video_link']];
+const META_REQ = new Set(['id', 'title', 'description', 'availability', 'condition', 'price', 'link', 'image_link', 'brand']);
+export function productsCsvMeta(products, currency = 'BRL') {
+  const used = new Set(META_REQ);
+  for (const p of products) for (const [col, k] of META_COLS) if (p[k] !== '' && p[k] != null) used.add(col);
+  const cols = META_COLS.filter(([col]) => used.has(col));
+  const rows = products.map((p) => Object.fromEntries(cols.map(([col, k]) => [col,
+    k === 'price' ? priceText(p.price, currency) : k === 'sale_price' ? (p.sale_price != null ? priceText(p.sale_price, currency) : '')
+      : k === 'title' ? String(p.title || '').slice(0, 200) : k === 'description' ? String(p.description || p.title || '').slice(0, 9999) : p[k] ?? ''])));
+  return toCsv(cols.map(([col]) => col), rows);
+}
+
 export function templateCsv(currency = 'BRL') {
   const ex = { sku_id: 'KIT-001', title: 'Kit Exemplo 3 peças', description: 'Descrição do produto', availability: 'in stock', condition: 'new', price: 199.9, sale_price: 149.9,
     link: 'https://sualoja.com.br/produtos/kit-001', image_link: 'https://sualoja.com.br/imagens/kit-001.jpg', brand: 'Sua Marca', item_group_id: 'KIT', product_type: 'Kits' };

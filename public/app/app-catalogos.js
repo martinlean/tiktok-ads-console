@@ -6,7 +6,7 @@ const ctCountry = (code) => CT_COUNTRIES.find((c) => c[0] === code)?.[1] || code
 const ctFlag = (code) => `<i class="ct-flag f-${esc(String(code || '').toLowerCase())}" aria-hidden="true"></i>`;
 const ctPlural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 // Leituras do link do feed (GET /api/catalogs/:id/feed-reads): a última e a lista recente
-const ctWho = (r) => (r.tiktok ? 'TikTok' : 'Outro acesso');
+const ctWho = (r) => (r.platform === 'meta' ? 'Meta' : r.tiktok ? 'TikTok' : 'Outro acesso');
 const ctReadOk = (r) => r.status === 200 || r.status === 304; // 304: o feed não mudou desde a última busca
 const ctReadSt = (r) => (ctReadOk(r) ? pill('ok', `${num(r.products || 0)} ${r.products === 1 ? 'produto' : 'produtos'}${r.status === 304 ? ' · sem mudança' : ''}`) : r.status === 402 ? pill('err', 'pausado: assinatura') : pill('err', `erro ${r.status}`));
 function ctFeedLine(fr) {
@@ -393,6 +393,26 @@ async function catalogPage(id) {
       <div class="row">${rep.invalid ? `<button class="btn sm" data-goerr>${ic('search')}Ver os ${num(rep.invalid)} com erro</button>` : ''}<button class="btn sm ghost" data-goall>${ic('chevron')}Ver produtos</button></div>`;
   }
 
+  /* ---- Meta (Facebook e Instagram): o mesmo catálogo, por feed no formato da Meta ---- */
+  const mEvery = cat.meta_feed_every || 'HOURLY', mOn = !!cat.meta_catalog_id, mOff = mOn && mEvery === 'OFF', mfs = cat.meta_feed_status || {}, mrs = cat.meta_review_summary;
+  const mLabel = mEvery === 'DAILY' ? `uma vez por dia às ${String(cat.meta_feed_hour ?? 3).padStart(2, '0')}h` : 'de hora em hora';
+  const metaBox = () => `<section class="ct-box ct-tkfeed ct-mfeed" id="ctMeta"><div class="ct-pbh"><span class="ct-pi m">M</span><b>Feed na Meta</b>${tip('O mesmo catálogo, no formato da Meta (Facebook e Instagram): a Meta relê o link do Kardume e o catálogo lá fica igual ao feed. Nada é enviado produto a produto.')}</div>
+    ${!mOn ? `<p class="small faint"><span class="spin"></span>Lendo os portfólios da Meta…</p>`
+    : `${mOff ? pill('', 'parado') : cat.meta_feed_id ? pill('ok', `cadastrado · ${mLabel}`) : mfs.error ? pill('err', 'não cadastrado') : pill('', 'aguardando')}
+      ${mfs.error && !cat.meta_feed_id ? `<p class="small err-t">${ic('alert')}A Meta recusou o feed: ${esc(mfs.error)}</p>` : ''}
+      ${mOff ? '<p class="small muted">A Meta não relê o link agora. Os produtos lá ficam como estavam na última leitura.</p>' : ''}
+      ${!cat.meta_feed_id && !mOff && !mfs.error ? `<p class="small muted">${cat.valid ? 'O feed está sendo cadastrado na Meta.' : 'O feed é cadastrado na Meta no primeiro produto válido.'}</p>` : ''}
+      ${mrs ? `<div class="ct-mrev">${[['approved', 'ok', 'aprovados'], ['processing', 'mid', 'em análise'], ['outdated', 'mid', 'desatualizados'], ['rejected', 'err', 'reprovados'], ['not_read', 'off', 'esperando leitura']].filter(([k]) => mrs[k] || k === 'approved').map(([k, c, l]) => `<span><i class="${c}"></i><b>${num(mrs[k] || 0)}</b>${l}</span>`).join('')}</div>
+        <span class="small faint">${ic('clock')}conferido ${ctAgo(cat.meta_review_checked_at)}</span>` : ''}
+      ${mrs?.problems?.length ? `<ul class="ct-mprob">${mrs.problems.slice(0, 4).map((p) => `<li><b class="mono">${esc(p.sku_id)}</b><span>${esc(p.title || '')}</span><small class="err-t">${esc((p.reasons || []).join('; ') || 'reprovado, sem motivo informado')}</small></li>`).join('')}</ul>${mrs.problems.length > 4 ? `<span class="small faint">e mais ${mrs.problems.length - 4} reprovado(s)</span>` : ''}` : ''}
+      <div class="ct-copy"><span class="mono">${esc((cat.meta_feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.meta_feed_url || '')}">${ic('copy')}Copiar</button></div>
+      <div class="ct-fsched"><span class="ct-lbl">A Meta relê</span>${seg('mfEvery', [['HOURLY', 'Hora em hora'], ['DAILY', 'Diário'], ['OFF', 'Parado']], mEvery)}
+        <label class="ct-fsh" ${mEvery === 'DAILY' ? '' : 'hidden'}><span class="small">às</span><select id="mfHour" aria-label="Hora da leitura da Meta">${Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === Number(cat.meta_feed_hour ?? 3) ? ' selected' : ''}>${String(h).padStart(2, '0')}h</option>`).join('')}</select><span class="small faint">horário de Brasília</span></label>
+        <button class="btn sm" id="mfSave" disabled>${ic('check')}Salvar</button></div>
+      <div class="ct-mpx" id="mPx"><span class="ct-lbl">Pixel do catálogo na Meta</span><p class="small faint"><span class="spin"></span>Lendo…</p></div>
+      <div class="ct-pbf">${!cat.meta_feed_id && !mOff ? `<button class="btn primary" id="mfEnsure">${ic('link')}Cadastrar o feed na Meta</button>` : ''}<button class="btn" id="mReview">${ic('refresh')}Conferir aprovação</button></div>`}
+  </section>`;
+
   /* ---- Publicar ---- */
   const up = (rs?.uploads || []).filter((u) => u.status || u.error).slice(-1)[0];
   const publishTab = () => `<div class="ct-pnums"><div><span>Válidos</span><b>${num(cat.valid)}</b></div><div><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></div>${!local ? `<div><span>${fm ? 'Já lidos pelo TikTok' : 'Enviados pela API'}</span><b>${num(cat.sent)}</b></div><div><span>Disponíveis</span><b class="ok-t">${num(rs?.approved || 0)}</b></div>` : ''}<div><span>Moeda</span><b>${esc(cur)}</b></div></div>
@@ -411,7 +431,7 @@ async function catalogPage(id) {
         : fm ? `${pill('', 'aguardando')}<p class="small muted">${cat.valid ? 'O feed está sendo cadastrado no TikTok.' : 'O feed é cadastrado no TikTok assim que o catálogo tiver o primeiro produto válido.'}</p>`
         : `${pill('warn', 'recebia pela API')}<p class="small muted">Este catálogo recebeu os produtos pela API. Passe para feed: o TikTok passa a reler o link do Kardume de hora em hora e o catálogo lá fica igual ao feed.</p>`}
         <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
-        ${fm && STATUS.tiktok && (fid || fOff) ? `<div class="ct-fsched"><span class="ct-lbl">O TikTok relê</span>${seg('fsEvery', [['HOURLY', 'De hora em hora'], ['DAILY', 'Uma vez por dia'], ['OFF', 'Parado']], fEvery)}
+        ${fm && STATUS.tiktok && (fid || fOff) ? `<div class="ct-fsched"><span class="ct-lbl">O TikTok relê</span>${seg('fsEvery', [['HOURLY', 'Hora em hora'], ['DAILY', 'Diário'], ['OFF', 'Parado']], fEvery)}
           <label class="ct-fsh" ${fEvery === 'DAILY' ? '' : 'hidden'}><span class="small">às</span><select id="fsHour" aria-label="Hora da leitura">${Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === Number(cat.tiktok_feed_hour ?? 3) ? ' selected' : ''}>${String(h).padStart(2, '0')}h</option>`).join('')}</select><span class="small faint">horário de Brasília</span></label>
           <button class="btn sm" id="fsSave" disabled>${ic('check')}Salvar</button></div>` : ''}
         ${!fid && !fOff && STATUS.tiktok && (fst.error || !fm || cat.valid) ? `<div class="ct-pbf"><button class="btn primary" id="feedApi">${ic('link')}${fm ? 'Cadastrar o feed no TikTok' : 'Passar para feed'}</button></div>` : ''}
@@ -421,6 +441,7 @@ async function catalogPage(id) {
         <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm primary" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
         <ol class="ct-psteps"><li><i>1</i>Abra Ferramentas → Catálogos no TikTok Ads Manager</li><li><i>2</i>Crie ou abra um catálogo de e-commerce em ${esc(cur)}</li><li><i>3</i>Adicionar produtos → Feed de dados: cole o link e escolha de hora em hora</li></ol>
         ${ctFeedReads(fr)}</section>` : ''}
+      ${metaBox()}
       <section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('file')}</span><b>Pela planilha</b>${tip('Bom para mandar uma vez, sem conectar o BC.')}</div>
         <span class="pill"><i></i>envio manual</span>
         <div class="ct-fileb"><span class="ct-csv">CSV</span><div><b>${esc(cat.name.toLowerCase().replace(/[^\w]+/g, '-'))}-tiktok.csv</b><small class="mono">${ctPlural(cat.valid, 'produto', 'produtos')} · modelo do TikTok</small></div></div>
@@ -666,6 +687,50 @@ async function catalogPage(id) {
       api('GET', `/api/catalogs/${enc}/pixels`).then(paintPx).catch((e) => { const box = $('#ctPx'); if (box) box.innerHTML = `<p class="small err-t">Não deu para ler os pixels do catálogo: ${esc(e.message)}</p>`; });
     }
     $('#feedApi') && ($('#feedApi').onclick = (e) => doFeed(e.currentTarget));
+    // Meta: publicar, frequência, pixel e aprovação
+    if ($('#ctMeta')) {
+      const mbox = $('#ctMeta');
+      if (!mOn) {
+        api('GET', '/api/meta').then((md) => {
+          $('.spin', mbox)?.parentElement.remove();
+          if (!md.connections.length) {
+            mbox.insertAdjacentHTML('beforeend', `<p class="small muted">Conecte o portfólio da Meta para publicar este catálogo no Facebook e no Instagram.</p><div class="ct-pbf"><a class="btn" href="#conexoes" data-mgo>${ic('link')}Conectar a Meta</a></div>`);
+            $('[data-mgo]', mbox).onclick = () => { try { localStorage.setItem('kd-cx-plat', 'meta'); } catch { /* sem armazenamento */ } };
+            return;
+          }
+          mbox.insertAdjacentHTML('beforeend', `<p class="small muted">O Kardume cadastra na Meta o link de feed deste catálogo; a Meta lê os ${num(cat.valid)} produtos válidos e relê de hora em hora.</p>
+            ${field('Portfólio', `<select id="mConn">${md.connections.map((c) => `<option value="${c.id}">${esc(c.business_name || `Portfólio ${c.id}`)}</option>`).join('')}</select>`)}
+            ${field('Catálogo na Meta', `${seg('mMode', [['new', 'Criar um novo'], ['old', 'Usar um existente']], 'new')}<select id="mCat" hidden aria-label="Catálogo que já existe na Meta">${md.catalogs.map((c) => `<option value="${esc(c.catalog_id)}">${esc(c.name)}${c.product_count != null ? ` · ${num(c.product_count)} produtos` : ''}</option>`).join('')}</select>`)}
+            <p class="small warn-t" id="mWarn" hidden>${ic('alert')}Os produtos que estão hoje nesse catálogo da Meta passam a ser os do feed.</p>
+            <div class="ct-pbf"><button class="btn primary" id="mPublish" ${cat.valid ? '' : 'disabled'}>${ic('link')}Publicar na Meta</button></div>`);
+          $('#mMode').addEventListener('change', () => { const old = segValue($('#mMode')) === 'old'; $('#mCat').hidden = !old; $('#mWarn').hidden = !old; });
+          $('#mPublish').onclick = (e) => run(e.currentTarget, async () => {
+            const old = segValue($('#mMode')) === 'old';
+            if (old && !$('#mCat').value) throw new Error('nenhum catálogo da Meta liberado na conexão');
+            const r = await api('POST', `/api/catalogs/${enc}/meta`, { connection_id: Number($('#mConn').value), meta_catalog_id: old ? $('#mCat').value : '' });
+            toast(r.waiting ? 'Publicado: o feed é cadastrado no primeiro produto válido' : 'Publicado na Meta: o feed é relido de hora em hora', 6000); again();
+          });
+        }).catch((e) => { $('.spin', mbox)?.parentElement.remove(); mbox.insertAdjacentHTML('beforeend', `<p class="small err-t">Não deu para ler a Meta: ${esc(e.message)}</p>`); });
+      } else {
+        const paintPx = (d) => {
+          const b = $('#mPx'); if (!b) return;
+          b.innerHTML = `<span class="ct-lbl">Pixel do catálogo na Meta</span>${d.bound.length ? `<ul class="ct-pxl">${d.bound.map((p) => `<li>${ic('check')}<div><b>${esc(p.name || 'Pixel')}</b><small class="mono faint">${esc(p.id)}</small></div></li>`).join('')}</ul>` : '<p class="small muted">Sem pixel ligado, a Meta não mede as compras deste catálogo. Ligue o pixel da loja.</p>'}
+            ${d.options.length ? `<div class="ct-pxadd"><select id="mPxPick" aria-label="Pixel da Meta para ligar">${d.options.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.last_fired_at ? '' : ' · sem evento recebido'}</option>`).join('')}</select><button class="btn${d.bound.length ? '' : ' primary'}" id="mPxBind">${ic('link')}Ligar${d.bound.length ? ' outro' : ''}</button></div>` : ''}`;
+          $('#mPxBind') && ($('#mPxBind').onclick = (e) => run(e.currentTarget, async () => { paintPx(await api('POST', `/api/catalogs/${enc}/meta/pixels`, { pixel_id: $('#mPxPick').value })); toast('Pixel ligado ao catálogo na Meta'); }));
+        };
+        api('GET', `/api/catalogs/${enc}/meta/pixels`).then(paintPx).catch((e) => { const b = $('#mPx'); if (b) b.innerHTML = `<span class="ct-lbl">Pixel do catálogo na Meta</span><p class="small err-t">Não deu para ler: ${esc(e.message)}</p>`; });
+        const cur = () => [segValue($('#mfEvery')), Number($('#mfHour').value)];
+        const dirty = () => { const [ev, h] = cur(); $('.ct-fsh', mbox).hidden = ev !== 'DAILY'; $('#mfSave').disabled = ev === mEvery && (ev !== 'DAILY' || h === Number(cat.meta_feed_hour ?? 3)); };
+        $('#mfEvery').addEventListener('change', dirty); $('#mfHour').onchange = dirty;
+        $('#mfSave').onclick = async (e) => {
+          const b = e.currentTarget, [ev, h] = cur();
+          if (ev === 'OFF' && !(await confirmBox('Parar o feed na Meta?', 'A Meta para de reler o link. Os produtos lá ficam como estão agora; o que mudar aqui só chega quando ligar de novo.', 'Parar o feed', true))) return;
+          run(b, async () => { await api('PUT', `/api/catalogs/${enc}/meta/feed`, { every: ev, hour: h }); toast(ev === 'OFF' ? 'Feed parado na Meta' : ev === 'DAILY' ? `A Meta relê uma vez por dia às ${String(h).padStart(2, '0')}h` : 'A Meta relê de hora em hora', 6000); again(); });
+        };
+        $('#mfEnsure') && ($('#mfEnsure').onclick = (e) => run(e.currentTarget, async () => { const r = await api('POST', `/api/catalogs/${enc}/meta/feed`); toast(r.waiting ? 'O feed é cadastrado no primeiro produto válido' : 'Feed cadastrado na Meta', 6000); again(); }));
+        $('#mReview').onclick = (e) => run(e.currentTarget, async () => { const r = await api('POST', `/api/catalogs/${enc}/meta/review`); toast(`Meta: ${num(r.approved)} aprovado(s), ${num(r.rejected)} reprovado(s)`, 6000); again(); });
+      }
+    }
     // frequência do feed no TikTok
     if ($('#fsEvery')) {
       const cur = () => [segValue($('#fsEvery')), Number($('#fsHour').value)];

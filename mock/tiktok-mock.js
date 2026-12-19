@@ -425,7 +425,7 @@ async function hubpay(req, res, u) {
 }
 
 let STORE_FEED = {};
-const META = {};
+const META = { cats: [], feeds: [], products: {}, sources: {} };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${port}`);
   // Página de autorização simulada: aprova na hora e volta ao redirect_uri
@@ -483,6 +483,28 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out));
   }
   // ---------- Meta simulada (Graph API e janela do login) ----------
+  // A Meta lê agora os feeds agendados: o catálogo fica igual ao feed; na 2ª leitura o que estava pendente é aprovado,
+  // e produto com "PROIBIDO" no título é reprovado (com o motivo)
+  if (u.pathname === '/__metatick' && req.method === 'POST') {
+    const outR = [];
+    for (const f of META.feeds) {
+      const r = await fetch(f.schedule.url, { headers: { 'user-agent': 'facebookexternalhit/1.1' } });
+      if (!r.ok) { outR.push({ feed: f.id, status: r.status }); continue; }
+      const rows = parseCsv(await r.text());
+      const prev = META.products[f.catalog_id] || [];
+      META.products[f.catalog_id] = rows.map((x) => {
+        const old = prev.find((p) => p.retailer_id === x.id);
+        const changed = old && (old.name !== x.title || old.price !== x.price);
+        const bad = /PROIBIDO/.test(x.title || '');
+        return { retailer_id: x.id, name: x.title, price: x.price, availability: x.availability, video: x['video[0].url'] || null,
+          review_status: bad ? 'rejected' : !old ? 'pending' : changed ? 'outdated' : old.review_status === 'rejected' ? 'rejected' : 'approved',
+          errors: bad ? [{ title: 'Produto proibido', description: 'O produto não segue as Políticas de Comércio.' }] : [] };
+      });
+      outR.push({ feed: f.id, catalog: f.catalog_id, products: rows.length });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(outR));
+  }
+  if (u.pathname === '/__metastate') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(META)); }
   if (u.pathname === '/__meta' && req.method === 'POST') {
     let raw = ''; for await (const ch of req) raw += ch;
     Object.assign(META, JSON.parse(raw || '{}')); res.writeHead(200); return res.end('ok');
@@ -502,10 +524,12 @@ const server = http.createServer(async (req, res) => {
       if (u.searchParams.get('client_secret') !== 'meta_secret_teste' || u.searchParams.get('code') !== 'meta_code') return out(400, { error: { code: 100, message: 'Invalid verification code format.' } });
       return out(200, { access_token: 'meta_tok_1', token_type: 'bearer' });
     }
-    const tok = u.searchParams.get('access_token');
+    let rawB = ''; for await (const ch of req) rawB += ch;
+    const P = { ...Object.fromEntries(u.searchParams), ...Object.fromEntries(new URLSearchParams(rawB)) };
+    const tok = P.access_token;
     const proof = createHmac('sha256', 'meta_secret_teste').update(tok || '').digest('hex');
     if (META.token_gone || tok !== 'meta_tok_1') return out(400, { error: { code: 190, message: 'Error validating access token: The session has been invalidated.' } });
-    if (u.searchParams.get('appsecret_proof') !== proof) return out(400, { error: { code: 100, message: 'Invalid appsecret_proof provided in the API argument' } });
+    if (P.appsecret_proof !== proof) return out(400, { error: { code: 100, message: 'Invalid appsecret_proof provided in the API argument' } });
     const data = (list) => out(200, { data: list, paging: { cursors: { before: 'a', after: 'b' } } });
     if (path === 'me') return out(200, { id: 'su_1', name: 'Kardume', client_business_id: 'B100' });
     if (path === 'B100') return out(200, { id: 'B100', name: 'Portfólio Loja Teste' });
@@ -518,7 +542,31 @@ const server = http.createServer(async (req, res) => {
     if (path === 'act_1001/adspixels') return data([{ id: 'px_900', name: 'Pixel Loja (Meta)', last_fired_time: '2026-12-18T20:00:00+0000' }, { id: 'px_901', name: 'Pixel Antigo' }]);
     if (path === 'act_1002/adspixels') return data([{ id: 'px_900', name: 'Pixel Loja (Meta)', last_fired_time: '2026-12-18T20:00:00+0000' }]);
     if (/^act_\d+\/adspixels$/.test(path)) return data([]);
-    if (path === 'B100/owned_product_catalogs') return data([{ id: 'cat_m1', name: 'Catálogo Meta Loja', product_count: 12 }]);
+    // catálogos, feeds agendados, produtos e pixel do catálogo (o simulador lê o feed em /__metatick)
+    const J = (v) => { try { return JSON.parse(v); } catch { return v; } };
+    if (path === 'B100/owned_product_catalogs' && req.method === 'POST') {
+      if (!P.name) return out(400, { error: { code: 100, message: 'name is required' } });
+      const c = { id: `cat_m${100 + META.cats.length}`, name: P.name, vertical: P.vertical, product_count: 0 };
+      META.cats.push(c); return out(200, { id: c.id });
+    }
+    if (path === 'B100/owned_product_catalogs') return data([{ id: 'cat_m1', name: 'Catálogo Meta Loja', product_count: 12 }, ...META.cats]);
+    const cf = path.match(/^(cat_m\d+)\/product_feeds$/);
+    if (cf && req.method === 'POST') {
+      const sc = J(P.schedule) || {};
+      if (!['HOURLY', 'DAILY', 'WEEKLY', 'MONTHLY'].includes(sc.interval) || !/^https?:\/\//.test(sc.url || '')) return out(400, { error: { code: 100, message: 'Invalid parameter: schedule' } });
+      if (sc.interval === 'DAILY' && !(sc.hour >= 0 && sc.hour <= 23)) return out(400, { error: { code: 100, message: 'hour is required for DAILY' } });
+      const f = { id: `feed_${900 + META.feeds.length}`, catalog_id: cf[1], name: P.name, schedule: sc };
+      META.feeds.push(f); return out(200, { id: f.id });
+    }
+    const fd = META.feeds.find((f) => f.id === path);
+    if (fd && req.method === 'DELETE') { META.feeds = META.feeds.filter((f) => f !== fd); return out(200, { success: true }); }
+    if (fd && req.method === 'POST') { const sc = J(P.schedule) || {}; if (sc.interval === 'DAILY' && !(sc.hour >= 0 && sc.hour <= 23)) return out(400, { error: { code: 100, message: 'hour is required for DAILY' } }); Object.assign(fd.schedule, sc); return out(200, { success: true }); }
+    if (fd) return out(200, { id: fd.id, name: fd.name, schedule: fd.schedule, product_count: (META.products[fd.catalog_id] || []).length });
+    const cp = path.match(/^(cat_m\d+)\/products$/);
+    if (cp) return data(META.products[cp[1]] || []);
+    const ce = path.match(/^(cat_m\d+)\/external_event_sources$/);
+    if (ce && req.method === 'POST') { const ids = J(P.external_event_sources); if (!Array.isArray(ids)) return out(400, { error: { code: 100, message: 'external_event_sources must be an array' } }); META.sources[ce[1]] = ids.map(String); return out(200, { success: true }); }
+    if (ce) return data((META.sources[ce[1]] || []).map((id) => ({ id, name: id === 'px_900' ? 'Pixel Loja (Meta)' : id })));
     if (path === 'B100/client_product_catalogs') return data([]);
     return out(400, { error: { code: 803, message: `(simulador) caminho desconhecido: ${path}` } });
   }

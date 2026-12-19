@@ -318,6 +318,24 @@ CREATE TABLE IF NOT EXISTS meta_catalogs (
   PRIMARY KEY (workspace_id, catalog_id)
 );`,
   },
+  {
+    // catálogo do Kardume publicado na Meta por feed (a Meta relê o link no formato dela) e a aprovação por produto
+    v: 17,
+    sql: `ALTER TABLE feed_reads ADD COLUMN IF NOT EXISTS platform text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_catalog_id text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_connection_id int;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_id text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_every text NOT NULL DEFAULT 'HOURLY';
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_hour int NOT NULL DEFAULT 3;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_status jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_checked_at timestamptz;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_review_summary jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_review_checked_at timestamptz;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_review_status text;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_review_info jsonb;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_first_seen_at timestamptz;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_synced_at timestamptz;`,
+  },
 ];
 
 let done = null;

@@ -264,3 +264,17 @@ CREATE TABLE IF NOT EXISTS meta_accounts (account_id text PRIMARY KEY, workspace
 CREATE TABLE IF NOT EXISTS meta_pages (page_id text NOT NULL, workspace_id int NOT NULL, connection_id int REFERENCES meta_connections(id), name text NOT NULL DEFAULT '', instagram_id text, instagram_username text, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, page_id));
 CREATE TABLE IF NOT EXISTS meta_pixels (pixel_id text NOT NULL, workspace_id int NOT NULL, connection_id int REFERENCES meta_connections(id), name text NOT NULL DEFAULT '', last_fired_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, pixel_id));
 CREATE TABLE IF NOT EXISTS meta_catalogs (catalog_id text NOT NULL, workspace_id int NOT NULL, connection_id int REFERENCES meta_connections(id), name text NOT NULL DEFAULT '', product_count int, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, catalog_id));
+-- catálogo publicado na Meta (migração 17; feed_reads.platform vem na migração)
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_catalog_id text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_connection_id int;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_id text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_every text NOT NULL DEFAULT 'HOURLY';
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_hour int NOT NULL DEFAULT 3;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_status jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_feed_checked_at timestamptz;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_review_summary jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS meta_review_checked_at timestamptz;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_review_status text;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_review_info jsonb;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_first_seen_at timestamptz;
+ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS meta_synced_at timestamptz;

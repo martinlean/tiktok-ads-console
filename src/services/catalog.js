@@ -43,6 +43,8 @@ async function bcToken(bcId) {
 }
 
 export const feedUrl = (c) => (c?.feed_token ? `${config.publicUrl}/feeds/${c.feed_token}.csv` : null);
+// O mesmo catálogo no formato que a Meta pede (id, title, price, image_link, video[0].url…)
+export const metaFeedUrl = (c) => (c?.feed_token ? `${config.publicUrl}/feeds/${c.feed_token}-meta.csv` : null);
 
 export async function getCatalog(id) {
   await ensureReviewColumns();
@@ -52,7 +54,7 @@ export async function getCatalog(id) {
       (SELECT count(*) FROM catalog_products p WHERE p.catalog_id=c.catalog_id AND p.sent_at IS NOT NULL)::int AS sent
     FROM catalogs c WHERE c.catalog_id=$1 AND c.workspace_id=$2`, [id, ws()]);
   if (!c) { const e = new Error(`catálogo ${id} não encontrado`); e.status = 404; throw e; }
-  return { ...c, feed_url: feedUrl(c) };
+  return { ...c, feed_url: feedUrl(c), meta_feed_url: metaFeedUrl(c) };
 }
 
 export async function listCatalogs(bcId) {
@@ -109,7 +111,7 @@ export async function updateCatalog(id, b) {
   if (b.store_feed_url !== undefined || b.store_feed_every_min !== undefined) await setStoreFeed(c, b);
   if (google !== (c.google_category || null)) {
     // produtos que herdam a categoria mudaram: entram de novo em "Enviar o que mudou"
-    const r = await q(`UPDATE catalog_products SET sent_at=NULL WHERE catalog_id=$1 AND sent_at IS NOT NULL AND COALESCE(data->>'google_product_category','')=''`, [id]);
+    const r = await q(`UPDATE catalog_products SET sent_at=NULL, meta_synced_at=NULL WHERE catalog_id=$1 AND COALESCE(data->>'google_product_category','')=''`, [id]);
     await logEvent('info', 'catalogo', `catálogo ${c.name}: categoria do Google ${google ? `"${google}"` : 'removida'} (${r.rowCount} produto(s) para reenviar)`, 'catalogo.categoria', { catalog_id: c.catalog_id, catalog: c.name, category: google || null, products: r.rowCount });
   }
   return getCatalog(id);
@@ -182,7 +184,8 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
       });
       await c.query(`INSERT INTO catalog_products(catalog_id, sku_id, data, issues, valid) VALUES ${vals.join(',')}
         ON CONFLICT (catalog_id, sku_id) DO UPDATE SET data=EXCLUDED.data, issues=EXCLUDED.issues, valid=EXCLUDED.valid, updated_at=now(),
-          sent_at = CASE WHEN catalog_products.data = EXCLUDED.data THEN catalog_products.sent_at ELSE NULL END`, args);
+          sent_at = CASE WHEN catalog_products.data = EXCLUDED.data THEN catalog_products.sent_at ELSE NULL END,
+          meta_synced_at = CASE WHEN catalog_products.data = EXCLUDED.data THEN catalog_products.meta_synced_at ELSE NULL END`, args);
     }
   });
   report.saved = keep.length;
@@ -190,6 +193,7 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
   report.duplicates = [...new Set(report.duplicates)];
   await q('UPDATE catalogs SET updated_at=now() WHERE catalog_id=$1', [catalogId]);
   if (cat.feed_mode && !cat.tiktok_feed_id && report.valid) await tryEnsureFeed(catalogId);
+  if (cat.meta_catalog_id && !cat.meta_feed_id && report.valid) await tryEnsureMeta(catalogId);
   if (quiet) return Object.defineProperty(report, 'skus', { value: keep.map((r) => r.product.sku_id) }); // leitura do feed da loja: o resumo é dela
   await logEvent(report.invalid ? 'warn' : 'info', 'catalogo', `${cat.name}: ${report.saved} produto(s) importados (${report.valid} válidos, ${report.invalid} com erro)`, 'catalogo.importado',
     { catalog_id: catalogId, catalog: cat.name, saved: report.saved, valid: report.valid, invalid: report.invalid, mode });
@@ -280,7 +284,7 @@ export async function readStoreFeed(catalogId) {
   try {
     const { text, filename } = await readUrl(cat.store_feed_url);
     const rep = await importProducts(catalogId, { text, filename, mode: 'upsert', quiet: true });
-    const gone = await q(`UPDATE catalog_products SET data = jsonb_set(data, '{availability}', '"out of stock"'), updated_at=now(), sent_at=NULL
+    const gone = await q(`UPDATE catalog_products SET data = jsonb_set(data, '{availability}', '"out of stock"'), updated_at=now(), sent_at=NULL, meta_synced_at=NULL
       WHERE catalog_id=$1 AND NOT (sku_id = ANY($2)) AND COALESCE(data->>'availability','') <> 'out of stock'`, [catalogId, rep.skus]);
     const pending = (await one('SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND valid AND sent_at IS NULL', [catalogId])).n;
     // nada é enviado: o link de feed do Kardume já sai com a mudança e o TikTok relê de hora em hora
@@ -331,9 +335,10 @@ export async function upsertProduct(catalogId, sku, fields) {
   if (!prev) await checkLimit('products');
   const r = normalizeProduct({ ...fields, sku_id: sku }, { currency: cat.currency || 'BRL', base: prev?.data || null });
   await q(`INSERT INTO catalog_products(catalog_id, sku_id, data, issues, valid) VALUES ($1,$2,$3,$4,$5)
-    ON CONFLICT (catalog_id, sku_id) DO UPDATE SET data=$3, issues=$4, valid=$5, updated_at=now(), sent_at=NULL`,
+    ON CONFLICT (catalog_id, sku_id) DO UPDATE SET data=$3, issues=$4, valid=$5, updated_at=now(), sent_at=NULL, meta_synced_at=NULL`,
   [catalogId, sku, JSON.stringify(r.product), JSON.stringify({ errors: r.errors, warnings: r.warnings }), !r.errors.length]);
   if (cat.feed_mode && !cat.tiktok_feed_id && !r.errors.length) await tryEnsureFeed(catalogId);
+  if (cat.meta_catalog_id && !cat.meta_feed_id && !r.errors.length) await tryEnsureMeta(catalogId);
   return { sku_id: sku, valid: !r.errors.length, errors: r.errors, warnings: r.warnings, data: r.product };
 }
 
@@ -492,6 +497,8 @@ export async function ensureTikTokFeed(catalogId) {
 }
 // Mesmo que ensureTikTokFeed, sem interromper quem chamou (importação, edição): o erro fica no catálogo e o worker tenta de novo
 const tryEnsureFeed = (catalogId) => ensureTikTokFeed(catalogId).catch(() => null);
+// Meta: o mesmo, no 1º produto válido de um catálogo já publicado na Meta (import na hora: os dois arquivos se usam)
+const tryEnsureMeta = (catalogId) => import('./meta-catalog.js').then((m) => m.tryEnsureMetaFeed(catalogId)).catch(() => null);
 
 // Worker: cadastra o feed que faltou e atualiza a situação do feed no TikTok (a cada 30 min por catálogo)
 export async function syncTikTokFeeds({ max = 10 } = {}) {

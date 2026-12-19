@@ -14,6 +14,7 @@ import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } f
 import { landingPage } from './lp.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
 import { metaAuthUrl, metaExchangeCode, syncMeta, metaOverview, metaRevoke } from './services/meta.js';
+import { publishToMeta, ensureMetaFeed, setMetaFeedSchedule, metaCatalogPixels, bindMetaPixel, syncMetaReview } from './services/meta-catalog.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './services/creatives.js';
 import { planBatch, createBatch, activateBatch, pauseBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
@@ -23,7 +24,7 @@ import {
   renameProductSet, deleteProductSet, compareSkus,
 } from './services/catalog.js';
 import { catalogIssues } from './services/catalog-issues.js';
-import { FIELDS, templateCsv, productsCsv, columnKey } from './services/products.js';
+import { FIELDS, templateCsv, productsCsv, productsCsvMeta, columnKey } from './services/products.js';
 import { planCsvFromInput, planCsvFromBatch } from './services/sheets.js';
 import { setStatus, setBudget, setBudgets } from './services/manage.js';
 import { mcpHandler } from './mcp/server.js';
@@ -920,9 +921,10 @@ r.on('POST', '/api/catalogs/:id/products/compare', async (req, res, p) => send(r
 // Leituras do link do feed: quando o TikTok (ou outro) buscou e o que respondemos
 r.on('GET', '/api/catalogs/:id/feed-reads', async (req, res, p) => {
   const cat = await getCatalog(p.id);
-  const reads = await all('SELECT id, at, status, products, ms, ua FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 ORDER BY id DESC LIMIT 30', [ws(), cat.catalog_id]);
+  const reads = await all('SELECT id, at, status, products, ms, ua, platform FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 ORDER BY id DESC LIMIT 30', [ws(), cat.catalog_id]);
   const sum = await one(`SELECT count(*) FILTER (WHERE at > now() - interval '7 days')::int AS n_7d, max(at) FILTER (WHERE status IN (200,304)) AS last_ok_at FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2`, [ws(), cat.catalog_id]);
-  send(res, 200, { reads: reads.map((x) => ({ ...x, tiktok: /tiktok|bytedance|bytespider/i.test(x.ua || '') })), n_7d: sum.n_7d, last_ok_at: sum.last_ok_at });
+  // o robô do TikTok que relê o feed se identifica como curl (visto em produção); leitura no link da Meta é da Meta
+  send(res, 200, { reads: reads.map((x) => ({ ...x, tiktok: x.platform !== 'meta' && /tiktok|bytedance|bytespider|^curl\//i.test(x.ua || '') })), n_7d: sum.n_7d, last_ok_at: sum.last_ok_at });
 });
 r.on('PUT', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await upsertProduct(p.id, p.sku, await readBody(req))));
 r.on('DELETE', '/api/catalogs/:id/products/:sku', async (req, res, p) => send(res, 200, await deleteProducts(p.id, { sku_ids: [p.sku] })));
@@ -934,6 +936,13 @@ r.on('GET', '/api/catalogs/:id/export.csv', async (req, res, p) => {
 r.on('POST', '/api/catalogs/:id/push', async (req, res, p) => send(res, 200, await pushCatalog(p.id, await readBody(req))));
 r.on('GET', '/api/catalogs/:id/pixels', async (req, res, p) => send(res, 200, await catalogPixels(p.id, { fresh: !!qs(req).get('fresh') })));
 r.on('POST', '/api/catalogs/:id/pixels', async (req, res, p) => send(res, 200, await bindPixel(p.id, await readBody(req))));
+// Meta: publicar o catálogo (feed), frequência, pixel e aprovação
+r.on('POST', '/api/catalogs/:id/meta', async (req, res, p) => send(res, 200, await publishToMeta(p.id, await readBody(req))));
+r.on('POST', '/api/catalogs/:id/meta/feed', async (req, res, p) => send(res, 200, await ensureMetaFeed(p.id)));
+r.on('PUT', '/api/catalogs/:id/meta/feed', async (req, res, p) => send(res, 200, await setMetaFeedSchedule(p.id, await readBody(req))));
+r.on('GET', '/api/catalogs/:id/meta/pixels', async (req, res, p) => send(res, 200, await metaCatalogPixels(p.id)));
+r.on('POST', '/api/catalogs/:id/meta/pixels', async (req, res, p) => send(res, 200, await bindMetaPixel(p.id, await readBody(req))));
+r.on('POST', '/api/catalogs/:id/meta/review', async (req, res, p) => send(res, 200, await syncMetaReview(p.id)));
 r.on('POST', '/api/catalogs/:id/store-feed/read', async (req, res, p) => send(res, 200, await readStoreFeed(p.id)));
 r.on('POST', '/api/catalogs/:id/review', async (req, res, p) => send(res, 200, await syncProductReview(p.id)));
 r.on('POST', '/api/catalogs/:id/feed', async (req, res, p) => send(res, 200, await ensureTikTokFeed(p.id)));
@@ -943,19 +952,21 @@ r.on('PATCH', '/api/catalogs/:id/sets/:set', async (req, res, p) => send(res, 20
 r.on('DELETE', '/api/catalogs/:id/sets/:set', async (req, res, p) => send(res, 200, await deleteProductSet(p.id, p.set)));
 // Link público do feed (o TikTok baixa daqui). Só produtos válidos.
 r.on('GET', '/feeds/:file', async (req, res, p) => {
-  const token = p.file.replace(/\.(csv|txt)$/i, '');
+  const raw = p.file.replace(/\.(csv|txt)$/i, '');
+  const isMeta = raw.endsWith('-meta'); // mesmo catálogo, no formato da Meta
+  const token = isMeta ? raw.slice(0, -5) : raw;
   const cat = token.length >= 16 ? await catalogByFeedToken(token) : null;
   if (!cat) throw new HttpError(404, 'feed não encontrado');
   const t0 = Date.now();
   // cada leitura fica registrada (aba Publicar do catálogo); guarda as 500 últimas por catálogo
-  const read = (status, products = null) => q(`INSERT INTO feed_reads(workspace_id, catalog_id, status, products, ms, ua, ip) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [cat.workspace_id, cat.catalog_id, status, products, Date.now() - t0, String(req.headers['user-agent'] || '').slice(0, 200), shortIp(clientIp(req))])
+  const read = (status, products = null) => q(`INSERT INTO feed_reads(workspace_id, catalog_id, status, products, ms, ua, ip, platform) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [cat.workspace_id, cat.catalog_id, status, products, Date.now() - t0, String(req.headers['user-agent'] || '').slice(0, 200), shortIp(clientIp(req)), isMeta ? 'meta' : null])
     .then(() => Math.random() < 0.05 && q(`DELETE FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 AND id < (SELECT min(id) FROM (SELECT id FROM feed_reads WHERE workspace_id=$1 AND catalog_id=$2 ORDER BY id DESC LIMIT 500) x)`, [cat.workspace_id, cat.catalog_id]))
     .catch(() => {});
   const access = accessOf(await one('SELECT * FROM workspaces WHERE id=$1', [cat.workspace_id]));
   if (!access.ok) { await read(402); throw new HttpError(402, 'feed pausado: a assinatura deste console não está ativa'); }
   const rows = await all('SELECT data FROM catalog_products WHERE catalog_id=$1 AND valid ORDER BY sku_id', [cat.catalog_id]);
-  const csv = productsCsv(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL');
+  const csv = (isMeta ? productsCsvMeta : productsCsv)(rows.map((x) => withCatalogDefaults(x.data, cat)), cat.currency || 'BRL');
   // no-cache: toda leitura chega ao servidor (CDN/TikTok revalidam) e fica no histórico; sem mudança responde 304 sem corpo
   const etag = `"${createHash('sha1').update(csv).digest('base64url').slice(0, 27)}"`;
   const hdr = { 'Cache-Control': 'no-cache', ETag: etag, 'X-Robots-Tag': 'noindex' };

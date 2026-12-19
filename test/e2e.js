@@ -573,6 +573,70 @@ try {
       await assert.rejects(http('POST', `/api/catalogs/${c2}/pixels`, { pixel_code: 'NAOEXISTE' }), /não está em nenhuma conta/);
       await http('DELETE', `/api/templates/${t2.id}`); await http('DELETE', `/api/catalogs/${c2}`);
     }
+    // Meta, etapa 2: o mesmo catálogo publicado na Meta por feed (formato da Meta), frequência, aprovação e pixel
+    {
+      const metaTick = async () => (await fetch(`http://localhost:${MOCK}/__metatick`, { method: 'POST' })).json();
+      const metaState = async () => (await fetch(`http://localhost:${MOCK}/__metastate`)).json();
+      const mconn = (await q('SELECT id FROM meta_connections WHERE NOT revoked ORDER BY id LIMIT 1')).rows[0].id;
+      const lm = await http('POST', '/api/catalogs', { name: 'Loja na Meta', currency: 'BRL' });
+      const prodM = (sku, title, price) => ({ sku_id: sku, title, description: `${title} para teste`, price, link: `https://loja.exemplo.com/${sku}`, image_link: `https://img.exemplo.com/${sku}.jpg`, brand: 'Marca', video_link: `https://loja.exemplo.com/videos/${sku}.mp4` });
+      await http('POST', `/api/catalogs/${lm.catalog_id}/products`, { products: [prodM('M1', 'Kit Meta', 59.9), prodM('M2', 'Kit PROIBIDO', 39.9)] });
+      let cm = await http('GET', `/api/catalogs/${lm.catalog_id}`);
+      const csvM = await (await fetch(cm.meta_feed_url)).text();
+      assert.ok(csvM.startsWith('id,title,description,availability,condition,price,link,image_link,brand,video[0].url') || /^id,title,description,availability,condition,price/.test(csvM), csvM.split('\n')[0]);
+      assert.ok(csvM.includes('video[0].url') && csvM.includes('59.90 BRL') && csvM.includes('https://loja.exemplo.com/videos/M1.mp4'), 'feed da Meta com preço e vídeo');
+      assert.equal((await q(`SELECT platform FROM feed_reads WHERE catalog_id=$1 ORDER BY id DESC LIMIT 1`, [lm.catalog_id])).rows[0].platform, 'meta');
+      await assert.rejects(http('POST', `/api/catalogs/${lm.catalog_id}/meta`, { connection_id: mconn, meta_catalog_id: 'cat_x' }), /não está entre os liberados/);
+      const pub = await http('POST', `/api/catalogs/${lm.catalog_id}/meta`, { connection_id: mconn });
+      assert.ok(pub.feed_id && pub.created, 'publicar cria o catálogo na Meta e o feed');
+      cm = await http('GET', `/api/catalogs/${lm.catalog_id}`);
+      let ms = await metaState();
+      const mf = ms.feeds.find((x) => x.catalog_id === cm.meta_catalog_id);
+      assert.deepEqual([mf.schedule.interval, mf.schedule.url], ['HOURLY', cm.meta_feed_url], 'a Meta relê o link do Kardume de hora em hora');
+      assert.ok(ms.cats.some((c) => c.id === cm.meta_catalog_id && c.name === 'Loja na Meta'));
+      let rv = await http('POST', `/api/catalogs/${lm.catalog_id}/meta/review`);
+      assert.equal(rv.not_read, 2, 'antes da leitura: esperando a Meta ler');
+      await metaTick();
+      rv = await http('POST', `/api/catalogs/${lm.catalog_id}/meta/review`);
+      assert.deepEqual([rv.processing, rv.rejected], [1, 1]);
+      assert.deepEqual(rv.problems.map((p) => [p.sku_id, p.reasons[0]]), [['M2', 'O produto não segue as Políticas de Comércio.']]);
+      await metaTick();
+      rv = await http('POST', `/api/catalogs/${lm.catalog_id}/meta/review`);
+      assert.deepEqual([rv.approved, rv.rejected, rv.not_read], [1, 1, 0]);
+      assert.ok((await q(`SELECT meta_first_seen_at, meta_synced_at FROM catalog_products WHERE catalog_id=$1 AND sku_id='M1'`, [lm.catalog_id])).rows[0].meta_synced_at, 'a Meta tem a versão atual');
+      // mudou o preço: fica desatualizado até a Meta olhar de novo
+      await http('PUT', `/api/catalogs/${lm.catalog_id}/products/M1`, { price: 49.9 });
+      assert.equal((await q(`SELECT meta_synced_at FROM catalog_products WHERE catalog_id=$1 AND sku_id='M1'`, [lm.catalog_id])).rows[0].meta_synced_at, null);
+      await metaTick();
+      rv = await http('POST', `/api/catalogs/${lm.catalog_id}/meta/review`);
+      assert.equal(rv.outdated, 1, 'preço novo: desatualizado na Meta');
+      // frequência: diário às 6h de Brasília (a Meta recebe no fuso do Pacífico), parado e de volta
+      const { brToPacific } = await import('../src/services/meta-catalog.js');
+      assert.equal(brToPacific(6, new Date('2026-12-19T12:00:00Z')), 1, '6h Brasília = 1h no Pacífico em dezembro');
+      assert.equal(brToPacific(6, new Date('2026-07-01T12:00:00Z')), 2, 'no horário de verão de lá, 2h');
+      cm = await http('PUT', `/api/catalogs/${lm.catalog_id}/meta/feed`, { every: 'DAILY', hour: 6 });
+      ms = await metaState();
+      assert.deepEqual([ms.feeds.find((x) => x.id === cm.meta_feed_id).schedule.interval, ms.feeds.find((x) => x.id === cm.meta_feed_id).schedule.hour], ['DAILY', brToPacific(6)]);
+      cm = await http('PUT', `/api/catalogs/${lm.catalog_id}/meta/feed`, { every: 'OFF' });
+      assert.equal(cm.meta_feed_id, null);
+      assert.ok(!(await metaState()).feeds.some((x) => x.catalog_id === cm.meta_catalog_id), 'parado: feed apagado na Meta');
+      assert.equal((await http('POST', `/api/catalogs/${lm.catalog_id}/meta/feed`)).off, true, 'parado não volta sozinho');
+      cm = await http('PUT', `/api/catalogs/${lm.catalog_id}/meta/feed`, { every: 'HOURLY' });
+      assert.ok(cm.meta_feed_id, 'ligar de novo cadastra outro feed');
+      // pixel ligado ao catálogo na Meta
+      let pxm = await http('GET', `/api/catalogs/${lm.catalog_id}/meta/pixels`);
+      assert.deepEqual([pxm.bound.length, pxm.options.map((x) => x.id).sort()], [0, ['px_900', 'px_901']]);
+      pxm = await http('POST', `/api/catalogs/${lm.catalog_id}/meta/pixels`, { pixel_id: 'px_900' });
+      assert.deepEqual(pxm.bound.map((x) => [x.id, x.name]), [['px_900', 'Pixel Loja (Meta)']]);
+      await assert.rejects(http('POST', `/api/catalogs/${lm.catalog_id}/meta/pixels`, { pixel_id: 'px_x' }), /não está entre os liberados/);
+      const { syncMetaCatalogs } = await import('../src/services/meta-catalog.js');
+      await q(`UPDATE catalogs SET meta_review_checked_at=NULL, meta_feed_checked_at=NULL WHERE catalog_id=$1`, [lm.catalog_id]);
+      const sm = await W(() => syncMetaCatalogs());
+      assert.ok(sm.feeds >= 1 && sm.reviewed.some((r) => r.catalog_id === lm.catalog_id), 'o worker acompanha feed e aprovação');
+      assert.ok((await http('GET', `/api/catalogs/${lm.catalog_id}`)).meta_feed_status?.interval === 'HOURLY');
+      await http('DELETE', `/api/catalogs/${lm.catalog_id}`);
+    }
+    ok('Meta: catálogo publicado por feed no formato da Meta (com vídeo), lido de hora em hora; aprovado, reprovado com motivo e desatualizado; diário no fuso do Pacífico, parado e de volta; pixel ligado ao catálogo');
     ok('pixel do catálogo: vinculado uma vez, o lote só oferece esse pixel; conta sem ele é avisada; catálogo sem pixel vincula na hora');
     ok('feed da loja: relê no intervalo, atualiza pelo SKU, quem sai fica fora de estoque e o que mudou vai sozinho ao TikTok');
     // Foto da identidade: sobe a foto em cada conta, cria a identidade com nome + foto e reaproveita no lote seguinte
