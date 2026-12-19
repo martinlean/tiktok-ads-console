@@ -260,6 +260,64 @@ ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_checked_at timestamptz
     sql: `ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_every text NOT NULL DEFAULT 'HOURLY';
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_hour int NOT NULL DEFAULT 3;`,
   },
+  {
+    // Meta (Facebook e Instagram): conexão por portfólio empresarial e os ativos que o cliente liberou
+    v: 16,
+    sql: `CREATE TABLE IF NOT EXISTS meta_connections (
+  id serial PRIMARY KEY,
+  workspace_id int NOT NULL,
+  business_id text,
+  business_name text NOT NULL DEFAULT '',
+  token_enc text NOT NULL,
+  token_kind text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked boolean NOT NULL DEFAULT false,
+  last_ok_at timestamptz,
+  last_error text
+);
+CREATE TABLE IF NOT EXISTS meta_accounts (
+  account_id text PRIMARY KEY,
+  workspace_id int NOT NULL,
+  connection_id int REFERENCES meta_connections(id),
+  business_id text,
+  name text NOT NULL DEFAULT '',
+  currency text,
+  timezone text,
+  status int,
+  disable_reason int,
+  has_payment boolean,
+  enabled boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS meta_pages (
+  page_id text NOT NULL,
+  workspace_id int NOT NULL,
+  connection_id int REFERENCES meta_connections(id),
+  name text NOT NULL DEFAULT '',
+  instagram_id text,
+  instagram_username text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, page_id)
+);
+CREATE TABLE IF NOT EXISTS meta_pixels (
+  pixel_id text NOT NULL,
+  workspace_id int NOT NULL,
+  connection_id int REFERENCES meta_connections(id),
+  name text NOT NULL DEFAULT '',
+  last_fired_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, pixel_id)
+);
+CREATE TABLE IF NOT EXISTS meta_catalogs (
+  catalog_id text NOT NULL,
+  workspace_id int NOT NULL,
+  connection_id int REFERENCES meta_connections(id),
+  name text NOT NULL DEFAULT '',
+  product_count int,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, catalog_id)
+);`,
+  },
 ];
 
 let done = null;

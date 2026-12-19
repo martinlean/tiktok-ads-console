@@ -20,6 +20,15 @@ export const config = {
     authUrl: env('TIKTOK_AUTH_URL', 'https://business-api.tiktok.com/portal/auth'),
     qps: Number(env('TIKTOK_QPS', '8')), // fique abaixo do aprovado (começa em 10)
   },
+  // Meta (Facebook e Instagram): app com Facebook Login for Business; config_id = configuração do login (usuário do sistema)
+  meta: {
+    appId: env('META_APP_ID'),
+    appSecret: env('META_APP_SECRET'),
+    loginConfigId: env('META_LOGIN_CONFIG_ID'),
+    version: env('META_GRAPH_VERSION', 'v25.0'),
+    apiBase: env('META_API_BASE', 'https://graph.facebook.com').replace(/\/$/, ''),
+    dialogBase: env('META_DIALOG_BASE', 'https://www.facebook.com').replace(/\/$/, ''),
+  },
   cdn: { url: env('CDN_URL', 'https://cdn-videos-eight.vercel.app').replace(/\/$/, ''), password: env('CDN_PASSWORD') },
   // e-mail transacional (recuperar senha). Sem chave, o painel diz para falar com o suporte.
   mail: { resendKey: env('RESEND_API_KEY'), from: env('MAIL_FROM') },
@@ -34,3 +43,4 @@ export const config = {
 };
 
 export const tiktokReady = () => !!(config.tiktok.appId && config.tiktok.appSecret);
+export const metaReady = () => !!(config.meta.appId && config.meta.appSecret && config.meta.loginConfigId);

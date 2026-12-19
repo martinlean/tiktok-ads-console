@@ -11,7 +11,7 @@ const env = {
   ...process.env, DATABASE_URL: DB, PORT: String(PORT), PUBLIC_URL: BASE, ADMIN_PASSWORD: 'teste-123', SESSION_SECRET: 'segredo-de-teste',
   TOKEN_KEY: Buffer.alloc(32, 7).toString('base64'), TIKTOK_APP_ID: 'app_teste', TIKTOK_APP_SECRET: 'secret_teste',
   TIKTOK_API_BASE: `http://localhost:${MOCK}/open_api/v1.3`, TIKTOK_AUTH_URL: `http://localhost:${MOCK}/portal/auth`, TIKTOK_QPS: '40',
-  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CATALOG_WAIT_MIN: '0', ALLOW_PRIVATE_URLS: '1', CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
+  MOCK_FLAKY: process.env.MOCK_FLAKY ?? '0.05', MOCK_DROP_CREATE_ONCE: '1', COMPANY_NAME: 'Empresa Teste Ltda', MCP_TOKEN: 'mcp-token-de-teste-0123456789abcdef', KINDS_OFFERED: 'all', CATALOG_WAIT_MIN: '0', ALLOW_PRIVATE_URLS: '1', META_APP_ID: 'meta_app_teste', META_APP_SECRET: 'meta_secret_teste', META_LOGIN_CONFIG_ID: 'cfg_teste', META_API_BASE: `http://localhost:${MOCK}/graph`, META_DIALOG_BASE: `http://localhost:${MOCK}/meta-dialog`, CONTACT_EMAIL: 'dev@exemplo.com', NO_PROXY: 'localhost,127.0.0.1', HUBPAY_API_BASE: `http://localhost:${MOCK}/hubpay/api/v1`, BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_lojateste_segredo123', MEDIA_SKIP_HEAD: '1',
   TELEGRAM_BOT_TOKEN: '123:tg-teste', TELEGRAM_API_BASE: `http://localhost:${MOCK}/telegram`, CDN_URL: `http://localhost:${MOCK}/cdn`, CDN_PASSWORD: 'cdn-teste',
   RESEND_API_KEY: 're_teste_123', MAIL_FROM: 'Kardume <nao-responda@exemplo.com>', RESEND_API_BASE: `http://localhost:${MOCK}/resend`,
 };
@@ -137,6 +137,49 @@ try {
   assert.equal((await http('GET', '/api/connections')).connections[0].label, 'Login principal');
   await assert.rejects(http('PATCH', `/api/connections/${connId}`, { label: ' ' }), /400/);
   ok('reconectar reaproveita a conexão; nome editável; limite do plano exposto');
+
+  step('Conexão com a Meta (Facebook Login for Business) pelo simulador');
+  {
+    const metaFlow = async () => {
+      const go = await http('GET', '/meta/connect', null, { redirect: 'manual', raw: true });
+      assert.equal(go.status, 302);
+      const dlg = new URL(go.headers.get('location'));
+      assert.equal(dlg.searchParams.get('config_id'), 'cfg_teste', 'login abre com a configuração do Kardume');
+      assert.equal(dlg.searchParams.get('redirect_uri'), `${BASE}/meta/callback`);
+      const backM = await fetch(dlg, { redirect: 'manual' });
+      return backM.headers.get('location');
+    };
+    const cbUrl = await metaFlow();
+    assert.equal((await http('GET', cbUrl.replace(/state=[^&]+/, 'state=forjado'), null, { redirect: 'manual', raw: true })).status, 400, 'state forjado recusado');
+    const doneM = await http('GET', await metaFlow(), null, { redirect: 'manual', raw: true });
+    assert.match(doneM.headers.get('location'), /#conexoes\?meta=\d+$/);
+    let mo = await http('GET', '/api/meta');
+    assert.equal(mo.ready, true); assert.equal(mo.simulator, true);
+    assert.deepEqual(mo.connections.map((c) => [c.business_id, c.business_name, c.token_kind]), [['B100', 'Portfólio Loja Teste', 'system_user']]);
+    assert.deepEqual(mo.accounts.map((a) => [a.account_id, a.status_label, a.usable]), [['act_1001', 'ativa', true], ['act_1002', 'sem forma de pagamento', false], ['act_1003', 'desativada pela Meta', false]]);
+    assert.deepEqual(mo.pages.map((p) => [p.name, p.instagram_username]), [['Loja Teste', 'lojateste'], ['Loja Teste Promo', null]]);
+    assert.deepEqual(mo.pixels.map((p) => p.pixel_id).sort(), ['px_900', 'px_901'], 'pixel compartilhado aparece uma vez');
+    assert.deepEqual(mo.catalogs.map((c) => [c.catalog_id, c.product_count]), [['cat_m1', 12]]);
+    assert.ok(!(await q('SELECT token_enc FROM meta_connections')).rows[0].token_enc.includes('meta_tok'), 'token da Meta criptografado');
+    // conectar o mesmo portfólio de novo troca o token da mesma conexão
+    await http('GET', await metaFlow(), null, { redirect: 'manual', raw: true });
+    assert.equal((await http('GET', '/api/meta')).connections.length, 1, 'mesmo portfólio não duplica');
+    // a pessoa fechou a janela da Meta
+    assert.match((await http('GET', '/meta/callback?error=access_denied&state=x', null, { redirect: 'manual', raw: true })).headers.get('location'), /#conexoes\?meta=cancelada/);
+    // o cliente tirou o app do portfólio: a próxima leitura marca a conexão como caída
+    const mid = mo.connections[0].id;
+    await fetch(`http://localhost:${MOCK}/__meta`, { method: 'POST', body: JSON.stringify({ token_gone: true }) });
+    await assert.rejects(http('POST', `/api/meta/connections/${mid}/sync`), /409.*conecte de novo/);
+    mo = await http('GET', '/api/meta');
+    assert.match(mo.connections[0].last_error, /conecte de novo/);
+    assert.ok((await q(`SELECT 1 FROM events_log WHERE code='meta.conexao_caiu'`)).rows.length, 'aviso de conexão caída registrado');
+    await fetch(`http://localhost:${MOCK}/__meta`, { method: 'POST', body: JSON.stringify({ token_gone: false }) });
+    await http('POST', `/api/meta/connections/${mid}/sync`);
+    assert.equal((await http('GET', '/api/meta')).connections[0].last_error, null, 'volta ao normal ao ler de novo');
+    await http('PATCH', '/api/meta/accounts/act_1003', { enabled: false });
+    assert.equal((await http('GET', '/api/meta')).accounts.find((a) => a.account_id === 'act_1003').enabled, false);
+  }
+  ok('Meta: login com a configuração do Kardume, state conferido, portfólio, 3 contas com situação em palavras, Páginas com Instagram, pixels sem repetir, catálogo; token criptografado; reconectar não duplica; acesso removido vira "conecte de novo"');
 
   startProc('worker.js', 'worker');
 

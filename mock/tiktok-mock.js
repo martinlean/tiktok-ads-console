@@ -2,6 +2,7 @@
 // Use: TIKTOK_API_BASE=http://localhost:4010/open_api/v1.3 e TIKTOK_AUTH_URL=http://localhost:4010/portal/auth
 // Opções: MOCK_FLAKY=0.1 (10% de erro 40100), MOCK_DROP_CREATE_ONCE=1 (a 1ª campanha é criada mas a resposta cai).
 import http from 'node:http';
+import { createHmac } from 'node:crypto';
 import { parseCsv } from '../src/services/products.js';
 
 const port = Number(process.env.MOCK_PORT || 4010);
@@ -424,6 +425,7 @@ async function hubpay(req, res, u) {
 }
 
 let STORE_FEED = {};
+const META = {};
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${port}`);
   // Página de autorização simulada: aprova na hora e volta ao redirect_uri
@@ -479,6 +481,46 @@ const server = http.createServer(async (req, res) => {
       out.push({ feed_id: f.feed_id, catalog_id: f.catalog_id, products: prods.length });
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out));
+  }
+  // ---------- Meta simulada (Graph API e janela do login) ----------
+  if (u.pathname === '/__meta' && req.method === 'POST') {
+    let raw = ''; for await (const ch of req) raw += ch;
+    Object.assign(META, JSON.parse(raw || '{}')); res.writeHead(200); return res.end('ok');
+  }
+  const md = u.pathname.match(/^\/meta-dialog\/v[\d.]+\/dialog\/oauth$/);
+  if (md) { // a pessoa entra, escolhe o portfólio e os ativos: volta com o código
+    if (u.searchParams.get('client_id') !== 'meta_app_teste' || u.searchParams.get('config_id') !== 'cfg_teste') { res.writeHead(400); return res.end('app ou configuração errados'); }
+    const back = new URL(u.searchParams.get('redirect_uri'));
+    back.searchParams.set('code', 'meta_code'); back.searchParams.set('state', u.searchParams.get('state'));
+    res.writeHead(302, { Location: back.toString() }); return res.end();
+  }
+  const mg = u.pathname.match(/^\/graph\/v[\d.]+\/(.+)$/);
+  if (mg) {
+    const out = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const path = mg[1];
+    if (path === 'oauth/access_token') {
+      if (u.searchParams.get('client_secret') !== 'meta_secret_teste' || u.searchParams.get('code') !== 'meta_code') return out(400, { error: { code: 100, message: 'Invalid verification code format.' } });
+      return out(200, { access_token: 'meta_tok_1', token_type: 'bearer' });
+    }
+    const tok = u.searchParams.get('access_token');
+    const proof = createHmac('sha256', 'meta_secret_teste').update(tok || '').digest('hex');
+    if (META.token_gone || tok !== 'meta_tok_1') return out(400, { error: { code: 190, message: 'Error validating access token: The session has been invalidated.' } });
+    if (u.searchParams.get('appsecret_proof') !== proof) return out(400, { error: { code: 100, message: 'Invalid appsecret_proof provided in the API argument' } });
+    const data = (list) => out(200, { data: list, paging: { cursors: { before: 'a', after: 'b' } } });
+    if (path === 'me') return out(200, { id: 'su_1', name: 'Kardume', client_business_id: 'B100' });
+    if (path === 'B100') return out(200, { id: 'B100', name: 'Portfólio Loja Teste' });
+    if (path === 'me/adaccounts') return data([
+      { id: 'act_1001', name: 'Conta Meta 01', account_status: 1, currency: 'BRL', timezone_name: 'America/Sao_Paulo', business: { id: 'B100' }, funding_source_details: { id: 'f1', type: 1 } },
+      { id: 'act_1002', name: 'Conta Meta 02', account_status: 1, currency: 'BRL', timezone_name: 'America/Sao_Paulo', business: { id: 'B100' }, funding_source_details: null },
+      { id: 'act_1003', name: 'Conta Meta 03', account_status: 2, disable_reason: 1, currency: 'BRL', timezone_name: 'America/Sao_Paulo', business: { id: 'B100' }, funding_source_details: { id: 'f3', type: 1 } },
+    ]);
+    if (path === 'me/accounts') return data([{ id: 'pg_1', name: 'Loja Teste', instagram_business_account: { id: 'ig_1', username: 'lojateste' } }, { id: 'pg_2', name: 'Loja Teste Promo' }]);
+    if (path === 'act_1001/adspixels') return data([{ id: 'px_900', name: 'Pixel Loja (Meta)', last_fired_time: '2026-12-18T20:00:00+0000' }, { id: 'px_901', name: 'Pixel Antigo' }]);
+    if (path === 'act_1002/adspixels') return data([{ id: 'px_900', name: 'Pixel Loja (Meta)', last_fired_time: '2026-12-18T20:00:00+0000' }]);
+    if (/^act_\d+\/adspixels$/.test(path)) return data([]);
+    if (path === 'B100/owned_product_catalogs') return data([{ id: 'cat_m1', name: 'Catálogo Meta Loja', product_count: 12 }]);
+    if (path === 'B100/client_product_catalogs') return data([]);
+    return out(400, { error: { code: 803, message: `(simulador) caminho desconhecido: ${path}` } });
   }
   if (u.pathname === '/__mails') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(MAILS)); }
   // HubPay simulada (API v1 de cobranças)

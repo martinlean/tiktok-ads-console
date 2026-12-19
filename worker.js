@@ -8,6 +8,7 @@ import { claimItem, processItem, syncReview } from './src/services/bulk.js';
 import { syncSpend, syncAdgroups, syncAds, backfillAds } from './src/services/spend.js';
 import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
+import { syncAllMeta } from './src/services/meta.js';
 import { checkAlerts } from './src/services/alerts.js';
 import { checkLifecycle, checkActivity, catalogoAnalisado } from './src/services/emails.js';
 import { autoReview, syncStoreFeeds, syncTikTokFeeds } from './src/services/catalog.js';
@@ -60,6 +61,7 @@ if (!tiktokReady()) console.log('Aviso: TIKTOK_APP_ID/SECRET ausentes (ok com o 
 await ensureMigrated();
 const timers = [
   every(10 * 60e3, 'conexoes', perWorkspace('conexoes', () => syncAll())),
+  every(10 * 60e3, 'conexoes-meta', perWorkspace('conexoes-meta', () => syncAllMeta())),
   every(60e3, 'gasto', perWorkspace('gasto', () => syncSpend())),
   every(5 * 60e3, 'conjuntos', perWorkspace('conjuntos', () => syncAdgroups())),
   // gasto e status por anúncio: a cada 5 min; na virada da hora relê ontem também (fecha o dia)

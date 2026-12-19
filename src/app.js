@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { config, tiktokReady } from './config.js';
+import { config, tiktokReady, metaReady } from './config.js';
 import { q, one, all, getSetting, setSetting, logEvent } from './db.js';
 import { withWs, ws } from './tenant.js';
 import { ensureMigrated } from './migrate.js';
@@ -13,6 +13,7 @@ import { Router, HttpError, send, redirect, readBody, parseCookies, setCookie, s
 import { companyPage, homePage, privacyPage, termsPage, extensionPrivacyPage } from './pages.js';
 import { landingPage } from './lp.js';
 import { authUrl, exchangeCode, syncConnection } from './services/connections.js';
+import { metaAuthUrl, metaExchangeCode, syncMeta, metaOverview, metaRevoke } from './services/meta.js';
 import { dayIn } from './util.js';
 import { importFromCdn, addVideoUrl, listVideos, fillVideoMeta } from './services/creatives.js';
 import { planBatch, createBatch, activateBatch, pauseBatch, retryErrors, cancelBatch, errorKind, retryItem, retryVideo, etaOf, checkAccounts } from './services/bulk.js';
@@ -452,6 +453,34 @@ r.on('GET', '/tiktok/business/callback', async (req, res) => {
     send(res, 500, callbackPage(`Não foi possível concluir: ${e.message}`));
   }
 }, { public: true });
+/* ---------------- Conexão com a Meta (Facebook Login for Business) ---------------- */
+r.on('GET', '/meta/connect', (req, res) => {
+  if (!metaReady()) throw new HttpError(400, 'O app da Meta ainda não foi configurado (META_APP_ID, META_APP_SECRET e META_LOGIN_CONFIG_ID).');
+  const state = randomId();
+  setCookie(res, 'mt_state', state, { maxAge: 600, secure: secure() });
+  redirect(res, metaAuthUrl(state));
+});
+r.on('GET', '/meta/callback', async (req, res) => {
+  const url = new URL(req.url, config.publicUrl);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const expected = parseCookies(req).mt_state;
+  setCookie(res, 'mt_state', '', { maxAge: 0, secure: secure() });
+  const page = (msg) => callbackPage(msg).replace('<h1>TikTok</h1>', '<h1>Meta</h1>');
+  // a pessoa fechou ou recusou na janela da Meta
+  if (url.searchParams.get('error')) return redirect(res, '/app#conexoes?meta=cancelada');
+  if (!code) return send(res, 200, page('Esta é a rota de retorno da conexão com a Meta. Volte ao painel e clique em "Conectar Meta".'));
+  const ctx = await loadCtx(req);
+  if (!ctx) return send(res, 401, page('Entre no painel antes de conectar.'));
+  if (!state || !expected || !safeEqual(state, expected)) return send(res, 400, page('A conexão expirou ou não confere (state). Tente de novo pelo painel.'));
+  try {
+    const id = await withWs(ctx.workspace.id, () => metaExchangeCode(code));
+    redirect(res, `/app#conexoes?meta=${id}`);
+  } catch (e) {
+    await withWs(ctx.workspace.id, () => logEvent('error', 'conexoes', `Meta, retorno da conexão: ${e.message}`, 'meta.callback_erro', { meta_code: e.code ?? null }));
+    send(res, 500, page(`Não foi possível concluir: ${e.message}`));
+  }
+}, { public: true });
 const callbackPage = (msg) => `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app/site.css"><main class="doc"><h1>TikTok</h1><p>${msg.replace(/</g, '&lt;')}</p><p><a class="btn" href="/app#conexoes">Ir ao painel</a></p></main>`;
 
 /* ---------------- Situação geral ---------------- */
@@ -460,7 +489,7 @@ r.on('GET', '/api/status', async (req, res) => {
     (SELECT count(*) FROM videos WHERE workspace_id=$1)::int AS videos, (SELECT count(*) FROM templates WHERE workspace_id=$1)::int AS templates,
     (SELECT count(*) FROM batch_items i JOIN batches b ON b.id=i.batch_id WHERE b.workspace_id=$1 AND i.state IN ('pending','working'))::int AS queue`, [ws()]);
   send(res, 200, {
-    tiktok: tiktokReady(), simulator: !config.tiktok.apiBase.includes('business-api.tiktok.com'), apiBase: config.tiktok.apiBase,
+    tiktok: tiktokReady(), meta: metaReady(), simulator: !config.tiktok.apiBase.includes('business-api.tiktok.com'), apiBase: config.tiktok.apiBase,
     cdn: !!config.cdn.password && ws() === 1, telegram: !!config.telegram.token, publicUrl: config.publicUrl, qps: config.tiktok.qps,
     callback: `${config.publicUrl}/tiktok/business/callback`, today: dayIn('America/Sao_Paulo'), kinds: KINDS, kindsOffered: offeredKinds(config.kindsOffered), defaultUtm: DEFAULT_UTM, ...counts,
   });
@@ -672,6 +701,15 @@ r.on('GET', '/api/connections', async (req, res) => {
     notices: await all(`SELECT at, message FROM events_log WHERE workspace_id=$1 AND source='conexoes' AND level='warn' AND at > now() - interval '1 day'
       AND (message LIKE '%entraram desligadas%' OR message LIKE '%ligadas a outro cliente%') ORDER BY id DESC LIMIT 3`, [ws()]),
   });
+});
+r.on('GET', '/api/meta', async (req, res) => send(res, 200, await metaOverview()));
+r.on('POST', '/api/meta/connections/:id/sync', async (req, res, p) => send(res, 200, { ok: true, ...(await syncMeta(Number(p.id), { force: true })) }));
+r.on('POST', '/api/meta/connections/:id/revoke', async (req, res, p) => send(res, 200, await metaRevoke(Number(p.id))));
+r.on('PATCH', '/api/meta/accounts/:id', async (req, res, p) => {
+  const b = await readBody(req);
+  const r2 = await q('UPDATE meta_accounts SET enabled=$3 WHERE workspace_id=$1 AND account_id=$2', [ws(), p.id, !!b.enabled]);
+  if (!r2.rowCount) throw new HttpError(404, 'conta não encontrada');
+  send(res, 200, { ok: true });
 });
 r.on('PATCH', '/api/connections/:id', async (req, res, p) => {
   const label = String((await readBody(req)).label || '').trim().slice(0, 80);

@@ -30,7 +30,14 @@ function cxError(msg) {
 }
 const cxNum = (a) => { const m = String(a.name || '').match(/(\d{1,3})\s*$/) || String(a.name || '').match(/^(\d{1,3})\b/); return m ? m[1].padStart(2, '0') : (a.name || '?').trim().slice(0, 2).toUpperCase(); };
 
+// Plataforma escolhida na tela de Conexões (lembrada neste navegador)
+const cxPlat = () => { try { return localStorage.getItem('kd-cx-plat') === 'meta' ? 'meta' : 'tiktok'; } catch { return 'tiktok'; } };
+const cxTabs = (p) => `<div class="cx-plat">${seg('cxPlat', [['tiktok', 'TikTok'], ['meta', 'Meta · Facebook e Instagram']], p)}</div>`;
+const cxBindTabs = () => $('#cxPlat')?.addEventListener('change', () => { try { localStorage.setItem('kd-cx-plat', segValue($('#cxPlat'))); } catch { /* sem armazenamento */ } route(); });
+
 ROUTES.conexoes = async (arg) => {
+  if (/^meta=/.test(arg || '')) { try { localStorage.setItem('kd-cx-plat', 'meta'); } catch { /* sem armazenamento */ } }
+  if (cxPlat() === 'meta') return cxMeta(arg);
   const d = await api('GET', '/api/connections');
   const st = ROUTES.conexoes.st ||= { q: '', f: 'all', open: {}, more: {} };
   const live = d.connections.filter((c) => !c.revoked);
@@ -125,6 +132,7 @@ ROUTES.conexoes = async (arg) => {
   view().innerHTML = `<div class="head"><div class="eyebrow">${ic('conexoes')}Conta</div><h1>Conexões</h1>
     <div class="push row"><button class="btn" id="cxManual">${ic('plus')}Cadastrar conta à mão</button>${tip('Serve para montar a planilha de campanhas antes de conectar pela API.')}
       <a class="btn primary" href="/tiktok/connect" id="connect">${ic('link')}Conectar TikTok</a></div></div>
+  ${cxTabs('tiktok')}
   ${appMissing ? `<section class="card cx-setup"><div><h2>${ic('ajustes')}Faltou configurar o app do TikTok</h2>
       <ul class="cx-check"><li class="ok">${ic('check')}<span>App aprovado no TikTok for Business</span></li><li class="no">${ic('x')}<span>App ID e Secret no servidor${tip('Quem administra o Kardume coloca o App ID e o Secret nas variáveis do servidor.')}</span>${pill('err', 'falta')}</li>
         <li><i>3</i><span>Rota de retorno cadastrada no app</span></li></ul></div>
@@ -144,6 +152,7 @@ ROUTES.conexoes = async (arg) => {
     : emptyState('users', 'Nenhuma conta ainda', 'As contas de anúncio aparecem aqui depois da primeira conexão com o TikTok.')}</section>`;
 
   /* ---- ações ---- */
+  cxBindTabs();
   if (/^nova=/.test(arg || '')) toast('Login conectado: contas lidas do TikTok');
   if (/^reconectada=/.test(arg || '')) toast('Login reconectado');
   if (arg) history.replaceState(null, '', '#conexoes');
@@ -230,3 +239,105 @@ ROUTES.conexoes = async (arg) => {
     });
   });
 };
+
+
+/* ---------------- Meta (Facebook e Instagram) ---------------- */
+// Situação em palavras vem do servidor (status_label); usable = ativa e com forma de pagamento
+const cxMetaState = (a) => (a.usable ? ['ok', 'ativa'] : /pagamento|carência|acerto|análise/.test(a.status_label) ? ['warn', a.status_label] : ['err', a.status_label]);
+function cxMetaError(msg) {
+  const m = String(msg || '');
+  if (/conecte de novo|removido|expirou/i.test(m)) return { title: 'A Meta não aceita mais este acesso', text: 'O app foi removido do portfólio ou o acesso venceu. Conecte de novo.', fix: 'reconnect' };
+  if (/Páginas|Catálogos/.test(m)) return { title: 'Parte dos ativos não veio', text: m, fix: 'retry', soft: true };
+  return { title: 'Não conseguimos falar com a Meta agora', text: 'Tentamos de novo na próxima leitura.', fix: 'retry' };
+}
+
+async function cxMeta(arg) {
+  const d = await api('GET', '/api/meta');
+  const st = cxMeta.st ||= { q: '', f: 'all' };
+  const setup = !d.ready && !d.simulator;
+  const live = d.connections;
+  const usable = d.accounts.filter((a) => a.usable && a.enabled).length;
+  const bad = d.accounts.filter((a) => !a.usable);
+  const ago2 = (t) => (t ? ago(t) : 'nunca');
+
+  const portfolio = (c) => {
+    const e = c.last_error ? cxMetaError(c.last_error) : null;
+    const n = (list) => list.filter((x) => x.connection_id === c.id).length;
+    return `<article class="cx-login${e && !e.soft ? ' bad' : ''}">
+      <header><span class="cx-li">${ic(e && !e.soft ? 'alert' : 'users')}</span><div class="cx-lt"><b>${esc(c.business_name || 'Portfólio')}</b><span class="mono">portfólio ${esc(c.business_id || '—')} · conectado ${when(c.created_at)}</span></div></header>
+      ${e ? `<div class="cx-err${e.soft ? ' soft' : ''}"><b>${esc(e.title)}</b><span>${esc(e.text)}</span></div>`
+        : `<div class="cx-sync"><span class="cx-dot"></span>Sincronizado ${ago2(c.last_ok_at)}<span class="faint">/ relido a cada 10 min${tip('Contas, Páginas, pixels e catálogos são relidos da Meta a cada 10 minutos. "Atualizar agora" lê na hora.')}</span></div>`}
+      <div class="cx-mkv"><span><b>${n(d.accounts)}</b>contas</span><span><b>${n(d.pages)}</b>Páginas</span><span><b>${n(d.pixels)}</b>pixels</span><span><b>${n(d.catalogs)}</b>catálogos</span></div>
+      <footer class="cx-mfoot">${e && e.fix === 'reconnect' ? `<a class="btn sm primary" href="/meta/connect">${ic('refresh')}Conectar de novo</a>` : `<button class="btn sm" data-msync="${c.id}">${ic('refresh')}Atualizar</button>`}
+        <a class="btn sm ghost" href="/meta/connect">${ic('plus')}Adicionar ativos</a>
+        <button class="btn sm ghost icon" data-mrevoke="${c.id}" aria-label="Remover portfólio" title="Remover portfólio">${ic('unlink')}</button></footer></article>`;
+  };
+  const row = (a) => {
+    const [k, l] = cxMetaState(a);
+    return `<tr class="cx-row${a.enabled ? '' : ' off'}" data-name="${esc(`${a.name} ${a.account_id}`.toLowerCase())}" data-on="${a.enabled ? 1 : 0}" data-bad="${a.usable ? 0 : 1}">
+      <td class="cx-use">${toggle(`macc-${a.account_id}`, a.enabled).replace('<input', `<input data-macc="${esc(a.account_id)}" aria-label="Usar ${esc(a.name)}"`)}</td>
+      <td><div class="cx-acc"><span class="cx-av m">${esc(cxNum(a))}</span><div><b>${esc(a.name)}</b><span class="mono">${esc(a.account_id)}<button class="cx-copy" data-copy="${esc(a.account_id)}" aria-label="Copiar ID">${ic('copy')}</button></span></div></div></td>
+      <td>${pill(k, esc(l))}</td><td class="mono">${esc(a.currency || '—')}</td><td class="small">${esc(cxTz(a.timezone))}</td></tr>`;
+  };
+  const list = (title, hint, items, render, empty) => `<section class="card cx-mlist"><div class="cx-ah"><h2>${title}${tip(hint)}</h2><span class="small muted">${items.length}</span></div>
+    ${items.length ? `<ul>${items.map(render).join('')}</ul>` : `<p class="small faint">${empty}</p>`}</section>`;
+
+  view().innerHTML = `<div class="head"><div class="eyebrow">${ic('conexoes')}Conta</div><h1>Conexões</h1>
+    <div class="push row">${live.length ? '' : `<a class="btn primary" href="/meta/connect" id="mconnect">${ic('link')}Conectar Meta</a>`}</div></div>
+  ${cxTabs('meta')}
+  ${setup ? `<section class="card cx-setup"><div><h2>${ic('ajustes')}O app da Meta ainda não foi configurado</h2>
+      <ul class="cx-check"><li><i>1</i><span>App "Kardume" criado no Meta for Developers, com Facebook Login for Business</span></li>
+        <li><i>2</i><span>Empresa verificada na Meta (CNPJ)</span></li>
+        <li class="no">${ic('x')}<span>App ID, App Secret e o ID da configuração do login no servidor${tip('Quem administra o Kardume coloca META_APP_ID, META_APP_SECRET e META_LOGIN_CONFIG_ID nas variáveis do servidor.')}</span>${pill('err', 'falta')}</li></ul></div>
+    <div class="cx-setup-r">${field('Rota de retorno', `<div class="cx-url"><span class="mono">${esc(d.callback)}</span><button class="btn sm" data-copy="${esc(d.callback)}">${ic('copy')}Copiar</button></div>`, 'Cadastre este endereço no app da Meta, em Facebook Login for Business → URIs de redirecionamento válidos.')}
+      <button class="btn primary" id="mRecheck">${ic('refresh')}Conferir de novo</button></div></section>`
+  : !live.length ? `<section class="card cx-first"><div><h2>Conecte o portfólio da Meta</h2><ol class="cx-steps"><li><i>1</i>Clique em Conectar Meta e entre com o Facebook de quem administra o portfólio</li><li><i>2</i>Escolha o portfólio e marque <b>contas, Páginas, pixels e catálogos</b>${tip('O Kardume só vê o que for marcado. Dá para adicionar mais depois, sem desconectar.')}</li><li><i>3</i>Volte aqui: tudo aparece sozinho</li></ol>
+      <a class="btn primary" href="/meta/connect">${ic('link')}Conectar Meta</a></div><div class="cx-ill" aria-hidden="true">${['Contas de anúncios', 'Páginas e Instagram', 'Pixels', 'Catálogos'].map((n) => `<span>${ic('check')}${n}</span>`).join('')}</div></section>` : ''}
+  ${live.length ? `<section class="card cx-plan m"><div class="cx-sum">
+      <div><span>Portfólios</span><b>${live.length}</b></div><div><span>Contas</span><b>${d.accounts.length}</b></div>
+      <div><span>Prontas para lote</span><b class="${usable ? 'ok-t' : ''}">${usable}</b></div>
+      <div><span>Pedem atenção</span><b class="${bad.length ? 'err-t' : ''}">${bad.length}</b>${bad.length ? `<small>sem pagamento ou desativadas</small>` : ''}</div></div></section>
+    <h2 class="cx-h2">Portfólios da Meta</h2><div class="cx-logins">${live.map(portfolio).join('')}
+      <a class="cx-login add" href="/meta/connect"><span class="cx-plus">${ic('plus')}</span><b>Conectar outro portfólio</b><span class="small faint">Os portfólios atuais continuam.</span></a></div>
+    <section class="card cx-accs"><div class="cx-ah"><h2>Contas de anúncios da Meta</h2>
+      <div class="search">${ic('search')}<input id="maccQ" placeholder="Buscar conta ou ID" value="${esc(st.q)}"></div>
+      ${seg('mF', [['all', `Todas <small>${d.accounts.length}</small>`], ['bad', `Com problema <small>${bad.length}</small>`]], st.f)}</div>
+      ${d.accounts.length ? `<div class="tbl"><table class="cx-t"><thead><tr><th>Em uso</th><th>Conta</th><th>Situação</th><th>Moeda</th><th>Fuso</th></tr></thead><tbody>${d.accounts.map(row).join('')}</tbody></table></div>
+        <p class="small faint cx-mnote">Conta sem forma de pagamento ou desativada fica fora dos lotes até ser resolvida no Gerenciador de Anúncios.</p>`
+      : emptyState('users', 'Nenhuma conta de anúncios', 'Nenhuma conta foi marcada na janela da Meta. Use "Adicionar ativos".')}</section>
+    <div class="cx-mgrid">
+      ${list('Páginas e Instagram', 'O anúncio sai em nome de uma Página do portfólio. Com Instagram ligado à Página, sai também no Instagram com esse perfil.', d.pages,
+        (p) => `<li><span class="cx-av m">${ic('users')}</span><div><b>${esc(p.name)}</b><span class="small ${p.instagram_username ? 'muted' : 'faint'}">${p.instagram_username ? `@${esc(p.instagram_username)}` : 'sem Instagram ligado'}</span></div></li>`, 'Nenhuma Página marcada.')}
+      ${list('Pixels', 'O pixel mede as compras. Depois ele é ligado ao catálogo, como no TikTok.', d.pixels,
+        (p) => `<li><span class="cx-av m">${ic('activity')}</span><div><b>${esc(p.name)}</b><span class="small muted">${p.last_fired_at ? `último evento ${ago(p.last_fired_at)}` : 'sem evento recebido'}</span></div></li>`, 'Nenhum pixel nas contas marcadas.')}
+      ${list('Catálogos na Meta', 'Catálogos que já existem no portfólio. Os catálogos do Kardume vão para a Meta pelo feed (próxima etapa).', d.catalogs,
+        (c) => `<li><span class="cx-av m">${ic('catalogos')}</span><div><b>${esc(c.name)}</b><span class="small muted">${c.product_count != null ? `${num(c.product_count)} produtos` : ''}</span></div></li>`, 'Nenhum catálogo marcado.')}
+    </div>` : ''}`;
+
+  cxBindTabs();
+  if (/^meta=\d+/.test(arg || '')) toast('Meta conectada: contas, Páginas, pixels e catálogos lidos');
+  if (/^meta=cancelada/.test(arg || '')) toast('Conexão com a Meta não concluída: a janela foi fechada antes do fim', 6000);
+  if (arg) history.replaceState(null, '', '#conexoes');
+  $$('[data-copy]').forEach((el) => (el.onclick = (e) => { e.stopPropagation(); copy(el.dataset.copy); }));
+  if (setup) $$('a[href="/meta/connect"]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); toast('Erro: o app da Meta ainda não está configurado'); }));
+  $('#mRecheck') && ($('#mRecheck').onclick = (e) => run(e.target, async () => { const x = await api('GET', '/api/meta'); toast(x.ready ? 'App da Meta configurado' : 'Erro: ainda faltam as chaves do app da Meta no servidor'); route(); }));
+  $$('[data-msync]').forEach((b) => (b.onclick = () => run(b, async () => { await api('POST', `/api/meta/connections/${b.dataset.msync}/sync`); toast('Meta atualizada'); route(); })));
+  $$('[data-mrevoke]').forEach((b) => (b.onclick = async () => {
+    const c = live.find((x) => x.id === Number(b.dataset.mrevoke));
+    if (!(await confirmBox(`Remover o portfólio "${esc(c.business_name || c.id)}"?`, 'O acesso é apagado do Kardume e as contas deste portfólio deixam de receber lotes; nada muda na Meta. Para tirar o Kardume do portfólio também, remova o app em Configurações do negócio → Integrações.', 'Remover', true))) return;
+    run(b, async () => { await api('POST', `/api/meta/connections/${c.id}/revoke`); toast('Portfólio removido'); route(); });
+  }));
+  const apply = () => {
+    const q = st.q.toLowerCase();
+    $$('.cx-accs .cx-row').forEach((r) => r.classList.toggle('cx-hide', !((st.f === 'all' || r.dataset.bad === '1') && (!q || r.dataset.name.includes(q)))));
+  };
+  $('#maccQ') && ($('#maccQ').oninput = (e) => { st.q = e.target.value.trim(); apply(); });
+  $('#mF')?.addEventListener('change', () => { st.f = segValue($('#mF')); apply(); });
+  apply();
+  $$('[data-macc]').forEach((c) => (c.onchange = () => {
+    const on = c.checked;
+    api('PATCH', `/api/meta/accounts/${encodeURIComponent(c.dataset.macc)}`, { enabled: on })
+      .then(() => { const r = c.closest('tr'); r.classList.toggle('off', !on); r.dataset.on = on ? '1' : '0'; toast(on ? 'Conta em uso' : 'Conta fora de uso'); })
+      .catch((err) => { c.checked = !on; toast(`Erro: ${err.message}`, 6000); });
+  }));
+}
