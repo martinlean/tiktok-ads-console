@@ -10,7 +10,7 @@ import { runRules } from './src/services/rules.js';
 import { syncAll } from './src/services/connections.js';
 import { checkAlerts } from './src/services/alerts.js';
 import { checkLifecycle, checkActivity, catalogoAnalisado } from './src/services/emails.js';
-import { autoReview, syncStoreFeeds } from './src/services/catalog.js';
+import { autoReview, syncStoreFeeds, syncTikTokFeeds } from './src/services/catalog.js';
 import { notify as telegram } from './src/services/telegram.js';
 import { ws } from './src/tenant.js';
 import { sleep } from './src/util.js';
@@ -86,6 +86,8 @@ const timers = [
     for (const c of r.filter((x) => x.newly_failed)) await telegram(`Catálogo "${c.name}": não conseguimos ler o feed da loja (${c.error}). Os produtos ficam como estavam até a próxima leitura dar certo.`);
     return r.length;
   })),
+  // feed no TikTok: cadastra o que faltou e acompanha a situação (o TikTok relê o link de hora em hora)
+  every(10 * 60e3, 'feed-tiktok', perWorkspace('feed-tiktok', () => syncTikTokFeeds())),
   every(5 * 60e3, 'alertas', perWorkspace('alertas', () => checkAlerts())),
   every(30 * 60e3, 'emails', () => checkLifecycle()), // avisos de teste/plano acabando (uma vez por ciclo)
   every(10 * 60e3, 'avisos', () => checkActivity()), // lote pronto, regra agiu, conexão caiu, resumo semanal

@@ -41,6 +41,8 @@ async function http(method, path, body, { redirect = 'follow', raw = false } = {
   return data;
 }
 const mock = async () => (await fetch(`http://localhost:${MOCK}/__state`)).json();
+// O TikTok (simulado) lê agora os feeds cadastrados nos catálogos
+const feedTick = async () => (await fetch(`http://localhost:${MOCK}/__feedtick`, { method: 'POST' })).json();
 const step = (s) => console.log(`\n▶ ${s}`);
 const ok = (s) => console.log(`  ✓ ${s}`);
 
@@ -174,12 +176,23 @@ try {
   const { catalog_id } = await http('POST', '/api/catalogs', { bc_id: bc, name: 'Loja Teste BR', region: 'BR', currency: 'BRL' });
   const csv = 'sku_id;title;description;price;sale_price;image_url;landing_page_url;brand\nK1;Kit 1;Kit um;"199,90";149,90;https://img.exemplo.com/k1.jpg;https://loja.exemplo.com/k1;Marca\nK2;Kit 2;Kit dois;299,90;;https://img.exemplo.com/k2.jpg;https://loja.exemplo.com/k2;Marca\nK3;Kit 3;Kit três;99,90;;https://img.exemplo.com/k3.jpg;https://loja.exemplo.com/k3;Marca';
   const up = await http('POST', `/api/catalogs/${catalog_id}/products`, { csv, send: true });
-  assert.equal(up.valid, 3); assert.equal(up.push.sent, 3);
+  assert.equal(up.valid, 3); assert.equal(up.push.sent, 0, 'nada é enviado pela API');
+  // Por feed: no 1º produto válido o Kardume cadastra no TikTok o link de feed do catálogo, relido de hora em hora
+  const cFeed = await http('GET', `/api/catalogs/${catalog_id}`);
+  assert.ok(cFeed.feed_mode && cFeed.tiktok_feed_id, 'feed cadastrado no TikTok');
+  let m0 = await mock();
+  const tkFeed = m0.feeds.find((x) => x.catalog_id === catalog_id);
+  assert.deepEqual([tkFeed.update_mode, tkFeed.schedule_param.interval_type, tkFeed.schedule_param.interval_count, tkFeed.schedule_param.source.uri], ['OVERWRITE', 'HOURLY', 1, cFeed.feed_url]);
+  assert.equal(m0.feeds.filter((x) => x.catalog_id === catalog_id).length, 1);
+  assert.ok(!m0.products.some((x) => x.catalog_id === catalog_id), 'antes de o TikTok ler o feed, nada lá');
+  assert.ok((await http('GET', `/api/catalogs/${catalog_id}/products`)).items.every((p) => !p.sent_at));
+  await feedTick();
+  await http('POST', `/api/catalogs/${catalog_id}/review`);
   const prods = (await http('GET', `/api/catalogs/${catalog_id}/products`)).items;
   assert.equal(prods.find((p) => p.sku_id === 'K1').data.price, 199.9);
   assert.equal(prods.find((p) => p.sku_id === 'K1').data.sale_price, 149.9);
-  assert.ok(prods.every((p) => p.sent_at));
-  let m0 = await mock();
+  assert.ok(prods.every((p) => p.sent_at), 'o TikTok leu o feed: produtos marcados como no TikTok');
+  m0 = await mock();
   assert.equal(m0.products.find((x) => x.sku_id === 'K1').price_info.price, 199.9);
   assert.equal(m0.products.find((x) => x.sku_id === 'K1').landing_page.landing_page_url, 'https://loja.exemplo.com/k1');
   const { product_set_id } = await http('POST', `/api/catalogs/${catalog_id}/sets`, { name: 'Kits 1 e 2', sku_ids: ['K1', 'K2'] });
@@ -187,7 +200,7 @@ try {
   assert.equal(badUp.valid, 0); assert.equal(badUp.invalid, 1); assert.ok(!badUp.push);
   assert.ok(badUp.errors[0].errors.some((e) => e.includes('price')));
   assert.equal((await http('POST', `/api/catalogs/${catalog_id}/products/delete`, { invalid: true })).deleted, 1);
-  ok(`catálogo ${catalog_id}: 3 produtos (CSV com ; e vírgula decimal) enviados pela API, conjunto ${product_set_id}; produto incompleto fica inválido e não vai`);
+  ok(`catálogo ${catalog_id}: 3 produtos (CSV com ; e vírgula decimal) lidos pelo TikTok no feed de hora em hora, conjunto ${product_set_id}; produto incompleto fica inválido e não vai`);
   // conjuntos: aparecem no catálogo, renomeia e apaga (no TikTok e no console)
   assert.ok((await http('GET', `/api/catalogs/${catalog_id}`)).sets.some((x) => x.product_set_id === product_set_id));
   await http('PATCH', `/api/catalogs/${catalog_id}/sets/${product_set_id}`, { name: 'Kits A' });
@@ -262,14 +275,21 @@ try {
   ok('catálogo local: nomes em português, R$ 1.299,90, repetidos, colunas ignoradas, erros por linha, correção, XML do Google, planilha TikTok e feed público (sem login, link trocável)');
   // Ligar o catálogo local ao TikTok pela API: troca o ID, mantém o feed
   const pushed = await http('POST', `/api/catalogs/${loc.catalog_id}/push`, { bc_id: bc });
-  assert.equal(pushed.sent, 3); assert.equal(pushed.skipped_invalid, 1);
+  assert.equal(pushed.sent, 0); assert.ok(pushed.feed.feed_id && pushed.feed.created, 'ligar ao TikTok cadastra o feed');
   const linked = await http('GET', `/api/catalogs/${pushed.catalog_id}`);
-  assert.equal(linked.source, 'tiktok'); assert.equal(linked.bc_id, bc); assert.equal(linked.feed_url, rot.feed_url);
+  assert.equal(linked.source, 'tiktok'); assert.equal(linked.bc_id, bc); assert.equal(linked.feed_url, rot.feed_url); assert.equal(linked.feed_mode, true);
+  await feedTick();
   m0 = await mock();
-  assert.equal(m0.products.filter((x) => x.catalog_id === pushed.catalog_id).length, 3);
-  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 0, 'só os não enviados');
+  assert.equal(m0.products.filter((x) => x.catalog_id === pushed.catalog_id).length, 3, 'só os válidos vão no feed');
+  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).feed.created, false, 'feed não é cadastrado duas vezes');
+  await http('POST', `/api/catalogs/${pushed.catalog_id}/review`);
   await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { price: 79.9 });
-  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1, 'editado volta a ser enviado');
+  await http('POST', `/api/catalogs/${pushed.catalog_id}/review`);
+  assert.equal((await q(`SELECT sent_at FROM catalog_products WHERE catalog_id=$1 AND sku_id='X9'`, [pushed.catalog_id])).rows[0].sent_at, null, 'editado: esperando o TikTok ler');
+  await feedTick();
+  assert.equal((await mock()).products.find((x) => x.catalog_id === pushed.catalog_id && x.sku_id === 'X9').price_info.price, 79.9, 'preço novo chega pelo feed');
+  await http('POST', `/api/catalogs/${pushed.catalog_id}/review`);
+  assert.ok((await q(`SELECT sent_at FROM catalog_products WHERE catalog_id=$1 AND sku_id='X9'`, [pushed.catalog_id])).rows[0].sent_at, 'o TikTok leu a versão nova');
   { // aprovação automática: produto enviado e ainda sem análise é conferido sozinho; quando nada mais aguarda, registra e avisa
     const { autoReview } = await import('../src/services/catalog.js');
     await q(`UPDATE catalog_products SET review_status=NULL WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [pushed.catalog_id]);
@@ -288,10 +308,11 @@ try {
   }
   const vurl = 'https://lojateste.public.blob.vercel-storage.com/console/ws-1/produtos/x9-AbC.mp4';
   await http('PUT', `/api/catalogs/${pushed.catalog_id}/products/X9`, { video_link: vurl });
-  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/push`, {})).sent, 1);
-  assert.equal((await mock()).products.find((x) => x.catalog_id === pushed.catalog_id && x.sku_id === 'X9').video_url, vurl, 'vídeo do produto vai ao TikTok');
-  await http('POST', `/api/catalogs/${pushed.catalog_id}/feed`, {});
-  ok(`catálogo local ligado ao BC (${pushed.catalog_id}): 3 válidos enviados, inválido fica de fora, feed mantido, reenvio só do que mudou`);
+  await feedTick();
+  assert.equal((await mock()).products.find((x) => x.catalog_id === pushed.catalog_id && x.sku_id === 'X9').video_info?.video_url, vurl, 'vídeo do produto vai ao TikTok pelo feed');
+  assert.equal((await http('POST', `/api/catalogs/${pushed.catalog_id}/feed`, {})).created, false);
+  assert.equal((await mock()).feeds.filter((x) => x.catalog_id === pushed.catalog_id).length, 1);
+  ok(`catálogo local ligado ao BC (${pushed.catalog_id}) por feed: o TikTok lê só os válidos, mudança chega na próxima leitura, nada enviado pela API`);
   const catCfg = { ...base, catalog: { catalog_id, bc_id: bc, product_set_id } };
   const tCat = await http('POST', '/api/templates', { name: 'Catálogo manual', kind: 'catalog_manual', config: catCfg });
   const tSmart = await http('POST', '/api/templates', { name: 'Catálogo Smart+', kind: 'catalog_smart', config: { ...catCfg, ad: { ...catCfg.ad, texts: ['REJEITAR este texto'] } } });
@@ -363,6 +384,13 @@ try {
     const tGen = await http('POST', '/api/templates', { name: 'Anúncio de catálogo', kind: 'catalog_ads', config: genCfg });
     const st = await http('GET', '/api/status');
     assert.equal(st.kinds.catalog_ads.generated, true); assert.equal(st.kinds.catalog_ads_smart.generated, true);
+    // produto novo (K3 já estava; K1/K2 mudaram) ainda não lido pelo TikTok: fica de fora até a leitura
+    await http('PUT', `/api/catalogs/${catalog_id}/products/K4`, { title: 'Kit 4', description: 'Kit quatro', price: 49.9, link: 'https://loja.exemplo.com/k4', image_link: 'https://img.exemplo.com/k4.jpg', brand: 'Marca', video_link: 'https://loja.exemplo.com/videos/k4.mp4' });
+    const pg0 = await http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), video_ids: [], campaigns_per_account: 2, adgroups_per_campaign: 1 });
+    assert.ok(pg0.warnings.some((w) => /1 produto\(s\) que o TikTok ainda não leu/.test(w)), JSON.stringify(pg0.warnings));
+    await http('DELETE', `/api/catalogs/${catalog_id}/products/K4`);
+    await feedTick(); // o TikTok lê o feed com os vídeos dos produtos
+    await http('POST', `/api/catalogs/${catalog_id}/review`);
     const pg = await http('POST', '/api/batches/preview', { template_id: tGen.id, advertiser_ids: active.slice(0, 2), video_ids: [], campaigns_per_account: 2, adgroups_per_campaign: 1 });
     assert.equal(pg.totals.campaigns, 4); assert.equal(pg.totals.ads, 8, '1 anúncio por produto com vídeo (2) em cada campanha');
     assert.ok(pg.items[0].plan.adgroups[0].ads.every((a) => a.video_ids.length === 1 && a.sku));
@@ -393,7 +421,8 @@ try {
       const sent = await q(`SELECT sku_id, sent_at, first_sent_at FROM catalog_products WHERE catalog_id=$1`, [catalog_id]);
       assert.ok(sent.rows.some((r) => r.first_sent_at), 'envio marca a 1ª ida ao TikTok');
       await q(`UPDATE catalogs SET created_at = now() - interval '2 hours' WHERE catalog_id=$1`, [catalog_id]);
-      await q(`UPDATE catalog_products SET sent_at = now() - interval '61 minutes', first_sent_at = now() - interval '61 minutes' WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [catalog_id]);
+      await q(`UPDATE catalog_products SET sent_at = now() - interval '61 minutes' WHERE catalog_id=$1 AND sent_at IS NOT NULL`, [catalog_id]);
+      await q(`UPDATE catalog_products SET first_sent_at = now() - interval '61 minutes' WHERE catalog_id=$1 AND first_sent_at IS NOT NULL`, [catalog_id]);
       assert.equal(await W(() => catalogWait(catalog_id, 60)), null, 'depois de 1 h, libera');
       await q(`UPDATE catalog_products SET sent_at = now() - interval '10 minutes' WHERE catalog_id=$1 AND sku_id='K1'`, [catalog_id]);
       assert.equal(await W(() => catalogWait(catalog_id, 60)), null, 'produto só atualizado (preço, estoque) não trava lote novo');
@@ -416,20 +445,23 @@ try {
       let c = await http('PATCH', `/api/catalogs/${fc}`, { store_feed_url: fUrl, store_feed_every_min: 15 });
       assert.equal(c.store_feed_every_min, 15);
       assert.equal(c.store_feed_url, fUrl);
-      assert.deepEqual({ ok: c.store_feed_status.ok, received: c.store_feed_status.received, changed: c.store_feed_status.changed, sent: c.store_feed_status.sent }, { ok: true, received: 2, changed: 2, sent: 2 }, JSON.stringify(c.store_feed_status));
+      assert.deepEqual({ ok: c.store_feed_status.ok, received: c.store_feed_status.received, changed: c.store_feed_status.changed }, { ok: true, received: 2, changed: 2 }, JSON.stringify(c.store_feed_status));
+      assert.ok(c.tiktok_feed_id, 'catálogo com produto: feed cadastrado no TikTok');
+      await feedTick();
       let mp = await mock();
       const inTk = (sku) => mp.products.find((x) => x.catalog_id === fc && x.sku_id === sku);
-      assert.ok(inTk('F1') && inTk('F2'), 'ligou o feed: 1ª leitura na hora e enviado ao TikTok');
+      assert.ok(inTk('F1') && inTk('F2'), 'ligou o feed da loja: 1ª leitura na hora e o TikTok lê pelo feed do catálogo');
       // a loja muda: F1 com preço novo, F2 sai do feed, F3 entra
       await feed([head, row('F1', '12,50'), row('F3', '30,00')].join('\n'));
       const r2 = await http('POST', `/api/catalogs/${fc}/store-feed/read`);
-      assert.deepEqual({ changed: r2.changed, out: r2.out_of_stock, sent: r2.sent }, { changed: 3, out: 1, sent: 3 }, JSON.stringify(r2));
+      assert.deepEqual({ changed: r2.changed, out: r2.out_of_stock, sent: r2.sent }, { changed: 3, out: 1, sent: undefined }, JSON.stringify(r2));
+      await feedTick();
       mp = await mock();
       assert.equal(inTk('F1').price_info.price, 12.5, 'preço novo chegou ao TikTok');
       assert.equal(inTk('F2').available, false, 'quem saiu do feed fica fora de estoque no TikTok');
       assert.ok(inTk('F3'), 'produto novo enviado');
-      const r3 = await http('POST', `/api/catalogs/${fc}/store-feed/read`);
-      assert.deepEqual({ changed: r3.changed, sent: r3.sent }, { changed: 0, sent: 0 }, 'nada mudou: nada é enviado');
+      await http('POST', `/api/catalogs/${fc}/review`);
+      assert.equal((await http('POST', `/api/catalogs/${fc}/store-feed/read`)).changed, 0, 'o TikTok já leu tudo: nada esperando');
       // worker: só lê quando passa o intervalo
       assert.equal((await W(() => syncStoreFeeds())).filter((x) => x.catalog_id === fc).length, 0, 'dentro do intervalo não relê');
       await q(`UPDATE catalogs SET store_feed_read_at = now() - interval '16 minutes' WHERE catalog_id=$1`, [fc]);
@@ -506,6 +538,7 @@ try {
       await http('POST', `/api/catalogs/${catalog_id}/products`, { products: [
         { sku_id: 'K2', title: 'Kit 2', description: 'Kit dois', price: 299.9, link: 'https://loja.exemplo.com/k2', image_link: 'https://img.exemplo.com/k2.jpg', brand: 'Marca', video_link: 'https://loja.exemplo.com/videos/k2.mp4', availability: 'out of stock' },
       ], send: true });
+      await feedTick();
       assert.equal((await mock()).products.find((x) => x.catalog_id === catalog_id && x.sku_id === 'K2').available, false);
       await q(`UPDATE catalogs SET review_checked_at = now() - interval '4 hours' WHERE catalog_id=$1`, [catalog_id]);
       await q(`UPDATE catalog_products SET review_status='approved' WHERE catalog_id=$1 AND sku_id IN ('K1','K2')`, [catalog_id]);

@@ -246,6 +246,14 @@ ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_status jsonb;
 ALTER TABLE catalog_products ADD COLUMN IF NOT EXISTS first_sent_at timestamptz;
 UPDATE catalog_products SET first_sent_at = sent_at WHERE first_sent_at IS NULL AND sent_at IS NOT NULL;`,
   },
+  {
+    // catálogo no TikTok por feed: o TikTok relê o link do Kardume de hora em hora (nada é enviado pela API)
+    v: 14,
+    sql: `ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS feed_mode boolean NOT NULL DEFAULT false;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_id text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_status jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_checked_at timestamptz;`,
+  },
 ];
 
 let done = null;

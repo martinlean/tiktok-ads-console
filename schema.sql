@@ -133,6 +133,11 @@ ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_url text;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_every_min int NOT NULL DEFAULT 60;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_read_at timestamptz;
 ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS store_feed_status jsonb;
+-- catálogo no TikTok por feed (o TikTok relê o link do Kardume de hora em hora)
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS feed_mode boolean NOT NULL DEFAULT false;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_id text;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_status jsonb;
+ALTER TABLE catalogs ADD COLUMN IF NOT EXISTS tiktok_feed_checked_at timestamptz;
 CREATE TABLE IF NOT EXISTS catalog_products (
   catalog_id text NOT NULL REFERENCES catalogs(catalog_id) ON DELETE CASCADE ON UPDATE CASCADE,
   sku_id text NOT NULL,

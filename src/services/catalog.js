@@ -10,6 +10,7 @@ import { chunk } from '../util.js';
 import { randomId } from '../crypto.js';
 import { config } from '../config.js';
 import { normalizeProduct, parseProductsFile, productsCsv, toTikTokProduct } from './products.js';
+import { TikTokError } from '../tiktok/client.js';
 import { withCatalogDefaults, resolveCategory } from './google-categories.js';
 import { ws } from '../tenant.js';
 import { lookup } from 'node:dns/promises';
@@ -95,7 +96,8 @@ export async function createCatalog({ bc_id, name, region = 'BR', currency = 'BR
     return id;
   }
   const id = await createTikTokCatalog({ bc_id, name, region, currency });
-  await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token, workspace_id) VALUES ($1,$2,$3,$4,$5,'tiktok',$6,$7) ON CONFLICT DO NOTHING`, [id, bc_id, name, region, currency, randomId(18), ws()]);
+  // por feed: o TikTok passa a reler o link do Kardume de hora em hora (o feed é cadastrado quando houver produto válido)
+  await q(`INSERT INTO catalogs(catalog_id, bc_id, name, region, currency, source, feed_token, workspace_id, feed_mode) VALUES ($1,$2,$3,$4,$5,'tiktok',$6,$7,true) ON CONFLICT DO NOTHING`, [id, bc_id, name, region, currency, randomId(18), ws()]);
   return id;
 }
 
@@ -187,6 +189,7 @@ export async function importProducts(catalogId, { csv, text, products, mode = 'u
   report.ignored_columns = [...ignoredCols];
   report.duplicates = [...new Set(report.duplicates)];
   await q('UPDATE catalogs SET updated_at=now() WHERE catalog_id=$1', [catalogId]);
+  if (cat.feed_mode && !cat.tiktok_feed_id && report.valid) await tryEnsureFeed(catalogId);
   if (quiet) return Object.defineProperty(report, 'skus', { value: keep.map((r) => r.product.sku_id) }); // leitura do feed da loja: o resumo é dela
   await logEvent(report.invalid ? 'warn' : 'info', 'catalogo', `${cat.name}: ${report.saved} produto(s) importados (${report.valid} válidos, ${report.invalid} com erro)`, 'catalogo.importado',
     { catalog_id: catalogId, catalog: cat.name, saved: report.saved, valid: report.valid, invalid: report.invalid, mode });
@@ -280,13 +283,12 @@ export async function readStoreFeed(catalogId) {
     const gone = await q(`UPDATE catalog_products SET data = jsonb_set(data, '{availability}', '"out of stock"'), updated_at=now(), sent_at=NULL
       WHERE catalog_id=$1 AND NOT (sku_id = ANY($2)) AND COALESCE(data->>'availability','') <> 'out of stock'`, [catalogId, rep.skus]);
     const pending = (await one('SELECT count(*)::int AS n FROM catalog_products WHERE catalog_id=$1 AND valid AND sent_at IS NULL', [catalogId])).n;
-    st = { ok: true, at: new Date().toISOString(), received: rep.received, valid: rep.valid, invalid: rep.invalid, changed: pending, out_of_stock: gone.rowCount, sent: 0 };
-    if (pending && cat.source === 'tiktok' && cat.bc_id) {
-      try { st.sent = (await pushCatalog(catalogId)).sent; } catch (e) { st.push_error = e.message; }
-    }
-    if (st.changed || st.out_of_stock || st.push_error) {
-      await logEvent(st.push_error ? 'warn' : 'info', 'catalogo', `${cat.name}: feed da loja lido · ${st.changed} produto(s) mudaram${st.out_of_stock ? ` · ${st.out_of_stock} saíram do feed (fora de estoque)` : ''}${st.sent ? ` · ${st.sent} enviados ao TikTok` : ''}${st.push_error ? ` · envio ao TikTok falhou: ${st.push_error}` : ''}`,
-        'catalogo.feed_loja_lido', { catalog_id: catalogId, catalog: cat.name, changed: st.changed, out_of_stock: st.out_of_stock, sent: st.sent, push_error: st.push_error || null });
+    // nada é enviado: o link de feed do Kardume já sai com a mudança e o TikTok relê de hora em hora
+    st = { ok: true, at: new Date().toISOString(), received: rep.received, valid: rep.valid, invalid: rep.invalid, changed: pending, out_of_stock: gone.rowCount };
+    if (gone.rowCount && cat.feed_mode && !cat.tiktok_feed_id) await tryEnsureFeed(catalogId);
+    if (st.changed || st.out_of_stock) {
+      await logEvent('info', 'catalogo', `${cat.name}: feed da loja lido · ${st.changed} produto(s) mudaram${st.out_of_stock ? ` · ${st.out_of_stock} saíram do feed (fora de estoque)` : ''}`,
+        'catalogo.feed_loja_lido', { catalog_id: catalogId, catalog: cat.name, changed: st.changed, out_of_stock: st.out_of_stock });
     }
   } catch (e) {
     st = { ok: false, at: new Date().toISOString(), error: e.message };
@@ -331,6 +333,7 @@ export async function upsertProduct(catalogId, sku, fields) {
   await q(`INSERT INTO catalog_products(catalog_id, sku_id, data, issues, valid) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (catalog_id, sku_id) DO UPDATE SET data=$3, issues=$4, valid=$5, updated_at=now(), sent_at=NULL`,
   [catalogId, sku, JSON.stringify(r.product), JSON.stringify({ errors: r.errors, warnings: r.warnings }), !r.errors.length]);
+  if (cat.feed_mode && !cat.tiktok_feed_id && !r.errors.length) await tryEnsureFeed(catalogId);
   return { sku_id: sku, valid: !r.errors.length, errors: r.errors, warnings: r.warnings, data: r.product };
 }
 
@@ -368,6 +371,7 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
     const target = tiktok_catalog_id ? String(tiktok_catalog_id) : await createTikTokCatalog({ bc_id, name: cat.name, region: cat.region || 'BR', currency: cat.currency || 'BRL' });
     await tx(async (c) => {
       const found = (await c.query('SELECT workspace_id FROM catalogs WHERE catalog_id=$1', [target])).rows[0];
+      if (found && found.workspace_id === ws()) await c.query('UPDATE catalogs SET feed_mode=true WHERE catalog_id=$1', [target]);
       if (found && found.workspace_id !== ws()) throw Object.assign(new Error('esse catálogo do TikTok já está ligado a outro cliente do console'), { status: 400 });
       if (found) { // já sincronizado: junta os produtos no catálogo do TikTok e apaga o local
         await c.query(`INSERT INTO catalog_products(catalog_id, sku_id, data, issues, valid) SELECT $2, sku_id, data, issues, valid FROM catalog_products WHERE catalog_id=$1
@@ -375,13 +379,15 @@ export async function pushCatalog(catalogId, { bc_id, tiktok_catalog_id, only = 
         await c.query('UPDATE catalogs SET feed_token = COALESCE(feed_token, $2) WHERE catalog_id=$1', [target, cat.feed_token]);
         await c.query('DELETE FROM catalogs WHERE catalog_id=$1', [catalogId]);
       } else {
-        await c.query(`UPDATE catalogs SET catalog_id=$2, bc_id=$3, source='tiktok', updated_at=now() WHERE catalog_id=$1`, [catalogId, target, bc_id]);
+        await c.query(`UPDATE catalogs SET catalog_id=$2, bc_id=$3, source='tiktok', feed_mode=true, updated_at=now() WHERE catalog_id=$1`, [catalogId, target, bc_id]);
       }
     });
     await logEvent('info', 'catalogo', `catálogo "${cat.name}" ligado ao TikTok (${target})`, 'catalogo.ligado', { catalog_id: target, catalog: cat.name });
     catalogId = target;
     cat = await getCatalog(catalogId);
   }
+  // Por feed (padrão): nada é enviado pela API; garante o feed cadastrado no TikTok, que relê o link de hora em hora
+  if (cat.feed_mode) return { catalog_id: catalogId, sent: 0, feed: await ensureTikTokFeed(catalogId) };
   const rows = await all(`SELECT sku_id, data FROM catalog_products WHERE catalog_id=$1 AND valid ${only === 'all' ? '' : 'AND sent_at IS NULL'} ORDER BY sku_id`, [catalogId]);
   const token = await bcToken(cat.bc_id);
   const logs = [];
@@ -407,15 +413,66 @@ export async function uploadProducts(catalogId, raw) {
   return { ...report, ...(await pushCatalog(catalogId)) };
 }
 
-// Feed no TikTok: o TikTok relê o link de tempos em tempos (padrão: o link de feed do próprio console)
-export async function createFeed(catalogId, { name, url, interval = 'DAILY' } = {}) {
+// Feed no TikTok: o TikTok relê o link de feed do Kardume de hora em hora e o catálogo lá fica igual ao feed
+// (OVERWRITE: quem sai do feed sai do catálogo). Campos conferidos no kit oficial do TikTok (catalog/feed/create).
+export async function createFeed(catalogId, { name, url } = {}) {
   const cat = await getCatalog(catalogId);
-  if (!cat.bc_id) throw Object.assign(new Error('catálogo local: cadastre o link de feed direto no Catalog Manager do TikTok, ou envie o catálogo pela API primeiro'), { status: 400 });
+  if (!cat.bc_id || cat.source !== 'tiktok') throw Object.assign(new Error('ligue o catálogo ao TikTok primeiro (aba Publicar → Ligar ao TikTok)'), { status: 400 });
   const token = await bcToken(cat.bc_id);
-  return post('catalog/feed/create/', {
-    bc_id: cat.bc_id, catalog_id: catalogId, feed_name: name || `Feed do console ${cat.name}`, update_mode: 'OVERWRITE',
-    schedule_param: { source: { uri: url || feedUrl(cat) }, interval_type: interval, timezone: 'America/Sao_Paulo', hour: 3, minute: 0 }, // CONFERIR
-  }, { token });
+  const body = (tz) => ({
+    bc_id: cat.bc_id, catalog_id: cat.catalog_id, feed_name: name || `Kardume · ${cat.name}`.slice(0, 100), update_mode: 'OVERWRITE',
+    schedule_param: { source: { uri: url || feedUrl(cat) }, interval_type: 'HOURLY', interval_count: 1, minute: 0, ...(tz ? { timezone: 'America/Sao_Paulo' } : {}) },
+  });
+  try { return await post('catalog/feed/create/', body(true), { token, noRetryOnNetwork: true }); }
+  catch (e) { if (e instanceof TikTokError && /time.?zone/i.test(e.message)) return post('catalog/feed/create/', body(false), { token, noRetryOnNetwork: true }); throw e; }
+}
+
+const feedInfo = (r) => { const d = r?.feed_data || r || {}; return { status: d.status ?? null, next_update_time: d.next_update_time ?? null, number_of_products: d.number_of_products ?? null }; };
+
+// Cadastra o feed no TikTok (uma vez). Sem produto válido ainda, espera: o feed é criado no 1º produto válido.
+export async function ensureTikTokFeed(catalogId) {
+  const cat = await getCatalog(catalogId);
+  if (!cat.bc_id || cat.source !== 'tiktok') throw Object.assign(new Error('ligue o catálogo ao TikTok primeiro'), { status: 400 });
+  if (!cat.feed_mode) await q('UPDATE catalogs SET feed_mode=true WHERE catalog_id=$1', [cat.catalog_id]);
+  if (cat.tiktok_feed_id) return { feed_id: cat.tiktok_feed_id, created: false };
+  if (!cat.valid) {
+    await q('UPDATE catalogs SET tiktok_feed_status=$2 WHERE catalog_id=$1', [cat.catalog_id, JSON.stringify({ waiting: true, at: new Date().toISOString() })]);
+    return { waiting: true };
+  }
+  try {
+    const r = await createFeed(cat.catalog_id);
+    const feedId = String(r?.feed_id || r?.feed_data?.feed_id || '');
+    if (!feedId) throw new Error('o TikTok não devolveu o ID do feed');
+    await q('UPDATE catalogs SET feed_mode=true, tiktok_feed_id=$2, tiktok_feed_status=$3, tiktok_feed_checked_at=now() WHERE catalog_id=$1',
+      [cat.catalog_id, feedId, JSON.stringify({ ...feedInfo(r), at: new Date().toISOString() })]);
+    await logEvent('info', 'catalogo', `${cat.name}: feed cadastrado no TikTok (relê o link do Kardume de hora em hora)`, 'catalogo.feed_tiktok', { catalog_id: cat.catalog_id, catalog: cat.name, feed_id: feedId });
+    return { feed_id: feedId, created: true };
+  } catch (e) {
+    await q('UPDATE catalogs SET tiktok_feed_status=$2, tiktok_feed_checked_at=now() WHERE catalog_id=$1', [cat.catalog_id, JSON.stringify({ error: String(e.message).replace(/^TikTok -?[\d.]+:\s*/, ''), at: new Date().toISOString() })]);
+    await logEvent('warn', 'catalogo', `${cat.name}: não deu para cadastrar o feed no TikTok (${e.message})`, 'catalogo.feed_tiktok_falhou', { catalog_id: cat.catalog_id, catalog: cat.name, error: e.message });
+    throw e;
+  }
+}
+// Mesmo que ensureTikTokFeed, sem interromper quem chamou (importação, edição): o erro fica no catálogo e o worker tenta de novo
+const tryEnsureFeed = (catalogId) => ensureTikTokFeed(catalogId).catch(() => null);
+
+// Worker: cadastra o feed que faltou e atualiza a situação do feed no TikTok (a cada 30 min por catálogo)
+export async function syncTikTokFeeds({ max = 10 } = {}) {
+  const cats = await all(`SELECT catalog_id, bc_id, tiktok_feed_id FROM catalogs WHERE workspace_id=$1 AND feed_mode AND source='tiktok' AND bc_id IS NOT NULL
+      AND (tiktok_feed_checked_at IS NULL OR tiktok_feed_checked_at < now() - interval '30 minutes')
+      AND (tiktok_feed_id IS NOT NULL OR EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = catalogs.catalog_id AND p.valid))
+    ORDER BY tiktok_feed_checked_at NULLS FIRST LIMIT $2`, [ws(), max]);
+  let n = 0;
+  for (const c of cats) {
+    try {
+      if (!c.tiktok_feed_id) { await ensureTikTokFeed(c.catalog_id); n++; continue; }
+      const r = await get('catalog/feed/get/', { bc_id: c.bc_id, catalog_id: c.catalog_id, feed_id: c.tiktok_feed_id }, { token: await bcToken(c.bc_id), retries: 2 });
+      const f = (r.feed_list || r.list || []).find((x) => String(x.feed_id) === String(c.tiktok_feed_id));
+      await q('UPDATE catalogs SET tiktok_feed_status=$2, tiktok_feed_checked_at=now() WHERE catalog_id=$1', [c.catalog_id, JSON.stringify(f ? { ...feedInfo(f), at: new Date().toISOString() } : { missing: true, at: new Date().toISOString() })]);
+      n++;
+    } catch (e) { console.error('[feed-tiktok]', c.catalog_id, e.message); }
+  }
+  return n;
 }
 
 export async function createProductSet(catalogId, { name, sku_ids = [] }) {
@@ -500,7 +557,21 @@ export async function syncProductReview(catalogId, { quiet = false } = {}) {
   const uploadIssues = new Map();
   for (const u of uploads) for (const i of u.issues || []) if (i.sku_id) uploadIssues.set(i.sku_id, [...(uploadIssues.get(i.sku_id) || []), i]);
 
-  const rows = await all('SELECT sku_id, sent_at FROM catalog_products WHERE catalog_id=$1', [catalogId]);
+  const rows = await all('SELECT sku_id, sent_at, valid, data FROM catalog_products WHERE catalog_id=$1', [catalogId]);
+  // Por feed: o produto conta como "no TikTok" quando o TikTok já tem a versão atual (leu o feed depois da mudança)
+  if (cat.feed_mode) {
+    const norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\s_]+/g, ' ');
+    const same = (local, p) => {
+      const t = toTikTokProduct(withCatalogDefaults(local, cat), cat.currency || 'BRL');
+      const pairs = [[t.title, p.title], [t.price_info?.price, p.price_info?.price], [t.price_info?.sale_price, p.price_info?.sale_price], [t.availability, p.availability]];
+      return pairs.every(([a, b]) => b == null || a == null || (typeof a === 'number' || !Number.isNaN(Number(a)) && a !== '' ? Number(a) === Number(b) : norm(a) === norm(b)));
+    };
+    const fresh = rows.filter((r) => r.valid && !r.sent_at && seen.has(r.sku_id) && same(r.data, seen.get(r.sku_id))).map((r) => r.sku_id);
+    if (fresh.length) {
+      await q('UPDATE catalog_products SET sent_at=now(), first_sent_at=COALESCE(first_sent_at, now()) WHERE catalog_id=$1 AND sku_id = ANY($2)', [catalogId, fresh]);
+      for (const r of rows) if (fresh.includes(r.sku_id)) r.sent_at = new Date();
+    }
+  }
   const count = { approved: 0, rejected: 0, processing: 0, unavailable: 0, sent: 0, not_found: 0, not_sent: 0, eligible: 0 };
   const problems = [];
   for (const r of rows) {
@@ -531,7 +602,7 @@ export async function syncProductReview(catalogId, { quiet = false } = {}) {
       info = { upload_issues: uploadIssues.get(r.sku_id) || [] };
     }
     count[status] = (count[status] || 0) + 1;
-    info.label = REVIEW_LABEL[status] || status;
+    info.label = cat.feed_mode && status === 'not_sent' ? 'esperando o TikTok ler o feed' : REVIEW_LABEL[status] || status;
     if (status === 'rejected' || info.image_problem || info.upload_issues.length) problems.push({ sku_id: r.sku_id, status: info.label, reasons: info.reasons || [], image_problem: info.image_problem || null, upload_issues: info.upload_issues });
     await q('UPDATE catalog_products SET review_status=$3, review_info=$4, review_checked_at=now() WHERE catalog_id=$1 AND sku_id=$2', [catalogId, r.sku_id, status, JSON.stringify(info)]);
   }
@@ -553,6 +624,9 @@ export async function autoReview({ max = 3 } = {}) {
       AND (
         ((c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '15 minutes')
           AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.sent_at IS NOT NULL AND p.sent_at > now() - interval '7 days' AND ${PENDING_SQL}))
+        -- por feed: produto válido que o TikTok ainda não leu (o TikTok relê o link de hora em hora)
+        OR ((c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '15 minutes') AND c.feed_mode AND c.tiktok_feed_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM catalog_products p WHERE p.catalog_id = c.catalog_id AND p.valid AND p.sent_at IS NULL))
         -- catálogo em uso (está em algum modelo): reconfere a cada 3 h para pegar produto que saiu do ar
         OR ((c.review_checked_at IS NULL OR c.review_checked_at < now() - interval '3 hours')
           AND EXISTS (SELECT 1 FROM templates t WHERE t.workspace_id = c.workspace_id AND t.config->'catalog'->>'catalog_id' = c.catalog_id)

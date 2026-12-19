@@ -480,3 +480,10 @@ dialog.ct-gpdlg { width:min(560px,96vw); }
 .ct-pxl .i { color:var(--accent); flex:none; }
 .ct-pxadd { display:flex; gap:8px; }
 .ct-pxadd select { flex:1; min-width:0; }
+
+/* feed no TikTok */
+.ct-feedok { display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:var(--r-sm); border:1px solid var(--accent-line); background:var(--accent-soft); }
+.ct-feedok > div { display:flex; flex-direction:column; min-width:0; }
+.ct-feedok small { color:var(--muted); font-size:12px; }
+.ct-feedok .i { color:var(--accent); flex:none; }
+.ct-tkfeed p .i { vertical-align:-2px; margin-right:4px; }

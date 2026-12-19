@@ -116,7 +116,7 @@ ROUTES.catalogos = async (arg) => {
     <label class="push ct-sort">${ic('menu')}Ordenar:<select id="ctSort">${[['products', 'mais produtos'], ['issues', 'mais problemas'], ['name', 'nome']].map(([k, l]) => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
   <div class="ct-grid" id="ctGrid"></div>`
   : `<section class="card ct-first"><div class="ct-fill" aria-hidden="true"><span>${ic('package', 'lg')}</span><span class="mid">${ic('catalogos', 'lg')}</span><span>${ic('image', 'lg')}</span><em>${ic('check')}pronto para o TikTok</em></div>
-      <div><h2>Seu primeiro catálogo em 3 passos</h2><ol class="ct-steps"><li><i>1</i>Crie o catálogo e escolha o país${tip('Moeda e país definem como o preço aparece no anúncio.')}</li><li><i>2</i>Importe a planilha ou o link da loja${tip('CSV, TSV, XML do Google Shopping, JSON ou link do Google Planilhas.')}</li><li><i>3</i>Envie ao TikTok e acompanhe a aprovação${tip('Pela API, pelo link de feed ou pela planilha.')}</li></ol>
+      <div><h2>Seu primeiro catálogo em 3 passos</h2><ol class="ct-steps"><li><i>1</i>Crie o catálogo e escolha o país${tip('Moeda e país definem como o preço aparece no anúncio.')}</li><li><i>2</i>Importe a planilha ou o link da loja${tip('CSV, TSV, XML do Google Shopping, JSON ou link do Google Planilhas.')}</li><li><i>3</i>Ligue ao TikTok e acompanhe a aprovação${tip('O TikTok lê o link de feed do Kardume e relê de hora em hora.')}</li></ol>
       <div class="row"><button class="btn primary" id="newCat3">${ic('plus')}Criar primeiro catálogo</button><a class="btn" href="/api/catalogs/template.csv">${ic('download')}Baixar planilha modelo</a></div></div></section>`}`;
 
   const paint = () => {
@@ -264,6 +264,9 @@ async function catalogPage(id) {
   const rs = cat.review_summary;
   const pages = Math.max(1, Math.ceil(list.total / PAGE));
   const changes = Math.max(0, cat.valid - cat.sent);
+  // Catálogo no TikTok por feed: o TikTok relê o link do Kardume de hora em hora (nada é enviado pela API)
+  const fm = !local && cat.feed_mode, fid = !local && cat.tiktok_feed_id, fst = cat.tiktok_feed_status || {};
+  const feedHint = fid ? 'O TikTok relê este link de hora em hora: o que mudar aqui chega lá sozinho.' : 'Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados e escolha de hora em hora.';
   const sets = cat.sets || [];
   const cnt = iss.counts || { total: cat.products, with_image: 0, with_brand: 0 };
   const P = (n) => (cat.products ? Math.round((n / cat.products) * 100) : 0);
@@ -295,9 +298,10 @@ async function catalogPage(id) {
           <span class="small faint">${ic('clock')}conferido ${ctAgo(cat.review_checked_at)}</span>${STATUS.tiktok && cat.sent ? `<button class="btn sm icon" id="review2" aria-label="Conferir agora">${ic('refresh')}</button>` : ''}</div>
         <div class="ct-big"><b>${num(rs?.approved || 0)}</b><span>disponíveis para anúncio</span></div>
         ${ctStack([[rs?.approved || 0, 'ok'], [rs?.processing || 0, 'mid'], [rs?.rejected || 0, 'err'], [(rs?.not_sent || 0) + (rs?.not_found || 0), 'off']], cat.products)}
-        <div class="ct-filters">${[['approved', 'ok', 'disponíveis'], ['processing', 'mid', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_sent', 'off', 'não enviados']].map(([k, c, l]) => `<button data-rv="${k}" class="${st.review === k ? 'on' : ''}"><i class="${c}"></i><b>${num(rs?.[k] || (k === 'not_sent' && !rs ? cat.products - cat.sent : 0))}</b>${l}</button>`).join('')}</div></section>`}
-    <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : `<button class="btn primary ct-send" id="pushTop" ${STATUS.tiktok ? '' : 'disabled'}>${ic('upload')}Enviar ao TikTok${changes ? `<span class="ct-badge">${ctPlural(changes, 'mudança', 'mudanças')}</span>` : ''}</button>`}
-      <span class="ct-lbl">Link do feed${tip('Cole no TikTok em Catálogos → Adicionar produtos → Feed de dados. O TikTok relê sozinho todo dia.')}</span>
+        <div class="ct-filters">${[['approved', 'ok', 'disponíveis'], ['processing', 'mid', 'em análise'], ['rejected', 'err', 'reprovados'], ['not_sent', 'off', fm ? 'esperando leitura' : 'não enviados']].map(([k, c, l]) => `<button data-rv="${k}" class="${st.review === k ? 'on' : ''}"><i class="${c}"></i><b>${num(rs?.[k] || (k === 'not_sent' && !rs ? cat.products - cat.sent : 0))}</b>${l}</button>`).join('')}</div></section>`}
+    <section class="ct-box ct-acts">${local ? `<button class="btn primary ct-send" data-tab="publicar">${ic('upload')}Ligar ao TikTok</button>` : fid ? `<div class="ct-feedok">${ic('refresh')}<div><b>Feed no TikTok · de hora em hora</b><small>${changes ? `${ctPlural(changes, 'mudança entra', 'mudanças entram')} na próxima leitura` : 'tudo em dia no TikTok'}</small></div></div>`
+      : `<button class="btn primary ct-send" id="feedTop" ${STATUS.tiktok ? '' : 'disabled'}>${ic('link')}${fm ? 'Cadastrar o feed no TikTok' : 'Passar para feed'}</button>`}
+      <span class="ct-lbl">Link do feed${tip(feedHint)}</span>
       <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
       ${ctFeedLine(fr)}
       <div class="ct-two"><a class="btn sm" href="/api/catalogs/${enc}/export.csv">${ic('file')}Planilha TikTok</a><button class="btn sm" data-tab="importar">${ic('upload')}Importar</button></div></section>
@@ -314,13 +318,13 @@ async function catalogPage(id) {
       <button class="btn sm" data-fix="${esc(g.key)}" data-act="${g.action}">${ic(actLabel[g.action][1])}${actLabel[g.action][0]}</button></div>`).join('')}</div></section>` : '');
   const priceCell = (d) => (d.sale_price != null ? `<s>${money(d.price, cur)}</s><b>${money(d.sale_price, cur)}</b>` : d.price != null ? `<b>${money(d.price, cur)}</b>` : '—');
   const okChip = (p) => (p.valid ? (p.issues?.warnings?.length ? pill('warn', ctPlural(p.issues.warnings.length, 'aviso', 'avisos')) : pill('ok', 'válido')) : pill('err', 'com erro'));
-  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = CT_RV[k] || ['', k]; return `<span class="ct-rv"><i class="${c}"></i>${l}</span>`; };
+  const rvCell = (p) => { const k = p.review_status || (p.sent_at ? 'sent' : 'not_sent'), [c, l] = k === 'not_sent' && cat.feed_mode ? ['', 'esperando leitura'] : CT_RV[k] || ['', k]; return `<span class="ct-rv"><i class="${c}"></i>${l}</span>`; };
   const stockCell = (d) => (d.availability === 'out of stock' ? '<span class="err-t">Esgotado</span>' : CT_AVAIL.find((a) => a[0] === d.availability)?.[1] || 'Em estoque');
   const counts = { '': cat.products, valid: cat.valid, invalid: cat.invalid, unsent: changes };
   const activeIssue = st.issue ? groups.find((g) => g.key === st.issue) : null;
   const productsTab = () => `${issuePanel()}
     ${st.issue || st.skus ? `<div class="ct-active">${ic('search')}<span>Mostrando: <b>${st.issue ? esc(activeIssue?.label || 'produtos com esse problema') : `${ctPlural(st.skus.length, 'produto', 'produtos')} do conjunto`}</b></span>${activeIssue?.action === 'brand' ? `<button class="btn sm primary" data-act="brand" data-fix="${esc(st.issue)}">${ic('pencil')}Preencher marca de todos</button>` : ''}<button class="btn sm ghost" id="clrIssue">${ic('x')}Mostrar todos</button></div>` : ''}
-    <div class="toolbar ct-ptb">${seg('ctPf', [['', 'Todos'], ['valid', 'Válidos'], ['invalid', 'Com erro'], ...(!local ? [['unsent', 'Não enviados']] : [])].map(([k, l]) => [k, `${l} <small>${num(counts[k])}</small>`]), st.filter)}
+    <div class="toolbar ct-ptb">${seg('ctPf', [['', 'Todos'], ['valid', 'Válidos'], ['invalid', 'Com erro'], ...(!local ? [['unsent', cat.feed_mode ? 'Esperando leitura' : 'Não enviados']] : [])].map(([k, l]) => [k, `${l} <small>${num(counts[k])}</small>`]), st.filter)}
       <div class="search">${ic('search')}<input id="pq" placeholder="Buscar nome ou SKU" value="${esc(st.q)}"></div>
       ${!local ? `<label class="ct-sel">${ic('shield')}TikTok:<select id="ctRv"><option value="">todos</option>${Object.entries(CT_RV).map(([k, [, l]]) => `<option value="${k}" ${st.review === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
       <div class="push row">${seg('ctV', [['1', ic('painel')], ['0', ic('menu')]], st.grid ? '1' : '0')}<button class="btn primary" id="padd">${ic('plus')}Produto</button></div></div>
@@ -357,9 +361,9 @@ async function catalogPage(id) {
   const sf = cat.store_feed_status, sfOn = !!cat.store_feed_url;
   const sfEvery = [[15, '15 min'], [60, '1 hora'], [360, '6 horas'], [1440, '1 dia']];
   const sfState = () => !sfOn ? '' : !sf ? `<span class="small faint">${ic('clock')}Primeira leitura em instantes.</span>`
-    : sf.ok ? `<span class="small"><span class="ok-t">${ic('check')}Lido ${ctAgo(sf.at)}</span> · ${num(sf.received)} no feed · ${sf.changed ? `${ctPlural(sf.changed, 'mudou', 'mudaram')}` : 'nada mudou'}${sf.out_of_stock ? ` · ${num(sf.out_of_stock)} fora de estoque` : ''}${sf.sent ? ` · <b>${num(sf.sent)} enviados ao TikTok</b>` : ''}${sf.invalid ? ` · <span class="warn-t">${num(sf.invalid)} com erro</span>` : ''}</span>${sf.push_error ? `<span class="small err-t">${ic('alert')}O envio ao TikTok falhou: ${esc(sf.push_error)}</span>` : ''}`
+    : sf.ok ? `<span class="small"><span class="ok-t">${ic('check')}Lido ${ctAgo(sf.at)}</span> · ${num(sf.received)} no feed · ${sf.changed ? `${ctPlural(sf.changed, 'mudou', 'mudaram')}` : 'nada mudou'}${sf.out_of_stock ? ` · ${num(sf.out_of_stock)} fora de estoque` : ''}${sf.invalid ? ` · <span class="warn-t">${num(sf.invalid)} com erro</span>` : ''}</span>`
     : `<span class="small err-t">${ic('alert')}Não conseguimos ler ${ctAgo(sf.at)}: ${esc(sf.error)}. Os produtos ficam como estavam.</span>`;
-  const storeFeedBox = () => `<section class="ct-box ct-sfeed"><div class="ct-sfh"><span class="ct-pi">${ic('refresh')}</span><div><b>Feed da loja · automático</b><small>O Kardume relê o link sozinho${local ? '' : ' e manda o que mudou ao TikTok'}. Quem sair do feed fica fora de estoque.</small></div>${sfOn ? pill('ok', 'ligado') : pill('', 'desligado')}</div>
+  const storeFeedBox = () => `<section class="ct-box ct-sfeed"><div class="ct-sfh"><span class="ct-pi">${ic('refresh')}</span><div><b>Feed da loja · automático</b><small>O Kardume relê o link sozinho${local ? '' : ' e o TikTok recebe pelo feed do catálogo'}. Quem sair do feed fica fora de estoque.</small></div>${sfOn ? pill('ok', 'ligado') : pill('', 'desligado')}</div>
       <div class="ct-sfrow">${field('Link do feed da loja', `<input id="sfUrl" type="url" autocomplete="off" placeholder="https://sualoja.com/feed.xml" value="${esc(cat.store_feed_url || '')}">`, 'Feed XML do Google Shopping (Shopify, Nuvemshop, Yampi, WooCommerce), CSV ou Google Planilhas aberto para leitura.')}
         ${field('Reler a cada', seg('sfEvery', sfEvery, cat.store_feed_every_min || 60))}</div>
       <div class="ct-sfst">${sfState()}</div>
@@ -388,23 +392,28 @@ async function catalogPage(id) {
 
   /* ---- Publicar ---- */
   const up = (rs?.uploads || []).filter((u) => u.status || u.error).slice(-1)[0];
-  const publishTab = () => `<div class="ct-pnums"><div><span>Válidos</span><b>${num(cat.valid)}</b></div><div><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></div>${!local ? `<div><span>Enviados pela API</span><b>${num(cat.sent)}</b></div><div><span>Disponíveis</span><b class="ok-t">${num(rs?.approved || 0)}</b></div>` : ''}<div><span>Moeda</span><b>${esc(cur)}</b></div></div>
+  const publishTab = () => `<div class="ct-pnums"><div><span>Válidos</span><b>${num(cat.valid)}</b></div><div><span>Com erro</span><b class="${cat.invalid ? 'err-t' : ''}">${num(cat.invalid)}</b></div>${!local ? `<div><span>${fm ? 'Já lidos pelo TikTok' : 'Enviados pela API'}</span><b>${num(cat.sent)}</b></div><div><span>Disponíveis</span><b class="ok-t">${num(rs?.approved || 0)}</b></div>` : ''}<div><span>Moeda</span><b>${esc(cur)}</b></div></div>
     ${local ? `<section class="ct-box ct-link"><div><span class="ct-lbl">Catálogo só no console</span><b>Ligar ao TikTok e enviar</b></div>
       ${STATUS.tiktok && conns.bcs.length ? `${field('Business Center', `<select id="pushbc">${conns.bcs.map((b) => `<option value="${b.bc_id}">${esc(b.name)}</option>`).join('')}</select>`)}
         ${field('Catálogo no TikTok', `${seg('pushmode', [['new', 'Criar um novo'], ['old', 'Usar um existente']], 'new')}<input id="pushcat" class="mono" hidden aria-label="ID do catálogo no TikTok">`, 'Use um existente se o catálogo já foi criado no TikTok Ads Manager.')}
-        <button class="btn primary" id="push" ${cat.valid ? '' : 'disabled'}>${ic('upload')}Ligar e enviar ${num(cat.valid)}</button>`
+        <p class="small muted">O Kardume cria o catálogo no Business Center e cadastra lá o link de feed: o TikTok lê os ${num(cat.valid)} produtos válidos e relê de hora em hora. Usando um existente, os produtos dele passam a ser os do feed.</p>
+        <button class="btn primary" id="push" ${cat.valid ? '' : 'disabled'}>${ic('link')}Ligar ao TikTok</button>`
       : `<p class="small muted">${STATUS.tiktok ? 'Conecte um login do TikTok com Business Center em Conexões.' : 'Disponível quando o app do TikTok estiver configurado. Até lá, use o link de feed ou a planilha.'}</p>`}</section>` : ''}
     ${!local && STATUS.tiktok ? `<section class="ct-box ct-pxbox" id="ctPx"><p class="small faint"><span class="spin"></span>Lendo os pixels do catálogo no TikTok…</p></section>` : ''}
-    <div class="ct-pub">${!local ? `<section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('upload')}</span><b>Pela API</b>${tip('Envio direto para o catálogo no Business Center. Depois do primeiro envio, manda só o que mudou.')}</div>
-        ${pill('ok', `ligado ao ${esc(bcName[cat.bc_id] || 'BC')}`)}
-        <div class="ct-pring">${ctRing([[cat.sent, 'ok']], Math.max(1, cat.valid), `${cat.valid ? Math.round((cat.sent / cat.valid) * 100) : 0}%`, 72)}<span><b class="mono">${num(cat.sent)}</b> de <b class="mono">${num(cat.valid)}</b> válidos já estão no TikTok<small>${changes ? `${ctPlural(changes, 'mudança esperando', 'mudanças esperando')} envio` : 'nada esperando envio'}</small></span></div>
-        ${up ? `<div class="ct-last"><span class="ct-lbl">Último envio</span>${up.error ? `<span class="err-t small">Não conseguimos ler o resultado deste envio.${tip(up.error)}</span>` : `<span class="small"><span class="ok-t">${esc(up.status === 'SUCCESS' || up.status === 'success' ? 'concluído' : (up.status || '').toLowerCase())}</span> · ${num(up.added ?? 0)} novos · ${num(up.updated ?? 0)} atualizados · ${num(up.errors ?? 0)} erros${up.warnings ? ` · ${num(up.warnings)} avisos` : ''}</span>`}</div>` : ''}
-        <div class="ct-pbf">${STATUS.tiktok ? `<button class="btn primary" id="push">${ic('upload')}Enviar o que mudou${changes ? ` (${num(changes)})` : ''}</button><button class="btn" id="feedApi">${ic('link')}Cadastrar o link de feed no TikTok</button>` : '<p class="small muted">Disponível quando o app do TikTok estiver configurado.</p>'}</div></section>` : ''}
-      <section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('link')}</span><b>Pelo link de feed</b>${tip('O TikTok relê o link sozinho todo dia: o que você mudar aqui chega lá no dia seguinte. Só produtos válidos entram.')}</div>
-        <span class="pill"><i></i>relido todo dia</span>
+    <div class="ct-pub">${!local ? `<section class="ct-box ct-tkfeed"><div class="ct-pbh"><span class="ct-pi">${ic('refresh')}</span><b>Feed no TikTok</b>${tip('O catálogo no TikTok é configurado pelo link de feed do Kardume: o TikTok relê de hora em hora e o catálogo lá fica igual ao feed (quem sai do feed sai de lá). Nada é enviado produto a produto.')}</div>
+        ${fid ? `${pill('ok', 'cadastrado · de hora em hora')}
+          <div class="ct-pring">${ctRing([[cat.sent, 'ok']], Math.max(1, cat.valid), `${cat.valid ? Math.round((cat.sent / cat.valid) * 100) : 0}%`, 72)}<span><b class="mono">${num(cat.sent)}</b> de <b class="mono">${num(cat.valid)}</b> válidos já lidos pelo TikTok<small>${changes ? `${ctPlural(changes, 'mudança entra', 'mudanças entram')} na próxima leitura` : 'tudo em dia'}${fst.next_update_time ? ` · próxima leitura ${esc(String(fst.next_update_time))}` : ''}</small></span></div>`
+        : fst.error ? `${pill('err', 'não cadastrado')}<p class="small err-t">${ic('alert')}O TikTok recusou o cadastro do feed: ${esc(fst.error)}</p>`
+        : fm ? `${pill('', 'aguardando')}<p class="small muted">${cat.valid ? 'O feed está sendo cadastrado no TikTok.' : 'O feed é cadastrado no TikTok assim que o catálogo tiver o primeiro produto válido.'}</p>`
+        : `${pill('warn', 'recebia pela API')}<p class="small muted">Este catálogo recebeu os produtos pela API. Passe para feed: o TikTok passa a reler o link do Kardume de hora em hora e o catálogo lá fica igual ao feed.</p>`}
+        <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
+        ${!fid && STATUS.tiktok && (fst.error || !fm || cat.valid) ? `<div class="ct-pbf"><button class="btn primary" id="feedApi">${ic('link')}${fm ? 'Cadastrar o feed no TikTok' : 'Passar para feed'}</button></div>` : ''}
+        ${ctFeedReads(fr)}</section>` : ''}
+      ${local ? `<section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('link')}</span><b>Pelo link de feed</b>${tip('O TikTok relê o link sozinho todo dia: o que você mudar aqui chega lá no dia seguinte. Só produtos válidos entram.')}</div>
+        <span class="pill"><i></i>cadastro à mão</span>
         <div class="ct-copy"><span class="mono">${esc((cat.feed_url || '').replace(/^https?:\/\//, ''))}</span><button class="btn sm primary" data-copy="${esc(cat.feed_url || '')}">${ic('copy')}Copiar</button></div>
-        <ol class="ct-psteps"><li><i>1</i>Abra Ferramentas → Catálogos no TikTok Ads Manager</li><li><i>2</i>Crie ou abra um catálogo de e-commerce em ${esc(cur)}</li><li><i>3</i>Adicionar produtos → Feed de dados: cole o link e escolha diária</li></ol>
-        ${ctFeedReads(fr)}</section>
+        <ol class="ct-psteps"><li><i>1</i>Abra Ferramentas → Catálogos no TikTok Ads Manager</li><li><i>2</i>Crie ou abra um catálogo de e-commerce em ${esc(cur)}</li><li><i>3</i>Adicionar produtos → Feed de dados: cole o link e escolha de hora em hora</li></ol>
+        ${ctFeedReads(fr)}</section>` : ''}
       <section class="ct-box"><div class="ct-pbh"><span class="ct-pi">${ic('file')}</span><b>Pela planilha</b>${tip('Bom para mandar uma vez, sem conectar o BC.')}</div>
         <span class="pill"><i></i>envio manual</span>
         <div class="ct-fileb"><span class="ct-csv">CSV</span><div><b>${esc(cat.name.toLowerCase().replace(/[^\w]+/g, '-'))}-tiktok.csv</b><small class="mono">${ctPlural(cat.valid, 'produto', 'produtos')} · modelo do TikTok</small></div></div>
@@ -434,8 +443,13 @@ async function catalogPage(id) {
   $$('[data-copy]').forEach((el) => (el.onclick = (e) => { e.stopPropagation(); copy(el.dataset.copy); }));
   $$('[data-rv]').forEach((b) => (b.onclick = () => { st.review = st.review === b.dataset.rv ? '' : b.dataset.rv; st.tab = 'produtos'; st.page = 0; again(); }));
   $$('[data-f2]').forEach((b) => (b.onclick = () => { st.filter = st.filter === b.dataset.f2 ? '' : b.dataset.f2; st.issue = ''; st.skus = null; st.tab = 'produtos'; st.page = 0; again(); }));
-  const doPush = async (body2 = {}) => { const r = await api('POST', `/api/catalogs/${enc}/push`, body2); toast(`${ctPlural(r.sent, 'produto enviado', 'produtos enviados')} ao TikTok`); return r; };
-  $('#pushTop') && ($('#pushTop').onclick = (e) => run(e.currentTarget, async () => { await doPush(); again(); }));
+  const doPush = async (body2 = {}) => { const r = await api('POST', `/api/catalogs/${enc}/push`, body2); toast(r.feed?.feed_id ? 'Catálogo ligado ao TikTok: o feed é relido de hora em hora' : 'Catálogo ligado ao TikTok: o feed é cadastrado no primeiro produto válido', 6000); return r; };
+  // cadastra o feed no TikTok (catálogo novo) ou passa o catálogo antigo, que recebia pela API, para feed
+  const doFeed = async (btn) => {
+    if (!cat.feed_mode && !(await confirmBox('Passar este catálogo para feed?', 'O TikTok passa a reler o link do Kardume de hora em hora e o catálogo lá fica igual ao feed: produto que não estiver no Kardume sai do catálogo no TikTok.', 'Passar para feed'))) return;
+    run(btn, async () => { const r = await api('POST', `/api/catalogs/${enc}/feed`, {}); toast(r.waiting ? 'O feed é cadastrado no primeiro produto válido' : 'Feed cadastrado no TikTok: relê de hora em hora', 6000); again(); });
+  };
+  $('#feedTop') && ($('#feedTop').onclick = (e) => doFeed(e.currentTarget));
   const doReview = async () => { const r = await api('POST', `/api/catalogs/${enc}/review`); AR[id] = Date.now(); toast(`${r.approved} disponíveis, ${r.processing} em análise, ${r.rejected} reprovados`); again(); };
   $('#review2') && ($('#review2').onclick = (e) => run(e.currentTarget, doReview));
   $('#ctMore').onclick = async (e) => {
@@ -520,13 +534,13 @@ async function catalogPage(id) {
       if (!url) throw new Error('cole o link do feed da loja');
       const r = await api('PATCH', `/api/catalogs/${enc}`, { store_feed_url: url, store_feed_every_min: Number(segValue($('#sfEvery'))) });
       const s = r.store_feed_status;
-      toast(s && !s.ok ? `Salvo, mas a leitura falhou: ${s.error}` : s ? `Feed lido: ${num(s.received)} produtos${s.sent ? `, ${num(s.sent)} enviados ao TikTok` : ''}` : 'Salvo', 6000);
+      toast(s && !s.ok ? `Salvo, mas a leitura falhou: ${s.error}` : s ? `Feed lido: ${num(s.received)} produtos` : 'Salvo', 6000);
       again();
       });
     };
     $('#sfRead') && ($('#sfRead').onclick = (e) => run(e.currentTarget, async () => {
       const s = await api('POST', `/api/catalogs/${enc}/store-feed/read`);
-      toast(!s.ok ? `A leitura falhou: ${s.error}` : s.changed ? `${ctPlural(s.changed, 'produto mudou', 'produtos mudaram')}${s.sent ? `, ${num(s.sent)} enviados ao TikTok` : ''}` : 'Nada mudou no feed', 6000);
+      toast(!s.ok ? `A leitura falhou: ${s.error}` : s.changed ? ctPlural(s.changed, 'produto mudou', 'produtos mudaram') : 'Nada mudou no feed', 6000);
       again();
     }));
     $('#sfOff') && ($('#sfOff').onclick = async (e) => {
@@ -644,7 +658,7 @@ async function catalogPage(id) {
       };
       api('GET', `/api/catalogs/${enc}/pixels`).then(paintPx).catch((e) => { const box = $('#ctPx'); if (box) box.innerHTML = `<p class="small err-t">Não deu para ler os pixels do catálogo: ${esc(e.message)}</p>`; });
     }
-    $('#feedApi') && ($('#feedApi').onclick = (e) => run(e.currentTarget, async () => { await api('POST', `/api/catalogs/${enc}/feed`, {}); toast('Link de feed cadastrado no TikTok (relê todo dia)'); }));
+    $('#feedApi') && ($('#feedApi').onclick = (e) => doFeed(e.currentTarget));
   }
 
   /* ---- Configurações ---- */
@@ -690,7 +704,7 @@ async function catalogPage(id) {
     modal(`Preencher a marca de ${ctPlural(skus.length, 'produto', 'produtos')}`, `<div class="ct-bb">${field('Marca', `<div class="ct-bbw"><input id="bbIn" list="bbList" autocomplete="off" value="${esc(brands[0]?.brand || '')}"><span class="mono small faint" id="bbUse"></span></div><datalist id="bbList">${brands.map((b) => `<option value="${esc(b.brand)}">`).join('')}</datalist>`, 'Sugestões das marcas que você já usa neste catálogo.')}
       ${brands.length ? `<div class="ct-bbs">${brands.slice(0, 6).map((b) => `<button type="button" class="chip" data-bb="${esc(b.brand)}">${esc(b.brand)}</button>`).join('')}</div>` : ''}
       <span class="ct-lbl">Prévia</span><ul class="ct-bbp">${r.items.slice(0, 5).map((p) => `<li><span>${esc(p.data.title || p.sku_id)}</span><s>${p.data.brand ? esc(p.data.brand) : 'sem marca'}</s>${ic('chevron')}<b data-bbv></b></li>`).join('')}${skus.length > 5 ? `<li class="faint">e mais ${skus.length - 5}</li>` : ''}</ul></div>`,
-    `${!local && STATUS.tiktok ? `<span class="ct-bbt">${toggle('bbPush', true, 'Enviar ao TikTok depois')}</span>` : ''}<button class="btn primary" id="bbOk">${ic('check')}Aplicar nos ${num(skus.length)}</button>`, (m) => {
+    `<button class="btn primary" id="bbOk">${ic('check')}Aplicar nos ${num(skus.length)}</button>`, (m) => {
       const inp = $('#bbIn', m);
       const sync = () => { const v = inp.value.trim(); $$('[data-bbv]', m).forEach((b) => (b.textContent = v || '—')); const n = brands.find((b) => b.brand === v)?.n; $('#bbUse', m).textContent = n ? `usada em ${num(n)}` : ''; };
       inp.oninput = sync; sync(); inp.focus();
@@ -699,7 +713,6 @@ async function catalogPage(id) {
         const v = inp.value.trim(); if (!v) throw new Error('escreva a marca');
         const x = await api('PATCH', `/api/catalogs/${enc}/products`, { sku_ids: skus, fields: { brand: v } });
         let msg = `Marca preenchida em ${ctPlural(x.updated, 'produto', 'produtos')}`;
-        if ($('#bbPush', m)?.checked) { try { const pr = await doPush(); msg += ` e ${num(pr.sent)} enviados ao TikTok`; } catch (err) { msg += `, mas o envio falhou: ${err.message}`; } }
         m.close(); toast(msg, 5000); st.issue = ''; again();
       });
     });
@@ -751,7 +764,7 @@ async function catalogPage(id) {
         ${fld('brand', `${inp('brand', 'list="ctBrands" autocomplete="off"')}<datalist id="ctBrands">${(iss.brands || []).map((b) => `<option value="${esc(b.brand)}">`).join('')}</datalist>`)}
         ${fld('product_type', inp('product_type'))}</div>
       ${more.length ? `<details class="ct-moredet"><summary>Mais detalhes<span class="small faint">variações, código de barras, cor, tamanho e mais${filled ? ` · ${filled} preenchidos` : ''}</span></summary><div class="ct-edg">${more.map((k) => fld(k, inp(k))).join('')}</div></details>` : ''}`,
-    `${cat.source === 'tiktok' && STATUS.tiktok ? `<span class="ct-edpush">${toggle('epush', true, 'Enviar ao TikTok ao salvar')}${tip('Depois de salvar, manda os produtos alterados para o TikTok analisar.')}</span>` : ''}<button class="btn primary" id="esave">${ic('check')}Salvar</button>`, (dr) => {
+    `${cat.tiktok_feed_id ? `<span class="small faint">${ic('refresh')}O TikTok recebe na próxima leitura do feed (de hora em hora)</span>` : ''}<button class="btn primary" id="esave">${ic('check')}Salvar</button>`, (dr) => {
       dr.classList.add('ct-editor');
       bindMediaFields(dr, () => $('[data-k=title]', dr)?.value || p?.sku_id || '');
       $$('.seg[id^="sg-"]', dr).forEach((s) => s.addEventListener('change', () => { $(`[data-k="${s.id.slice(3)}"]`, dr).value = segValue(s); }));
@@ -779,11 +792,7 @@ async function catalogPage(id) {
         for (const k of Object.keys(body)) if (body[k] === '' && (data[k] === undefined || data[k] === '')) delete body[k];
         if ($('[data-mf][data-busy]', dr)) throw new Error('espere o envio da mídia terminar');
         const r = await api('PUT', `/api/catalogs/${enc}/products/${encodeURIComponent(sku)}`, body);
-        let msg = r.valid ? 'Produto salvo e válido' : `Salvo com erro: ${r.errors[0]}`;
-        if (r.valid && $('#epush', dr)?.checked) {
-          try { const x = await api('POST', `/api/catalogs/${enc}/push`, {}); msg = `Produto salvo e enviado ao TikTok (${num(x.sent)} na fila de aprovação)`; }
-          catch (err) { msg = `Produto salvo, mas o envio ao TikTok falhou: ${err.message}`; }
-        }
+        const msg = r.valid ? (cat.tiktok_feed_id ? 'Produto salvo: o TikTok recebe na próxima leitura do feed' : 'Produto salvo e válido') : `Salvo com erro: ${r.errors[0]}`;
         toast(msg, 6000); dr.close(); again();
       });
     });

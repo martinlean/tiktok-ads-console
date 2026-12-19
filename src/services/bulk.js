@@ -71,7 +71,7 @@ export async function planBatch(input) {
   if (!videos.length && !generated) throw new Error('escolha ao menos um vídeo');
   if (generated && videos.length) videos.length = 0; // anúncio de catálogo usa o vídeo de cada produto (coluna video_link)
   // Anúncio de catálogo: 1 anúncio por produto, com o vídeo do próprio produto. Produto sem vídeo fica de fora.
-  let catProducts = [], noVideo = 0, offAir = 0;
+  let catProducts = [], noVideo = 0, offAir = 0, notRead = 0;
   if (generated) {
     const catId = String(tpl.config?.catalog?.catalog_id || '');
     if (!catId) throw new Error('o modelo não tem catálogo');
@@ -81,6 +81,14 @@ export async function planBatch(input) {
     const off = new Set((await all(`SELECT sku_id FROM catalog_products WHERE catalog_id=$1 AND review_status IN ('unavailable','rejected')`, [catId])).map((x) => x.sku_id));
     offAir = rows.filter((r) => off.has(r.sku_id)).length;
     rows.splice(0, rows.length, ...rows.filter((r) => !off.has(r.sku_id)));
+    // catálogo por feed: produto que o TikTok ainda não leu no feed ainda não existe lá (entra depois da próxima leitura)
+    const feedCat = await one('SELECT feed_mode FROM catalogs WHERE catalog_id=$1', [catId]);
+    if (feedCat?.feed_mode) {
+      const read = new Set((await all('SELECT sku_id FROM catalog_products WHERE catalog_id=$1 AND first_sent_at IS NOT NULL', [catId])).map((x) => x.sku_id));
+      notRead = rows.filter((r) => !read.has(r.sku_id)).length;
+      if (notRead && notRead === rows.length) throw new Error('o TikTok ainda não leu o feed deste catálogo: os produtos entram depois da próxima leitura (o TikTok relê de hora em hora)');
+      rows.splice(0, rows.length, ...rows.filter((r) => read.has(r.sku_id)));
+    }
     noVideo = rows.filter((r) => !/^https:\/\//.test(r.url || '')).length;
     for (const r of rows.filter((x) => /^https:\/\//.test(x.url || ''))) {
       const v = await addVideoUrl(r.url, `catalogo_${r.sku_id}`);
@@ -136,6 +144,7 @@ export async function planBatch(input) {
     [names.map((x) => x[0]), names.map((x) => x[1]), ws()]) : [];
   if (!manual && videos.length > 50 && distribution === 'all') warnings.push('Smart+ automático aceita até 50 vídeos por anúncio: só os 50 primeiros entram em cada conjunto.');
   warnings.push(...await audienceWarnings(cfg, order));
+  if (generated && notRead) warnings.push(`${notRead} produto(s) que o TikTok ainda não leu no feed ficam de fora (entram depois da próxima leitura, de hora em hora).`);
   if (generated && offAir) warnings.push(`${offAir} produto(s) indisponível(is) ou reprovado(s) no TikTok ficam de fora.`);
   if (generated && noVideo) warnings.push(`${noVideo} produto(s) do catálogo sem vídeo (coluna video_link) ficam de fora.`);
   if (clash.length) warnings.push(`${clash.length} nome(s) já usados em outro lote (ex.: ${clash[0].campaign_name}). Mude o padrão de nome ou o produto.`);

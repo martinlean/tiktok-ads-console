@@ -2,6 +2,7 @@
 // Use: TIKTOK_API_BASE=http://localhost:4010/open_api/v1.3 e TIKTOK_AUTH_URL=http://localhost:4010/portal/auth
 // Opções: MOCK_FLAKY=0.1 (10% de erro 40100), MOCK_DROP_CREATE_ONCE=1 (a 1ª campanha é criada mas a resposta cai).
 import http from 'node:http';
+import { parseCsv } from '../src/services/products.js';
 
 const port = Number(process.env.MOCK_PORT || 4010);
 const flaky = Number(process.env.MOCK_FLAKY || 0);
@@ -227,7 +228,19 @@ const routes = {
   'catalog/set/create/': (p) => { const s = { product_set_id: id(), ...p }; S.sets.push(s); return [0, 'OK', { product_set_id: s.product_set_id }]; },
   'catalog/set/update/': (p) => { const s = S.sets.find((x) => String(x.product_set_id) === String(p.product_set_id)); if (!s) return [40002, 'product set not found']; s.product_set_name = p.product_set_name; return [0, 'OK', { product_set_id: s.product_set_id }]; },
   'catalog/set/delete/': (p) => { const ids = (p.product_set_ids || []).map(String); S.sets = S.sets.filter((x) => !ids.includes(String(x.product_set_id))); return [0, 'OK', { product_set_ids: ids }]; },
-  'catalog/feed/create/': (p) => [0, 'OK', { feed_id: id(), feed_name: p.feed_name }],
+  // Feed agendado (formato do kit oficial do TikTok): o TikTok relê schedule_param.source.uri; /__feedtick simula a leitura
+  'catalog/feed/create/': (p) => {
+    const miss = need(p, ['bc_id', 'catalog_id', 'feed_name', 'update_mode']);
+    if (miss.length) return [40002, `missing ${miss.join(', ')}`];
+    if (!['INCREMENTAL', 'OVERWRITE'].includes(p.update_mode)) return [40002, 'invalid update_mode'];
+    const sp = p.schedule_param || {};
+    if (!['HOURLY', 'DAILY', 'MONTHLY'].includes(sp.interval_type) || !/^https?:\/\//.test(sp.source?.uri || '')) return [40002, 'invalid schedule_param'];
+    if (!S.catalogs.some((c) => c.catalog_id === p.catalog_id)) return [40002, 'catalog not found'];
+    const f = { feed_id: id(), feed_name: p.feed_name, catalog_id: p.catalog_id, update_mode: p.update_mode, schedule_param: sp, status: 'ON', number_of_products: 0, next_update_time: 'em 1 h' };
+    (S.feeds ||= []).push(f);
+    return [0, 'OK', { feed_data: { feed_id: f.feed_id, feed_name: f.feed_name, status: f.status, next_update_time: f.next_update_time, number_of_products: 0 } }];
+  },
+  'catalog/feed/get/': (p) => [0, 'OK', { feed_list: (S.feeds || []).filter((f) => f.catalog_id === p.catalog_id && (!p.feed_id || String(f.feed_id) === String(p.feed_id))) }],
   'event/track/': (p) => { S.events.push(p); return [0, 'OK', {}]; },
 };
 // Status
@@ -429,6 +442,26 @@ const server = http.createServer(async (req, res) => {
   }
   if (u.pathname === '/loja/feed.csv') { STORE_FEED.reads = (STORE_FEED.reads || 0) + 1; res.writeHead(STORE_FEED.status || 200, { 'Content-Type': 'text/csv' }); return res.end(STORE_FEED.body || ''); }
   if (u.pathname === '/loja/redir') { res.writeHead(302, { Location: '/loja/feed.csv' }); return res.end(); }
+  // O TikTok lê os feeds agendados agora: baixa o link e o catálogo fica igual ao feed (OVERWRITE)
+  if (u.pathname === '/__feedtick' && req.method === 'POST') {
+    const out = [];
+    for (const f of S.feeds || []) {
+      const r = await fetch(f.schedule_param.source.uri, { headers: { 'user-agent': 'TikTok Catalog Feed Fetcher' } });
+      if (!r.ok) { out.push({ feed_id: f.feed_id, status: r.status }); continue; }
+      const rows = parseCsv(await r.text());
+      const money = (v) => (v ? Number(String(v).replace(/[^\d.]/g, '')) : undefined);
+      const prods = rows.map((x) => {
+        const prev = S.products.find((p) => p.catalog_id === f.catalog_id && p.sku_id === x.sku_id);
+        return { sku_id: x.sku_id, title: x.title, description: x.description, availability: x.availability, price_info: { price: money(x.price), ...(x.sale_price ? { sale_price: money(x.sale_price) } : {}) }, image_url: x.image_link, landing_page: { landing_page_url: x.link }, video_info: x.video_link ? { video_url: x.video_link } : undefined, product_id: prev?.product_id || id(), catalog_id: f.catalog_id, audit: { audit_status: 'processing' }, active_status: 'ACTIVATED', available: !/out.?of.?stock/i.test(x.availability || ''), ad_creation_eligible: 'NOT_AVAILABLE', via: 'feed' };
+      });
+      if (f.update_mode === 'OVERWRITE') S.products = S.products.filter((p) => p.catalog_id !== f.catalog_id);
+      else S.products = S.products.filter((p) => !(p.catalog_id === f.catalog_id && prods.some((n) => n.sku_id === p.sku_id)));
+      S.products.push(...prods);
+      f.number_of_products = prods.length;
+      out.push({ feed_id: f.feed_id, catalog_id: f.catalog_id, products: prods.length });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out));
+  }
   if (u.pathname === '/__mails') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(MAILS)); }
   // HubPay simulada (API v1 de cobranças)
   if (u.pathname.startsWith('/hubpay/') || u.pathname.startsWith('/__hubpay/')) return hubpay(req, res, u);
